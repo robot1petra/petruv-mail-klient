@@ -2,6 +2,14 @@
 
 > Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro stávající test není nutné vytvářet novou registraci. Při přihlášení se nejdříve ověří adresa z profilu Microsoft Graph. Při neshodě se Doručená ani kalendář nevyžádají. Používejte primární adresu vyhrazeného účtu Outlook.com.
 
+## Samostatný test doručení
+
+Pouze pro vyhrazený testovací účet. Spusťte `petr-mail.exe --test-delivery`, zadejte primární adresu a zvolte **Přihlásit a spustit test odeslání**. Po přihlášení se ověří adresa. Jediným příjemcem je ověřená adresa z profilu. Program odešle prostý text a HTML ukázku a vytvoří na zítřek od 10.15 do 10.35 místního času událost bez hostů a připomínky se stavem Volno. Testovací položky zůstanou v účtu.
+
+Tento režim žádá samostatně o delegovaná oprávnění `User.Read`, `Mail.Read`, `Mail.Send` a `Calendars.ReadWrite`. Oprávnění Microsoftu jsou širší než samotné testovací operace. Souhlas u Microsoftu může zůstat platný. Test nežádá offline přístup, nepoužívá uložené pověření a neukládá novou relaci. Další části návodu popisují běžný režim čtení.
+
+Stavový řádek ukazuje přijetí jednotlivých požadavků. Doručení ověřte nezávisle podle společného identifikátoru zpráv a události. Otazník znamená nepotvrzený výsledek. Použijte Obnovit, které jen čte. Nové spuštění testu vytváří další položky. Čtečka zobrazuje prostý text získaný z Graphu i u HTML zpráv.
+
 ## Kontrola registrace
 
 Registrace je navržená pro osobní a organizační účty. Tento první test v klientu přijímá adresy @outlook.com. Hesla, klientské tajemství ani přístupové tokeny se nepředávají vývojáři.

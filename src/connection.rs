@@ -40,12 +40,51 @@ pub struct Account {
     source: Source,
     pub data: Arc<Snapshot>,
     pub calendar_issue: Option<GraphError>,
+    pub(crate) report: Option<graph::delivery::Report>,
 }
 
 const TEST_ADDRESS: &str = "petr-mail-fixture@outlook.com";
 
 impl Account {
     pub fn connect(options: Options, address: &str, remember: bool) -> Result<Self, Failure> {
+        if options.delivery {
+            if options.offline_test
+                || options.fixture.is_some()
+                || remember
+                || !valid_address(address)
+            {
+                return Err(Failure::Address);
+            }
+            let grant = auth::delivery_sign_in().map_err(Failure::Login)?;
+            let token = Arc::new(grant.access);
+            let mut account = Self::read(token.clone(), address).map_err(Failure::Read)?;
+            let report = graph::delivery::send(&token, address).map_err(Failure::Read)?;
+            // Never repeat writes if a subsequent read fails.
+            for delay in [2, 4, 6] {
+                std::thread::sleep(std::time::Duration::from_secs(delay));
+                let Ok(updated) = account.refresh() else {
+                    break;
+                };
+                account = updated;
+                if account
+                    .data
+                    .messages
+                    .iter()
+                    .filter(|m| m.subject.contains(&report.tag))
+                    .count()
+                    >= 2
+                    && account
+                        .data
+                        .events
+                        .iter()
+                        .any(|e| e.subject.contains(&report.tag))
+                {
+                    break;
+                }
+            }
+            account.report = Some(report);
+            return Ok(account);
+        }
         let (account, address, refresh) = if options.offline_test {
             if options.session_test.is_none() {
                 return Ok(Self::fixture());
@@ -105,6 +144,7 @@ impl Account {
             source: Source::Graph(token),
             data: Arc::new(data),
             calendar_issue,
+            report: None,
         })
     }
 
@@ -112,11 +152,12 @@ impl Account {
         match &self.source {
             Source::Local => Ok(Self::fixture()),
             Source::Graph(token) => {
-                let updated =
+                let mut updated =
                     Self::read(token.clone(), &self.data.address).map_err(Failure::Read)?;
                 if updated.data.id != self.data.id {
                     return Err(Failure::Read(GraphError::WrongAccount));
                 }
+                updated.report = self.report.clone();
                 Ok(updated)
             }
         }
@@ -165,6 +206,7 @@ impl Account {
             source: Source::Local,
             data: Arc::new(data),
             calendar_issue: None,
+            report: None,
         }
     }
 }

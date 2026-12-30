@@ -174,7 +174,9 @@ impl Client {
                 }
             }
             Disconnect => {
-                let error = if options.offline_test && options.session_test.is_none() {
+                let error = if options.delivery
+                    || (options.offline_test && options.session_test.is_none())
+                {
                     None
                 } else {
                     crate::credentials::forget(options).err()
@@ -203,7 +205,13 @@ impl Client {
         }
     }
 
-    pub(super) fn landing(&self, cx: &Ctx, offline: bool, session_test: bool) -> View {
+    pub(super) fn landing(
+        &self,
+        cx: &Ctx,
+        offline: bool,
+        session_test: bool,
+        delivery: bool,
+    ) -> View {
         let l = self.lang;
         let mut items: Vec<View> = vec![
             icon(Symbol::Mail).into(),
@@ -227,10 +235,17 @@ impl Client {
             let label = if offline {
                 l.pick("Spustit místní test", "Run local test")
             } else {
-                items.push(text(l.pick(
+                if delivery {
+                    items.push(text(l.pick(
+                        "Živý test. Po ověření primární adresy odešle dvě zprávy pouze sobě a vytvoří zítra v 10:15 událost bez hostů. Neuloží přihlášení.",
+                        "Live test. After address verification, send two messages only to yourself and create an event tomorrow at 10:15 without guests. Sign-in will not be saved.",
+                    )).into());
+                } else {
+                    items.push(text(l.pick(
                     "Pouze pro čtení · Zadejte primární adresu testovací schránky Outlook.com. Heslo zadávejte jen na stránce Microsoftu.",
                     "Read only · Enter the primary test Outlook.com address. Enter your password only on Microsoft's site.",
                 )).into());
+                }
                 let name = l.pick("Testovací e-mail", "Test email");
                 items.push(
                     TextBox::new()
@@ -243,14 +258,21 @@ impl Client {
                         }))
                         .into(),
                 );
-                items.push(
-                    text(l.pick(
-                        "Uložené přihlášení platí pro tento účet Windows. Odpojit ho odstraní.",
-                        "Saved sign-in applies to this Windows user. Disconnect removes it.",
-                    ))
-                    .into(),
-                );
-                l.pick("Přihlásit a zapamatovat", "Sign in and remember me")
+                if delivery {
+                    l.pick(
+                        "Přihlásit a spustit test odeslání",
+                        "Sign in and run delivery test",
+                    )
+                } else {
+                    items.push(
+                        text(l.pick(
+                            "Uložené přihlášení platí pro tento účet Windows. Odpojit ho odstraní.",
+                            "Saved sign-in applies to this Windows user. Disconnect removes it.",
+                        ))
+                        .into(),
+                    );
+                    l.pick("Přihlásit a zapamatovat", "Sign in and remember me")
+                }
             };
             if let Some(error) = self.connection.error {
                 items.push(text(explain(error, l)).automation_id("PilotError").into());
@@ -260,12 +282,12 @@ impl Client {
                     .content(label)
                     .automation_id("PilotSignIn")
                     .style(ButtonStyle::Accent)
-                    .on_click(
-                        cx.message(Command::Network(Request::Connect(!offline || session_test))),
-                    )
+                    .on_click(cx.message(Command::Network(Request::Connect(
+                        !delivery && (!offline || session_test),
+                    ))))
                     .into(),
             );
-            if !offline || session_test {
+            if !delivery && (!offline || session_test) {
                 items.push(
                     Button::new()
                         .automation_id("PilotSignInOnce")
@@ -297,7 +319,14 @@ impl Client {
 
     pub(super) fn read_header(&self, cx: &Ctx, offline: bool) -> View {
         let l = self.lang;
-        let caption = if offline {
+        let caption = if self
+            .connection
+            .account
+            .as_ref()
+            .is_some_and(|a| a.report.is_some())
+        {
+            l.pick("Test odeslání", "Delivery test")
+        } else if offline {
             l.pick("Místní test", "Local test")
         } else {
             l.pick("Pouze čtení", "Read only")
@@ -371,7 +400,20 @@ impl Client {
         } else {
             l.pick("Pouze čtení", "Read only")
         };
-        let label = if self.calendar {
+        let label = if let Some(report) = self
+            .connection
+            .account
+            .as_ref()
+            .and_then(|a| a.report.as_ref())
+        {
+            let [plain, html, event] = report.accepted.map(|ok| if ok { "OK" } else { "?" });
+            format!(
+                "{} · {} · Text {plain} · HTML {html} · {} {event}",
+                report.tag,
+                l.pick("Přijetí požadavku", "Request accepted"),
+                l.pick("Událost", "Event")
+            )
+        } else if self.calendar {
             format!(
                 "{} · {}",
                 msg,

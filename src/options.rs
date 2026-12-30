@@ -3,6 +3,7 @@ use crate::{html::FIXTURES, language::Language};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     pub lang: Language,
+    pub delivery: bool,
     pub offline_test: bool,
     pub session_test: Option<u128>,
     pub fixture: Option<usize>,
@@ -18,6 +19,7 @@ impl Options {
         let mut lang = vec![];
         let mut offline_test = false;
         let mut session_test = None;
+        let mut delivery = false;
         let mut dark = false;
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -41,6 +43,7 @@ impl Options {
                     }
                     width = Some(n);
                 }
+                "--test-delivery" if !delivery => delivery = true,
                 "--dark" if !dark => dark = true,
                 "--lang" => {
                     lang.push(arg.clone());
@@ -50,10 +53,13 @@ impl Options {
                 _ => return None,
             }
         }
-        if session_test.is_some() && !offline_test {
+        if (session_test.is_some() && !offline_test)
+            || (delivery && (offline_test || fixture.is_some()))
+        {
             return None;
         }
         Some(Self {
+            delivery,
             session_test,
             lang: Language::resolve(&lang, system)?,
             offline_test,
@@ -105,6 +111,8 @@ mod tests {
             }
         }
         for arg in [
+            "--test-delivery --self-test",
+            "--test-delivery --fixture 1",
             "--self-test --fixture 2",
             "--fixture 2 --self-test",
             "--fixture 0",

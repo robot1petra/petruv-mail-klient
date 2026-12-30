@@ -1,6 +1,8 @@
-//! Read-only Graph v1.0. Call on a worker thread. Data and tokens stay in memory.
+//! Graph v1.0. Call on a worker thread. Data and tokens stay in memory.
 //! Untrusted strings are display text only. Never pass them to an HTML/RTF parser,
 //! shell, auto-linker or URL loader.
+
+pub(crate) mod delivery;
 
 use std::io::Read;
 use std::time::Duration;

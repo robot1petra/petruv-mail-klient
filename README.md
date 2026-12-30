@@ -4,6 +4,10 @@ Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101
 
 [Spuštění a ověření na PC](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/WINDOWS-TEST.md) · [Přihlášení](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/SIGNIN.md) · [Testy čtečky](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/TESTING.md)
 
+## Jednorázový test doručení
+
+Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sobě](docs/SIGNIN.md). Vyžaduje samostatný souhlas a po kliknutí na testovací tlačítko odešle dvě pevně dané zprávy a vytvoří jednu událost bez účastníků. Nepoužívá uložené přihlášení. Níže popsaná omezení platí pro běžný režim.
+
 ## Co lze vyzkoušet
 
 - Připojte vyhrazený testovací účet Outlook.com. Po ověření primární adresy se načte nejvýše 50 nejnovějších zpráv v Doručené poště a sedm místních dní hlavního kalendáře včetně dneška.

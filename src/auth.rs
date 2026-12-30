@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 const AUTHORIZE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const TOKEN: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const SCOPES: [&str; 3] = ["User.Read", "Mail.Read", "Calendars.Read"];
+const DELIVERY: &str = "User.Read Mail.Read Mail.Send Calendars.ReadWrite";
 const PERSISTENT: &str = "User.Read Mail.Read Calendars.Read offline_access";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
@@ -67,6 +68,7 @@ pub fn sign_in(client_id: &str, remember: bool) -> Result<Grant, AuthError> {
     run_flow(
         client_id,
         remember,
+        false,
         |url| open::that_detached(url.as_str()).map_err(|_| AuthError::Browser),
         &http,
     )
@@ -95,14 +97,27 @@ fn exchange(
     read_only_token(response, true)
 }
 
+pub(crate) fn delivery_sign_in() -> Result<Grant, AuthError> {
+    run_flow(
+        crate::connection::CLIENT_ID,
+        false,
+        true,
+        |url| open::that_detached(url.as_str()).map_err(|_| AuthError::Browser),
+        &transport()?,
+    )
+}
+
 // Inject the two external operations so tests need neither accounts nor a browser.
 fn run_flow(
     client_id: &str,
     remember: bool,
+    delivery: bool,
     launch: impl FnOnce(&Url) -> Result<(), AuthError>,
     http: &impl SyncHttpClient<Error = HttpClientError<reqwest::Error>>,
 ) -> Result<Grant, AuthError> {
-    let scope = if remember {
+    let scope = if delivery {
+        DELIVERY.to_owned()
+    } else if remember {
         PERSISTENT.to_owned()
     } else {
         SCOPES.join(" ")
@@ -137,12 +152,26 @@ fn run_flow(
             RequestTokenError::Request(_) => AuthError::Network,
             _ => AuthError::Rejected,
         })
-        .and_then(|response| read_only_token(response, remember));
+        .and_then(|response| {
+            if delivery {
+                checked_token(response, false, DELIVERY)
+            } else {
+                read_only_token(response, remember)
+            }
+        });
     reply(browser, result.is_ok());
     result
 }
 
 fn read_only_token(response: BasicTokenResponse, remember: bool) -> Result<Grant, AuthError> {
+    checked_token(response, remember, "User.Read Mail.Read Calendars.Read")
+}
+
+fn checked_token(
+    response: BasicTokenResponse,
+    remember: bool,
+    allowed: &str,
+) -> Result<Grant, AuthError> {
     // Reusing a registration with wider existing consent may grant more than we requested.
     // Check reported scopes, never parse the opaque Graph access token.
     if response.token_type() != &BasicTokenType::Bearer
@@ -157,8 +186,8 @@ fn read_only_token(response: BasicTokenResponse, remember: bool) -> Result<Grant
                 if remember && name.eq_ignore_ascii_case("offline_access") {
                     return false;
                 }
-                !SCOPES
-                    .iter()
+                !allowed
+                    .split_whitespace()
                     .any(|allowed| name.eq_ignore_ascii_case(allowed))
             })
         })
@@ -414,6 +443,25 @@ mod tests {
     }
 
     #[test]
+    fn delivery_permissions_do_not_enable_normal_or_persistent_writes() {
+        let mut response = BasicTokenResponse::new(
+            AccessToken::new("fixture".into()),
+            BasicTokenType::Bearer,
+            EmptyExtraTokenFields {},
+        );
+        response.set_scopes(Some(
+            DELIVERY
+                .split_whitespace()
+                .map(|s| Scope::new(s.to_owned()))
+                .collect(),
+        ));
+        assert!(read_only_token(response.clone(), true).is_err());
+        assert!(checked_token(response.clone(), false, DELIVERY).is_ok());
+        response.set_refresh_token(Some(RefreshToken::new("fixture".into())));
+        assert!(checked_token(response, false, DELIVERY).is_err());
+    }
+
+    #[test]
     fn unexpected_grants_are_not_retained() {
         let mut response = BasicTokenResponse::new(
             AccessToken::new("fixture".into()),
@@ -508,7 +556,7 @@ mod tests {
                 .header("Content-Type", "application/json")
                 .body(br#"{"access_token":"fixture-token","token_type":"Bearer","scope":"User.Read Mail.Read Calendars.Read"}"#.to_vec()).unwrap())
         };
-        let token = run_flow(TEST_ID, remember, launch, &exchange).unwrap();
+        let token = run_flow(TEST_ID, remember, false, launch, &exchange).unwrap();
         assert_eq!(token.access.as_str(), "fixture-token");
         let mut reply = String::new();
         browser.unwrap().read_to_string(&mut reply).unwrap();
