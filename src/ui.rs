@@ -9,6 +9,7 @@ use crate::{
 use std::rc::Rc;
 mod connected;
 mod document;
+mod spiral;
 use windows_reactor::{GridLength as G, *};
 
 #[derive(Clone)]
@@ -18,6 +19,8 @@ pub enum Command {
     Logo(u64, usize),
     Calendar(bool),
     Week(bool),
+    Day(u8),
+    Clock,
     SelectEvent(Option<String>),
     Account(usize),
     Mail(u64, Action),
@@ -36,6 +39,9 @@ pub struct Client {
     logo: bool,
     calendar: bool,
     week: bool,
+    spiral: bool,
+    day: u8,
+    clock: Option<ComponentTask>,
     selected_event: Option<String>,
     folded: bool,
     addresses: bool,
@@ -153,6 +159,9 @@ impl Component for Client {
             width: options.width as f64,
             calendar: false,
             week: true,
+            spiral: false,
+            day: 0,
+            clock: None,
             selected_event: None,
             folded: false,
             addresses: false,
@@ -193,8 +202,25 @@ impl Component for Client {
                 }
                 self.selected_event = None;
                 self.calendar = value;
+                if !value {
+                    self.spiral = false;
+                    self.clock = None;
+                }
+            }
+            Command::Day(day) => {
+                self.spiral = true;
+                self.day = day.min(6);
+                self.selected_event = None;
+                self.schedule_clock(cx);
+            }
+            Command::Clock => {
+                if self.calendar && self.spiral {
+                    self.schedule_clock(cx)
+                }
             }
             Command::Week(value) => {
+                self.spiral = false;
+                self.clock = None;
                 self.week = value;
                 self.selected_event = None;
             }
@@ -670,6 +696,21 @@ impl Client {
             .into()
     }
 
+    fn schedule_clock(&mut self, cx: &ComponentContext<Self>) {
+        self.clock = None;
+        if self.day == 0 {
+            self.clock = Some(cx.spawn_background(|stop| {
+                let delay = 60 - chrono::Local::now().timestamp().rem_euclid(60);
+                for _ in 0..delay {
+                    if stop.is_cancelled() {
+                        return Command::Ignore;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                Command::Clock
+            }));
+        }
+    }
     fn calendar_view(&self, cx: &Ctx) -> View {
         let l = self.lang;
         Grid::new()
@@ -680,24 +721,21 @@ impl Client {
                     tab(
                         l.pick("Agenda", "Agenda"),
                         Symbol::List,
-                        !self.week,
+                        !self.week && !self.spiral,
                         cx.message(Command::Week(false)),
                     ),
                     tab(
                         l.pick("Týden", "Week"),
                         Symbol::CalendarWeek,
-                        self.week,
+                        self.week && !self.spiral,
                         cx.message(Command::Week(true)),
                     ),
+                    Button::new()
+                        .content(l.pick("Spirála", "Spiral"))
+                        .automation_id("PilotSpiral")
+                        .on_click(cx.message(Command::Day(self.day))),
                 )),
-                Border::new().grid_row(1).content(calendar::view(
-                    &self.session.active().events,
-                    l,
-                    self.week,
-                    self.width as f32,
-                    self.selected_event.as_deref(),
-                    &|id| cx.message(Command::SelectEvent(id)),
-                )),
+                Border::new().grid_row(1).content(self.calendar_content(cx)),
             ))
             .into()
     }

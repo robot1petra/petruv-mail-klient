@@ -83,6 +83,9 @@ Login(_) => l.pick(
 
 impl Client {
     fn disconnect(&mut self, issue: Option<Failure>) {
+        self.clock = None;
+        self.day = 0;
+        self.spiral = false;
         self.connection = Connection {
             error: issue,
             ..Default::default()
@@ -537,7 +540,7 @@ impl Client {
         let mut controls: Vec<View> = vec![
             tool(Symbol::CalendarWeek, l.pick("Týden", "Week"), true)
                 .automation_id("PilotWeek")
-                .style(if self.week {
+                .style(if self.week && !self.spiral {
                     ButtonStyle::Accent
                 } else {
                     ButtonStyle::Subtle
@@ -546,7 +549,7 @@ impl Client {
                 .into(),
             tool(Symbol::List, "Agenda", true)
                 .automation_id("PilotAgenda")
-                .style(if self.week {
+                .style(if self.week || self.spiral {
                     ButtonStyle::Subtle
                 } else {
                     ButtonStyle::Accent
@@ -554,7 +557,19 @@ impl Client {
                 .on_click(cx.message(Command::Week(false)))
                 .into(),
         ];
-        if self.width >= 580. {
+        controls.push(
+            Button::new()
+                .content(l.pick("Spirála", "Spiral"))
+                .automation_id("PilotSpiral")
+                .style(if self.spiral {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Subtle
+                })
+                .on_click(cx.message(Command::Day(self.day)))
+                .into(),
+        );
+        if self.width >= 710. {
             let count = account.data.events.len();
             let summary = if count == 0 {
                 l.pick(
@@ -579,14 +594,7 @@ impl Client {
             .rows([G::Auto, G::STAR])
             .children((
                 hbox(6.).margin(8.).children(controls),
-                Border::new().grid_row(1).content(calendar::view(
-                    &account.data.events,
-                    l,
-                    self.week,
-                    self.width as f32,
-                    self.selected_event.as_deref(),
-                    &|id| cx.message(Command::SelectEvent(id)),
-                )),
+                Border::new().grid_row(1).content(self.calendar_content(cx)),
             ))
             .into()
     }

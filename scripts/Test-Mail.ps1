@@ -23,7 +23,8 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')][switch] $Live,
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')]
     [ValidateRange(1, 2147483647)][int] $ProcessId,
-    [Parameter(ParameterSetName = 'Live')][ValidatePattern('^[0-9]{8}-[0-9]{6}-[0-9]{3}$')][string] $DeliveryTag
+    [Parameter(ParameterSetName = 'Live')][ValidatePattern('^[0-9]{8}-[0-9]{6}-[0-9]{3}$')][string] $DeliveryTag,
+    [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter
 )
 
 Set-StrictMode -Version Latest
@@ -91,6 +92,37 @@ function Get-PilotElements([string] $Id) {
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
     $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter) |
         Where-Object { $_.Current.ProcessId -eq $app.Id }
+}
+
+# Optional reference check. Do not output message data or navigate to any link.
+function Assert-Newsletter {
+    $script:stage = 'checking newsletter in native reader'
+    $title = 'Welcome to your Microsoft OneDrive'
+    $expected = @('Your OneDrive is ready','Your photos, files','Go to your OneDrive',
+        'Download the OneDrive mobile app','Your files, available when you are',
+        'Keep photos and files safe','Across your devices','Remember the moments',
+        'Upgrade your storage','100 GB','1 TB','Get more space','Upgrade now','Privacy Statement')
+    foreach ($n in 0..49) {
+        $control = Get-PilotElements "PilotMessage$n"
+        if ($null -eq $control -or !$control.Current.Name.Contains($title) -or !$control.Current.Name.Contains('15.11.')) { continue }
+        $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $parts = @()
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 300
+            $ready = Get-PilotElements 'HtmlReady'
+            if ($null -eq $ready -or $ready.Current.Name -ne $title) { continue }
+            $parts = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
+            if ($parts.Count -gt 0) { break }
+        } while ($timer.Elapsed.TotalSeconds -lt 12)
+        $combined = $parts -join ' '
+        $missing = @($expected | Where-Object { !$combined.Contains($_) })
+        if ($missing.Count -eq 0 -and !$combined.Contains('https://')) {
+            Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
+            return
+        }
+    }
+    throw 'Newsletter incomplete or unavailable.'
 }
 
 function Assert-DeliveredMail([string] $Kind) {
@@ -251,6 +283,7 @@ try {
         Invoke-PilotButton 'PilotFolderInbox'
         [void](Wait-PilotControl 'PilotListInbox')
     }
+    if ($CheckNewsletter) { Assert-Newsletter }
     Invoke-PilotButton 'PilotCalendar'
     [void](Wait-PilotControl 'PilotWeekDay0')
     if ($DeliveryTag) { Assert-DeliveredEvent }
@@ -262,6 +295,19 @@ try {
         Invoke-PilotButton 'PilotEventBack'
         [void](Wait-PilotControl 'PilotAgendaDay0')
         Write-Host 'PASS  Event detail and return.'
+    }
+    if ($owned) {
+        Invoke-PilotButton 'PilotSpiral'
+        [void](Wait-PilotControl 'DayDate')
+        Invoke-PilotButton 'SpiralEvent'
+        [void](Wait-PilotControl 'PilotEventBack')
+        Invoke-PilotButton 'PilotEventBack'
+        $today = (Wait-PilotControl 'DayDate').Current.Name
+        Invoke-PilotButton 'DayNext'
+        if ((Wait-PilotControl 'DayDate').Current.Name -eq $today) { throw 'Date unchanged.' }
+        Invoke-PilotButton 'DayToday'
+        if ((Wait-PilotControl 'DayDate').Current.Name -ne $today) { throw 'Date mismatch.' }
+        Write-Host 'PASS  Spiral, event detail, next day and today.'
     }
     Invoke-PilotButton 'PilotWeek'
     [void](Wait-PilotControl 'PilotWeekDay0')
