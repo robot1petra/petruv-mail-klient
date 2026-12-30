@@ -13,7 +13,8 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
     Security::{
-        FreeSid, GetTokenInformation, Isolation::DeriveAppContainerSidFromAppContainerName,
+        FreeSid, GetTokenInformation,
+        Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName},
         SECURITY_CAPABILITIES, TOKEN_QUERY, TokenIsAppContainer,
     },
     System::{
@@ -186,11 +187,22 @@ fn project(input: String, lang: Language, stage: &mut i32) -> Option<Vec<Block>>
         }
         *stage = 11;
         let mut sid = null_mut();
-        if DeriveAppContainerSidFromAppContainerName(
-            windows_sys::w!("PetrMail.IsolatedReader.v1"),
+        let name = windows_sys::w!("PetrMail.IsolatedReader.v1");
+        // A derived SID alone does not provision the per-user sandbox.
+        // Reuse the same capability-free profile across reader invocations.
+        let mut status = CreateAppContainerProfile(
+            name,
+            windows_sys::w!("Petr Mail HTML"),
+            windows_sys::w!("Petr Mail isolated document reader"),
+            null(),
+            0,
             &mut sid,
-        ) < 0
-        {
+        );
+        if status as u32 == 0x800700b7 {
+            status = DeriveAppContainerSidFromAppContainerName(name, &mut sid);
+        }
+        if status < 0 || sid.is_null() {
+            *stage = status.min(-1);
             return None;
         }
         let sid = Sid(sid);

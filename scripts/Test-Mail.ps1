@@ -137,7 +137,7 @@ try {
     } else {
         $stage = 'probing isolated reader'
         $probe = Start-Process -FilePath $file.FullName -ArgumentList '--probe-reader' -Wait -PassThru -WindowStyle Hidden
-        if ($probe.ExitCode -ne 0) { Write-Warning "Isolated reader unavailable (stage or status $($probe.ExitCode)). Testing text fallback." }
+        if ($probe.ExitCode -ne 0) { $stage = "isolated HTML conversion (stage or status $($probe.ExitCode))"; throw 'Reader unavailable.' }
         else { Write-Host 'PASS  Isolated HTML conversion.' }
         $testKey = [guid]::NewGuid().ToString('N')
         $offlineArguments = @('--self-test', '--session-test', $testKey, '--lang', $Lang.ToLowerInvariant())
@@ -174,6 +174,10 @@ try {
             Write-Host 'PASS  Mailbox stays visible while reading.'
         }
         [void](Wait-PilotControl 'PilotBody')
+        if ($owned) {
+            [void](Wait-PilotControl 'HtmlParagraph')
+            Write-Host 'PASS  Native HTML paragraph.'
+        }
         Write-Host 'PASS  Message body view.'
     }
 
