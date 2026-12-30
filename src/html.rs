@@ -1073,6 +1073,36 @@ mod tests {
         assert!(matches!(b.last(),Some(Block::Inspection{entries,..}) if entries.len()==1));
     }
     #[test]
+    fn white_on_white_and_hidden_link_stay_out_of_body_and_quote() {
+        for lang in [Cs, En] {
+            let mut blocks = convert(include_str!("../fixtures/white-links.html"), lang);
+            assert!(validate(&mut blocks));
+            for value in [plain(&blocks), citation(&blocks)] {
+                for visible in ["VISIBLE-DARK", "TEST-LINK", "https://label.example"] {
+                    assert!(value.contains(visible), "{visible}");
+                }
+                assert!(!value.contains("PRIVATE-") && !value.contains("hidden.example"));
+            }
+            let targets: Vec<_> = blocks
+                .iter()
+                .filter_map(|block| {
+                    if let Block::Link(s) = block {
+                        Some(s.as_str())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            assert_eq!(
+                targets,
+                ["https://docs.example/help", "https://target.example/check"]
+            );
+            assert!(
+                matches!(blocks.last(),Some(Block::Inspection{entries,..}) if entries.len()==2 && entries[0].text=="PRIVATE-WHITE" && entries[1].text=="PRIVATE-LINK")
+            );
+        }
+    }
+    #[test]
     fn hostile_markup_never_becomes_an_action() {
         let doc = document(4, En);
         let body = plain(&doc);
@@ -1087,6 +1117,7 @@ mod tests {
             assert!(!body.contains(term), "{term}");
         }
         for term in [
+            "VISIBLE-DARK",
             "External image blocked",
             "SVG disabled",
             "Embedded frame disabled",

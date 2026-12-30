@@ -156,6 +156,7 @@ pub(super) fn render(
                 "{} · {target}",
                 lang.pick("Cíl odkazu", "Link target")
             ))
+            .automation_id("HtmlLinkTarget")
             .font_size(12.)
             .foreground(ThemeBrush::AccentText)
             .into(),

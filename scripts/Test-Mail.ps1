@@ -24,10 +24,12 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')]
     [ValidateRange(1, 2147483647)][int] $ProcessId,
     [Parameter(ParameterSetName = 'Live')][ValidatePattern('^[0-9]{8}-[0-9]{6}-[0-9]{3}$')][string] $DeliveryTag,
-    [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter
+    [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter,
+    [Parameter(ParameterSetName = 'Live')][switch] $CheckWhiteLinks
 )
 
 Set-StrictMode -Version Latest
+if ($CheckWhiteLinks -and !$DeliveryTag) { throw 'CheckWhiteLinks requires DeliveryTag.' }
 $ErrorActionPreference = 'Stop'
 $app = $null
 $owned = $false
@@ -125,6 +127,37 @@ function Assert-Newsletter {
     throw 'Newsletter incomplete or unavailable.'
 }
 
+function Assert-WhiteLinks([switch] $LocalSample) {
+    $panel = Wait-PilotControl 'InspectionPanel'
+    $script:stage = 'checking separate hidden text findings'
+    $disclosure = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $disclosure.Expand()
+    Start-Sleep -Milliseconds 600
+    $findings = @(Get-PilotElements 'InspectionFinding' | ForEach-Object { $_.Current.Name })
+    $details = $findings -join ' '
+    if ($details -notmatch 'PRIVATE-WHITE' -or $details -notmatch 'PRIVATE-LINK') { throw 'Missing white text or hidden link.' }
+    if ($LocalSample -and ($findings.Count -ne 4 -or $details -notmatch 'PRIVATE-A' -or $details -notmatch 'PRIVATE-B')) { throw 'Missing local details.' }
+    $disclosure.Collapse()
+    $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
+    if (($paragraphs -join ' ') -match 'PRIVATE-' -or $paragraphs -notcontains 'KONEC-HTML') { throw 'Unexpected content.' }
+    $labels = $paragraphs -join ' '
+    $targets = @(Get-PilotElements 'HtmlLinkTarget' | ForEach-Object { $_.Current.Name })
+    if ($labels -notmatch 'VISIBLE-DARK' -or $labels -notmatch 'TEST-LINK' -or !$labels.Contains('https://label.example')) { throw 'Visible controls missing.' }
+    if ($targets.Count -ne 2 -or !$targets[0].EndsWith('https://docs.example/help') -or !$targets[1].EndsWith('https://target.example/check')) { throw 'Unexpected link targets.' }
+    Write-Host 'PASS  White-on-white text, concealed link, contrasting text and two visible link targets.'
+    Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
+    $script:stage = 'checking copyable multi-paragraph text'
+    $copyPanel = Get-PilotElements 'CopyPanel'
+    $expandCopy = $copyPanel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expandCopy.Expand()
+    Start-Sleep -Milliseconds 500
+    $selectionField = Get-PilotElements 'SafeSelection'
+    $selection = $selectionField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
+    if (!$selection.IsReadOnly -or $selection.Value -match 'PRIVATE-' -or $selection.Value -match 'hidden\.example|target\.example|docs\.example' -or $selection.Value -notmatch 'VISIBLE-DARK' -or $selection.Value -notmatch 'TEST-LINK' -or ($LocalSample -and $selection.Value -notmatch 'Pilot') -or $selection.Value -notmatch 'KONEC-HTML') { throw 'Unexpected selection text.' }
+    $expandCopy.Collapse()
+    Write-Host 'PASS  Multi-paragraph selection surface contains only visible text.'
+}
+
 function Assert-DeliveredMail([string] $Kind) {
     $script:stage = "finding delivered $Kind sample"
     $subject = "Petr Mail $([char]183) $DeliveryTag $([char]183) $Kind"
@@ -148,6 +181,7 @@ function Assert-DeliveredMail([string] $Kind) {
             return
         }
         if ($Kind -eq 'HTML' -and $parts -contains 'KONEC-HTML' -and $body.Contains("$([char]352)$([char]225)lek 2 L$([char]382)i$([char]269)ka 4")) {
+            if ($CheckWhiteLinks -or $body.Contains('VISIBLE-DARK')) { Assert-WhiteLinks }
             Write-Host 'PASS  Delivered HTML, both native table rows and end marker.'
             return
         }
@@ -268,27 +302,7 @@ try {
         if ($owned) {
             [void](Wait-PilotControl 'HtmlParagraph')
             Write-Host 'PASS  Native HTML paragraph.'
-            $panel = Wait-PilotControl 'InspectionPanel'
-            $stage = 'checking separate hidden text findings'
-            $disclosure = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-            $disclosure.Expand()
-            Start-Sleep -Milliseconds 600
-            $findings = @(Get-PilotElements 'InspectionFinding' | ForEach-Object { $_.Current.Name })
-            if ($findings.Count -ne 2 -or $findings[0] -notmatch 'PRIVATE-A' -or $findings[1] -notmatch 'PRIVATE-B') { throw 'Missing details.' }
-            $disclosure.Collapse()
-            $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
-            if (($paragraphs -join ' ') -match 'PRIVATE-' -or $paragraphs -notcontains 'KONEC-HTML') { throw 'Unexpected content.' }
-            Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
-            $stage = 'checking copyable multi-paragraph text'
-            $copyPanel = Get-PilotElements 'CopyPanel'
-            $expandCopy = $copyPanel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-            $expandCopy.Expand()
-            Start-Sleep -Milliseconds 500
-            $selectionField = Get-PilotElements 'SafeSelection'
-            $selection = $selectionField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
-            if (!$selection.IsReadOnly -or $selection.Value -match 'PRIVATE-' -or $selection.Value -notmatch 'Pilot' -or $selection.Value -notmatch 'KONEC-HTML') { throw 'Unexpected selection text.' }
-            $expandCopy.Collapse()
-            Write-Host 'PASS  Multi-paragraph selection surface contains only visible text.'
+            Assert-WhiteLinks -LocalSample
         }
         Write-Host 'PASS  Message body view.'
     }

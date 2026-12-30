@@ -31,7 +31,11 @@ fn examples(address: &str, tag: &str, start: DateTime<Utc>) -> [Value; 3] {
         mail(
             "HTML",
             "HTML",
-            "<h2>Přehled zásilky</h2><p>Test <strong>tučného</strong> a <em>kurzivního</em> textu.</p><table border=\"1\"><tr><th>Položka</th><th>Počet</th></tr><tr><td>Šálek</td><td>2</td></tr><tr><td>Lžička</td><td>4</td></tr></table><p>KONEC-HTML</p>",
+            concat!(
+                "<h2>Přehled zásilky</h2><p>Test <strong>tučného</strong> a <em>kurzivního</em> textu.</p><table border=\"1\"><tr><th>Položka</th><th>Počet</th></tr><tr><td>Šálek</td><td>2</td></tr><tr><td>Lžička</td><td>4</td></tr></table>",
+                include_str!("../../fixtures/white-links.html"),
+                "<p>KONEC-HTML</p>"
+            ),
         ),
         json!({
             "subject":format!("Petr Mail · {tag} · Kalendář"),
