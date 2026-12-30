@@ -279,6 +279,16 @@ try {
             $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
             if (($paragraphs -join ' ') -match 'PRIVATE-' -or $paragraphs -notcontains 'KONEC-HTML') { throw 'Unexpected content.' }
             Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
+            $stage = 'checking copyable multi-paragraph text'
+            $copyPanel = Get-PilotElements 'CopyPanel'
+            $expandCopy = $copyPanel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $expandCopy.Expand()
+            Start-Sleep -Milliseconds 500
+            $selectionField = Get-PilotElements 'SafeSelection'
+            $selection = $selectionField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
+            if (!$selection.IsReadOnly -or $selection.Value -match 'PRIVATE-' -or $selection.Value -notmatch 'Pilot' -or $selection.Value -notmatch 'KONEC-HTML') { throw 'Unexpected selection text.' }
+            $expandCopy.Collapse()
+            Write-Host 'PASS  Multi-paragraph selection surface contains only visible text.'
         }
         Write-Host 'PASS  Message body view.'
     }
@@ -330,7 +340,13 @@ try {
         if ((Wait-PilotControl 'DayDate').Current.Name -eq $today) { throw 'Date unchanged.' }
         Invoke-PilotButton 'DayToday'
         if ((Wait-PilotControl 'DayDate').Current.Name -ne $today) { throw 'Date mismatch.' }
-        Write-Host 'PASS  Spiral, event detail, next day and today.'
+        Invoke-PilotButton 'PilotAgenda'
+        Invoke-PilotButton 'PilotAgendaDay0'
+        [void](Wait-PilotControl 'DayDate')
+        Invoke-PilotButton 'PilotWeek'
+        Invoke-PilotButton 'PilotWeekDay0'
+        [void](Wait-PilotControl 'DayDate')
+        Write-Host 'PASS  Spiral, detail, tomorrow, today and both date headers.'
     }
     Invoke-PilotButton 'PilotWeek'
     [void](Wait-PilotControl 'PilotWeekDay0')

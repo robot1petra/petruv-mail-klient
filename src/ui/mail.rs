@@ -544,6 +544,37 @@ impl Client {
             } else {
                 pieces.push(content);
             }
+            let copy = crate::html::citation(blocks);
+            if !copy.is_empty() {
+                let label = l.pick("Vybrat text pro kopírování", "Select text to copy");
+                let field = TextBox::new()
+                    .automation_id("SafeSelection")
+                    .automation_name(label)
+                    .text(&copy)
+                    .accepts_return(true)
+                    .is_read_only(true)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .min_height(110.)
+                    .max_height(280.);
+                pieces.push(
+                    Expander::new()
+                        .automation_id("CopyPanel")
+                        .automation_name(label)
+                        .header(inline(label))
+                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                        .content(
+                            StackPanel::new().spacing(8.).children((
+                                text(l.pick(
+                                    "Označte část textu nebo stiskněte Ctrl+A a poté Ctrl+C.",
+                                    "Select a passage or press Ctrl+A, then Ctrl+C.",
+                                ))
+                                .font_size(13.),
+                                field,
+                            )),
+                        )
+                        .into(),
+                );
+            }
         } else if read_only {
             if self.connection.body_task.is_some() {
                 pieces.push(

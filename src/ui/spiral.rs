@@ -287,6 +287,7 @@ impl Client {
                 self.width as f32,
                 self.selected_event.as_deref(),
                 &|id| cx.message(Command::SelectEvent(id)),
+                &|day| cx.message(Command::Day(day)),
             )
         }
     }
