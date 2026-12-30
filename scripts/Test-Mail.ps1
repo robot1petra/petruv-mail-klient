@@ -189,25 +189,69 @@ function Assert-HostedClipboard($Field, [string] $Expected, [string] $Phase) {
     $script:stage = "checking synthetic plain-text clipboard $Phase"
     Add-Type -AssemblyName System.Windows.Forms
     if ($Field.Current.ProcessId -ne $app.Id -or $Field.Current.AutomationId -ne 'SafeSelection') { throw 'Wrong copy field.' }
-    $Field.SetFocus()
-    Start-Sleep -Milliseconds 250
-    foreach ($keys in @('^a','^c')) {
+    function Send-FieldKey([string] $Keys) {
         $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
         if ($null -eq $focus -or $focus.Current.ProcessId -ne $app.Id -or $focus.Current.AutomationId -ne 'SafeSelection') {
             throw 'Copy field does not own focus.'
         }
-        if ($keys -eq '^c') { [System.Windows.Forms.Clipboard]::Clear() }
-        [System.Windows.Forms.SendKeys]::SendWait($keys)
-        Start-Sleep -Milliseconds 250
+        [System.Windows.Forms.SendKeys]::SendWait($Keys)
+        Start-Sleep -Milliseconds 180
     }
-    $data = [System.Windows.Forms.Clipboard]::GetDataObject()
-    if (!$data -or !$data.GetDataPresent('UnicodeText', $false)) { throw 'Missing Unicode text.' }
-    $formats = $data.GetFormats($false)
-    if ($formats -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich clipboard format.' }
-    $actual = [string]$data.GetData('UnicodeText', $false)
-    if (($actual -replace '\r\n?', "`n") -cne ($Expected -replace '\r\n?', "`n")) { throw 'Unexpected clipboard text.' }
-    [System.Windows.Forms.Clipboard]::Clear()
-    Write-Host "PASS  Ctrl+A and Ctrl+C produced only the expected text $Phase."
+    function Invoke-FieldCopyMenu {
+        Send-FieldKey '+{F10}'
+        $uia = [System.Windows.Automation.AutomationElement]
+        $pidFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ProcessIdProperty, $app.Id)
+        $menuFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $windows = $uia::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $pidFilter)
+            foreach ($window in $windows) {
+                foreach ($entry in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $menuFilter)) {
+                    $info = $entry.Current
+                    if ($info.ProcessId -eq $app.Id -and $info.IsEnabled -and !$info.IsOffscreen -and
+                        ($info.Name -match '^(Copy|Kop\u00edrovat)(\s|$)' -or $info.AutomationId -eq 'Copy')) {
+                        $entry.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                        Start-Sleep -Milliseconds 300
+                        return
+                    }
+                }
+            }
+            Start-Sleep -Milliseconds 150
+        } while ($timer.Elapsed.TotalSeconds -lt 4)
+        throw 'Copy menu item not available.'
+    }
+    function Assert-PlainResult([string] $Expected) {
+        $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+        if (!$data -or !$data.GetDataPresent('UnicodeText', $false)) { throw 'Missing Unicode text.' }
+        $formats = $data.GetFormats($false)
+        if ($formats -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich clipboard format.' }
+        $actual = [string]$data.GetData('UnicodeText', $false)
+        if (($actual -replace '\r\n?', "`n") -cne ($Expected -replace '\r\n?', "`n")) { throw 'Unexpected clipboard text.' }
+        [System.Windows.Forms.Clipboard]::Clear()
+    }
+    if (!$Expected.StartsWith('Pilot') -or !$Expected.Contains('KONEC-HTML')) { throw 'Synthetic markers missing.' }
+    foreach ($method in @('keyboard','menu')) {
+        foreach ($extent in @('all','partial')) {
+            $script:stage = "checking $method copy of $extent text $Phase"
+            $Field.SetFocus()
+            Start-Sleep -Milliseconds 200
+            if ($extent -eq 'all') {
+                Send-FieldKey '^a'
+                $reference = $Expected
+            } else {
+                # Start one character into the first paragraph. The selection crosses
+                # every omitted section and includes the end of the last paragraph.
+                Send-FieldKey '^{HOME}'
+                Send-FieldKey '{RIGHT}'
+                Send-FieldKey '^+{END}'
+                $reference = $Expected.Substring(1)
+            }
+            [System.Windows.Forms.Clipboard]::Clear()
+            if ($method -eq 'keyboard') { Send-FieldKey '^c' } else { Invoke-FieldCopyMenu }
+            Assert-PlainResult $reference
+            Write-Host "PASS  Plain text from $method copy of $extent text $Phase."
+        }
+    }
 }
 
 function Assert-WhiteLinks([switch] $LocalSample) {
