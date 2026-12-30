@@ -14,7 +14,11 @@ impl RowStyle {
     fn render(&self, i: usize, item: &Item, group: Option<&str>) -> View {
         let l = self.lang;
         let m = &item.mail;
-        let from = sender_name(item, l);
+        let from = if self.read_only && matches!(item.folder, Folder::Sent | Folder::Drafts) {
+            item.folder.label(l).to_owned()
+        } else {
+            sender_name(item, l)
+        };
         let selected = self.selected == Some(i);
         let state = if m.unread {
             l.pick("Nepřečtená", "Unread")
@@ -58,11 +62,13 @@ impl RowStyle {
                 TextBlock::new()
                     .font_size(12.)
                     .text_wrapping(TextWrapping::Wrap)
-                    .text(if matches!(item.folder, Folder::Sent | Folder::Drafts) {
-                        &item.to
-                    } else {
-                        &m.from
-                    })
+                    .text(
+                        if !self.read_only && matches!(item.folder, Folder::Sent | Folder::Drafts) {
+                            &item.to
+                        } else {
+                            &m.from
+                        },
+                    )
                     .into(),
             );
         } else {

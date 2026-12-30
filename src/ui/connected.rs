@@ -56,7 +56,10 @@ pub(super) fn explain(error: Failure, l: Language) -> &'static str {
             "Nelze se připojit k Microsoftu. Zkontrolujte připojení.",
             "Cannot reach Microsoft. Check your connection.",
         ),
-        Login(_) => l.pick(
+        Login(AuthError::Exchange)=>l.pick("Microsoft nepřijal výměnu přihlašovacího kódu.","Microsoft declined the authorization code exchange."),
+Login(AuthError::DeliveryScope)=>l.pick("Microsoft nepotvrdil všechna oprávnění testu. Nic nebylo odesláno.","Microsoft did not confirm all test permissions. Nothing was sent."),
+Login(AuthError::DeliveryPermissions)=>l.pick("Klient odmítl neočekávaná oprávnění testu. Nic nebylo odesláno.","Client rejected unexpected test permissions. Nothing was sent."),
+Login(_) => l.pick(
             "Přihlášení nebylo přijato. Ověřte registraci a oprávnění aplikace.",
             "Sign-in rejected. Check registration and permissions.",
         ),
