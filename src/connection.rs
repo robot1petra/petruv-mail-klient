@@ -326,7 +326,20 @@ mod tests {
         let account = Account::connect(options, "", true).unwrap();
         let refreshed = account.refresh().unwrap();
         assert!(refreshed.calendar_issue.is_none());
-        assert_eq!(refreshed.data.events.len(), 1);
+        let events = &refreshed.data.events;
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[0].start.format("%H:%M").to_string(), "09:00");
+        assert_eq!(events[3].start.format("%H:%M").to_string(), "21:00");
+        assert_eq!(events[1].end - events[2].start, Duration::minutes(15));
+        assert_eq!(
+            events.iter().map(|e| &e.id).collect::<Vec<_>>(),
+            account
+                .data
+                .events
+                .iter()
+                .map(|e| &e.id)
+                .collect::<Vec<_>>()
+        );
         assert!(refreshed.body(0).unwrap().contains("<b>Test</b>"));
         assert!(refreshed.data.messages[0].unread);
         assert_eq!(refreshed.body(1), Err(GraphError::InvalidData));
