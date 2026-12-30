@@ -19,20 +19,30 @@ pub(super) fn render(
                 centered,
                 large,
                 emphasis,
+                secondary,
+                small,
+                compact_heading,
             } => {
                 let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
                 let size = if *large {
                     (available * 0.07).clamp(26., 42.)
+                } else if *heading && *compact_heading {
+                    21.
                 } else if *heading {
                     (available * 0.052).clamp(21., 32.)
+                } else if *small {
+                    13.
+                } else if *secondary {
+                    16.
                 } else if *emphasis {
                     18.
                 } else {
                     16.
                 };
+                let outlined = *emphasis && !*secondary && !*small;
                 let uniform =
                     !runs.iter().any(|r| r.italic) && runs.iter().all(|r| r.bold == runs[0].bold);
-                let weight = if *heading || *emphasis || runs.first().is_some_and(|r| r.bold) {
+                let weight = if *heading || outlined || runs.first().is_some_and(|r| r.bold) {
                     FontWeight::SEMI_BOLD
                 } else {
                     FontWeight::NORMAL
@@ -40,7 +50,7 @@ pub(super) fn render(
                 let runs = runs.iter().map(|r| {
                     RichTextInline::Run(RichTextRun {
                         text: r.text.clone(),
-                        is_bold: r.bold || *emphasis,
+                        is_bold: r.bold || outlined,
                         is_italic: r.italic,
                     })
                 });
@@ -51,7 +61,7 @@ pub(super) fn render(
                     .text_wrapping(TextWrapping::Wrap)
                     .font_size(size)
                     .is_text_selection_enabled(true);
-                if *quote == 0 && (*centered || *emphasis || *heading) {
+                if *quote == 0 && (*centered || outlined || *secondary || *heading || *small) {
                     let mut box_view = Border::new()
                         .horizontal_alignment(if *centered {
                             HorizontalAlignment::Center
@@ -59,7 +69,11 @@ pub(super) fn render(
                             HorizontalAlignment::Left
                         })
                         .margin(Thickness::new(0., if *heading { 16. } else { 3. }, 0., 5.));
-                    if *emphasis {
+                    if *secondary {
+                        box_view = box_view
+                            .border_brush(ThemeBrush::Accent)
+                            .border_thickness(Thickness::new(0., 0., 0., 1.));
+                    } else if outlined {
                         box_view = box_view
                             .border_brush(ThemeBrush::Accent)
                             .border_thickness(1.)
@@ -76,10 +90,10 @@ pub(super) fn render(
                                 TextAlignment::Left
                             })
                             .font_size(size)
-                            .line_height((size * 1.35).max(24.))
+                            .line_height((size * 1.35).max(if *small { 18. } else { 24. }))
                             .font_weight(weight);
                         box_view
-                            .content(if *emphasis {
+                            .content(if outlined || *secondary {
                                 label.foreground(ThemeBrush::AccentText)
                             } else {
                                 label

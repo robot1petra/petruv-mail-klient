@@ -64,6 +64,9 @@ pub enum Block {
         centered: bool,
         large: bool,
         emphasis: bool,
+        small: bool,
+        secondary: bool,
+        compact_heading: bool,
     },
     Table {
         rows: usize,
@@ -86,6 +89,9 @@ struct Style {
     centered: bool,
     large: bool,
     emphasis: bool,
+    small: bool,
+    secondary: bool,
+    compact_heading: bool,
     quote: usize,
     pre: bool,
     depth: usize,
@@ -102,6 +108,9 @@ struct Builder {
     centered: bool,
     large: bool,
     emphasis: bool,
+    small: bool,
+    secondary: bool,
+    compact_heading: bool,
     space: bool,
 }
 fn visible_text(s: &str) -> String {
@@ -150,6 +159,9 @@ impl Builder {
             centered: false,
             large: false,
             emphasis: false,
+            small: false,
+            secondary: false,
+            compact_heading: false,
             space: false,
         }
     }
@@ -162,6 +174,9 @@ impl Builder {
                 centered: self.centered,
                 large: self.large,
                 emphasis: self.emphasis,
+                small: self.small,
+                secondary: self.secondary,
+                compact_heading: self.compact_heading,
             });
         }
         // Preserve the rest of the sentence, including punctuation after an anchor.
@@ -195,6 +210,14 @@ impl Builder {
         self.heading = s.heading;
         self.centered = s.centered;
         self.large = s.large;
+        if self.runs.is_empty() {
+            self.small = s.small;
+            self.secondary = s.secondary;
+            self.compact_heading = s.compact_heading;
+        } else {
+            self.small &= s.small;
+            self.secondary &= s.secondary;
+        }
         self.emphasis = s.emphasis;
         self.runs.push(Run {
             text: value,
@@ -263,6 +286,12 @@ impl Builder {
                 style_value(el, "font-weight"),
                 "bold" | "600" | "700" | "800" | "900"
             );
+        if matches!(
+            style_value(el, "font-weight"),
+            "normal" | "400" | "300" | "200" | "100"
+        ) {
+            s.bold = false;
+        }
         s.italic |= matches!(tag, "i" | "em" | "cite") || style_value(el, "font-style") == "italic";
         s.heading |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
         // Map typographic hints to a small native hierarchy. Never pass CSS to WinUI.
@@ -284,6 +313,18 @@ impl Builder {
                     .map(|pt| pt * 4. / 3.)
             })
             .unwrap_or_default();
+        if px.is_finite() && px >= 8. {
+            s.small = px <= 13.;
+            s.compact_heading = (21.0..25.0).contains(&px);
+        } else if matches!(tag, "footer" | "small") {
+            s.small = true;
+        }
+        if tag == "a"
+            && (style_value(el, "text-decoration").contains("underline")
+                || style_value(el, "text-decoration-line").contains("underline"))
+        {
+            s.secondary = true;
+        }
         s.large |= tag == "h1" || (34.0..=96.0).contains(&px);
         s.heading |= s.large || (21.0..34.0).contains(&px);
         s.emphasis |= matches!(tag, "a" | "td")
@@ -686,9 +727,13 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                     runs,
                     heading: false,
                     emphasis,
+                    secondary,
+                    small,
                     centered,
                     ..
                 }) = result.last_mut()
+                    && !*secondary
+                    && !*small
                     && !runs.is_empty()
                     && runs.iter().all(|r| r.bold)
                     && runs.iter().map(|r| r.text.len()).sum::<usize>() <= 80
@@ -770,7 +815,35 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
         {
             let mut pair = result.drain(*left..right + width).collect::<Vec<_>>();
             let second = pair.split_off(width);
-            let cells = [pair, second]
+            // In a matched plan pair, distinguish the primary action from
+            // subsequent plain links. Never infer this from a product name.
+            let mut plans = [pair, second];
+            for plan in &mut plans {
+                let mut primary = false;
+                for item in plan {
+                    if let Block::Paragraph {
+                        heading,
+                        large,
+                        compact_heading,
+                        emphasis,
+                        secondary,
+                        ..
+                    } = item
+                    {
+                        if *heading && !*large {
+                            *compact_heading = true;
+                        }
+                        if *emphasis {
+                            if primary {
+                                *secondary = true;
+                                *emphasis = false;
+                            }
+                            primary = true;
+                        }
+                    }
+                }
+            }
+            let cells = plans
                 .into_iter()
                 .enumerate()
                 .map(|(col, content)| Cell {
@@ -935,6 +1008,72 @@ mod tests {
                 .iter()
                 .any(|b| matches!(b, Block::Table { cols: 2, .. }))
         );
+    }
+    #[test]
+    fn newsletter_plan_actions_and_fine_print_stay_distinct() {
+        for lang in [Cs, En] {
+            let plan = |units: &str| {
+                format!(
+                    r#"<h2>{units} of storage</h2><p style="font-weight:700"><span style="font-weight:400">Plan</span> <b>20</b></p><p><a href="https://docs.example/buy"><b>Annual</b></a></p><p><a href="https://docs.example/month"><b>Monthly</b></a></p>"#
+                )
+            };
+            let input = format!(
+                r#"<h1>Choices</h1><a href="https://docs.example/start">Start</a>{}{}<footer><p style="font-size:7.5pt">Details</p></footer>"#,
+                plan("25 GB"),
+                plan("2 TB")
+            );
+            let mut blocks = convert(&input, lang);
+            assert!(validate(&mut blocks));
+            let out = newsletter(blocks, lang);
+            let cells = out
+                .iter()
+                .find_map(|b| {
+                    if let Block::Table { cells, .. } = b {
+                        Some(cells)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
+            assert_eq!(cells.len(), 2);
+            for c in cells {
+                assert!(matches!(
+                    &c.content[0],
+                    Block::Paragraph {
+                        compact_heading: true,
+                        ..
+                    }
+                ));
+                assert!(
+                    matches!(&c.content[1],Block::Paragraph{runs,..} if !runs[0].bold && runs.last().unwrap().bold)
+                );
+                assert!(matches!(
+                    &c.content[2],
+                    Block::Paragraph {
+                        emphasis: true,
+                        secondary: false,
+                        ..
+                    }
+                ));
+                assert!(matches!(
+                    &c.content[3],
+                    Block::Paragraph {
+                        emphasis: false,
+                        secondary: true,
+                        ..
+                    }
+                ));
+            }
+            assert!(matches!(
+                out.last(),
+                Some(Block::Paragraph {
+                    small: true,
+                    emphasis: false,
+                    ..
+                })
+            ));
+            assert_eq!(citation(&out).matches("Monthly").count(), 2);
+        }
     }
     #[test]
     fn rejects_bad_ipc_dimensions() {
