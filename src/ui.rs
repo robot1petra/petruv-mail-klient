@@ -130,11 +130,12 @@ impl Component for Client {
             session.dispatch(0, Action::Open(n + 3));
         }
         let mut connection = connected::Connection::default();
-        if options.fixture.is_none() && !options.offline_test {
+        if options.fixture.is_none() && (!options.offline_test || options.session_test.is_some()) {
+            let options = *options;
             connection.restoring = true;
-            connection.task = Some(cx.spawn_background(|_| {
+            connection.task = Some(cx.spawn_background(move |_| {
                 Command::Network(connected::Request::Restored(
-                    crate::connection::Account::restore(),
+                    crate::connection::Account::restore(options),
                 ))
             }));
         }
@@ -261,7 +262,7 @@ impl Component for Client {
                 }),
         );
         if self.session.accounts.is_empty() {
-            return self.landing(cx, options.offline_test);
+            return self.landing(cx, options.offline_test, options.session_test.is_some());
         }
         let a = self.session.active();
         let mut layout = Layout::new(self.width, self.folded);

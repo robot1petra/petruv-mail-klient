@@ -17,7 +17,7 @@ Get-AppxPackage -Name Microsoft.WindowsAppRuntime.2 |
 
 ## Jeden program, dvě fáze ověření
 
-Nejdřív spusťte automatické kontroly bez přihlášení. Skript otevře a zavře vlastní proces se smyšlenými daty. Potom spusťte program bez testovacích parametrů. Ponechte si okno PowerShellu otevřené.
+Nejdřív spusťte automatické kontroly bez přihlášení. Skript otevírá samostatné procesy se smyšlenými daty. Testuje běžné zavření okna, automatický návrat do schránky po restartu, zapomenutí účtu po odpojení i jednorázové přihlášení. Pro každý běh používá jedinečnou testovací položku PetrMail.Test ve Správci pověření Windows. Nepoužívá síť ani uložený účet. Tyto kontroly jsou součástí obou jazykových běhů na GitHubu. Potom spusťte program bez testovacích parametrů. Ponechte si okno PowerShellu otevřené.
 
 ```powershell
 .\Test-Mail.ps1 -Lang cs
@@ -26,7 +26,7 @@ $app = Start-Process -FilePath .\petr-mail.exe -PassThru
 $app.Id
 ```
 
-1. V klientu zadejte primární adresu vyhrazené testovací schránky Outlook.com. Stiskněte **Přihlásit a zapamatovat**. Pro test bez uložení použijte **Přihlásit jen jednou**.
+1. V klientu zadejte primární adresu vyhrazené testovací schránky Outlook.com. Stiskněte **Přihlásit a zapamatovat**. Pokud se účet obnovil automaticky, pokračujte rovnou kontrolou Doručené. Živý test předpokládá zapamatované přihlášení.
 2. V systémovém prohlížeči na stejném počítači vyberte odpovídající účet. Přihlášení, MFA a souhlas proveďte osobně. Očekávejte pouze čtení profilu, pošty a kalendáře. Při zapamatování očekávejte také zachování přístupu (`offline_access`). Při neočekávaném požadavku na zápis nebo odesílání nepokračujte. Nikomu nepředávejte kód, token ani adresu po návratu z přihlášení.
 3. Po návratu na localhost zavřete kartu a ověřte zobrazený účet v klientu. Ponechte Doručenou bez hledání a filtrů. Okno ponechte aktivní a viditelné, nejlépe maximalizované. Přihlášení má limit tři minuty.
 4. Ve stejném PowerShellu spusťte test přihlášeného procesu.
@@ -35,7 +35,7 @@ $app.Id
 .\Test-Mail.ps1 -Live -ProcessId $app.Id
 ```
 
-Test pracuje přes Windows UI Automation jen s ověřeným procesem. Otevře první zprávu, přepne do kalendáře, přepne týden a agendu, poté se vrátí do pošty a obnoví seznam. Při prázdné schránce označí kontrolu těla jako SKIP. Zobrazení prvků samo neprokazuje správnost skutečného obsahu. Ručně porovnejte očekávaný text, časy schůzek a stav nepřečtené zprávy s Outlookem. Při testu zapamatování zavřete okno křížkem, spusťte klienta znovu a ověřte návrat do správné schránky bez prohlížeče. Zjistěte nové PID. Nakonec zvolte **Odpojit** a ověřte, že při dalším spuštění se zobrazí přihlášení. Přihlášení v prohlížeči zůstává samostatné.
+Test pracuje přes Windows UI Automation jen s ověřeným procesem. Otevře první zprávu, přepne do kalendáře, přepne týden a agendu, poté se vrátí do pošty a obnoví seznam. Při prázdné schránce označí kontrolu těla jako SKIP. Zobrazení prvků samo neprokazuje správnost skutečného obsahu. Ručně porovnejte očekávaný text, časy schůzek a stav nepřečtené zprávy s Outlookem. Test spustí druhou kopii stejného EXE a ověří automatický návrat do stejné schránky bez interakce. Adresy porovná pouze v paměti. Při zobrazení přihlašovací obrazovky místo schránky test selže. Zavře jen vlastní kopii. Původní klient zůstane připojený. Pro zachování přihlášení okno zavírejte křížkem. **Odpojit** použijte pouze pro úmyslné odstranění uloženého přístupu.
 
 ## Zadání pro místní Codex
 

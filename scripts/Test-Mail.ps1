@@ -10,7 +10,8 @@
   .\Test-Mail.ps1 -Live -ProcessId 1234
 .NOTES
   Use 64-bit Windows PowerShell. Default mode starts only the offline self-test.
-  For -Live, sign in manually first and leave the visible client on its inbox.
+  For -Live, leave the signed-in client on its inbox. The test also starts a
+  second copy to verify automatic restore, and closes only that copy.
   Controls are located by automation ID. No screenshots, clipboard or keyboard input.
 #>
 [CmdletBinding(DefaultParameterSetName = 'SelfTest')]
@@ -27,6 +28,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $app = $null
 $owned = $false
+$testKey = $null
+$completed = $false
 $stage = 'initialization (64-bit Windows PowerShell 5.1, interactive desktop)'
 
 function Find-PilotControl($Root, [string] $Id) {
@@ -78,6 +81,39 @@ function Invoke-PilotButton([string] $Id) {
     $action.Invoke()
 }
 
+function Start-CheckedPilot([string[]] $Arguments) {
+    $script:stage = 'starting a new pilot process'
+    $process = Start-Process -FilePath $file.FullName -WorkingDirectory $file.DirectoryName -PassThru `
+        -ArgumentList $Arguments
+    try {
+        [void]$process.WaitForInputIdle(10000)
+        $process.Refresh()
+        if ($process.HasExited -or $process.SessionId -ne $sessionId -or
+            $process.MainModule.FileName -ine $file.FullName) { throw 'Unexpected process.' }
+        return $process
+    } catch {
+        $process.Dispose()
+        throw
+    }
+}
+
+function Restart-OfflinePilot {
+    if (!$owned -or $Live) { throw 'Not an offline process.' }
+    $script:stage = 'closing the offline window normally'
+    if ($app.HasExited -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
+        throw 'Normal close failed.'
+    }
+    $app.Dispose()
+    $script:app = $null
+    $script:app = Start-CheckedPilot $offlineArguments
+}
+
+function Assert-Startup([string] $Expected) {
+    $marker = Wait-PilotControl @('PilotError', 'PilotSignIn', 'PilotLocal', 'PilotLive')
+    $script:stage = "checking startup state $Expected"
+    if ($marker.Current.AutomationId -ne $Expected) { throw 'Unexpected startup state.' }
+}
+
 try {
     if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSEdition -ne 'Desktop' -or
         ![Environment]::Is64BitProcess -or ![Environment]::UserInteractive) {
@@ -99,10 +135,9 @@ try {
         if (!$Live) { throw 'Explicit -Live required.' }
         $app = Get-Process -Id $ProcessId
     } else {
-        $app = Start-Process -FilePath $file.FullName -WorkingDirectory $file.DirectoryName -PassThru `
-            -ArgumentList @('--self-test', '--lang', $Lang.ToLowerInvariant())
-        [void]$app.WaitForInputIdle(10000)
-        $app.Refresh()
+        $testKey = [guid]::NewGuid().ToString('N')
+        $offlineArguments = @('--self-test', '--session-test', $testKey, '--lang', $Lang.ToLowerInvariant())
+        $app = Start-CheckedPilot $offlineArguments
     }
     if ($app.HasExited -or $app.SessionId -ne $sessionId -or $app.MainModule.FileName -ine $file.FullName) {
         throw 'Process mismatch.'
@@ -111,10 +146,12 @@ try {
 
     $mailIds = @('PilotMessage0')
     if ($Live) {
-        [void](Wait-PilotControl 'PilotLive')
+        $expectedAccount = ((Wait-PilotControl 'PilotLive').Current.Name -split '\s+\u00b7\s+')[-1]
+        if (!$expectedAccount.EndsWith('@outlook.com', [StringComparison]::OrdinalIgnoreCase)) { throw 'No account marker.' }
         Write-Host 'LIVE  Attached to the specified pilot. No sign-in or disconnect.'
         $mailIds += 'PilotEmpty'
     } else {
+        Assert-Startup 'PilotSignIn'
         Invoke-PilotButton 'PilotSignIn'
     }
     [void](Wait-PilotControl 'PilotRefresh')
@@ -158,10 +195,35 @@ try {
     [void](Wait-PilotControl $mailIds)
     Write-Host 'PASS  Inbox refresh.'
     if ($owned) {
+        Restart-OfflinePilot
+        Assert-Startup 'PilotLocal'
+        [void](Wait-PilotControl 'PilotMessage0')
+        Write-Host 'PASS  Remembered sign-in survived normal close and restart.'
         Invoke-PilotButton 'PilotDisconnect'
-        [void](Wait-PilotControl 'PilotSignIn')
-        Write-Host 'PASS  Offline disconnect.'
+        Assert-Startup 'PilotSignIn'
+        Restart-OfflinePilot
+        Assert-Startup 'PilotSignIn'
+        Write-Host 'PASS  Disconnect cleared remembered sign-in across restart.'
+        Invoke-PilotButton 'PilotSignInOnce'
+        [void](Wait-PilotControl 'PilotMessage0')
+        Restart-OfflinePilot
+        Assert-Startup 'PilotSignIn'
+        Write-Host 'PASS  One-time sign-in did not persist.'
+    } else {
+        # The original live window remains open and signed in. Never submit a login.
+        $app.Dispose()
+        $app = $null
+        $app = Start-CheckedPilot @('--lang', 'en')
+        $owned = $true
+        Assert-Startup 'PilotLive'
+        $stage = 'checking the restored account'
+        if (((Wait-PilotControl 'PilotLive').Current.Name -split '\s+\u00b7\s+')[-1] -ine $expectedAccount) {
+            throw 'Unexpected restored account.'
+        }
+        [void](Wait-PilotControl @('PilotMessage0', 'PilotEmpty'))
+        Write-Host 'PASS  Live sign-in restored in a fresh process without interaction.'
     }
+    $completed = $true
 } catch {
     # Do not log the underlying UIA exception, window title, path or control text.
     throw "Pilot UI check failed at $stage."
@@ -175,5 +237,9 @@ try {
         } finally {
             $app.Dispose()
         }
+    }
+    if (!$completed -and $null -ne $testKey) {
+        # Only the isolated synthetic credential generated for this invocation.
+        & "$env:SystemRoot\System32\cmdkey.exe" "/delete:PetrMail.Test/$testKey" *> $null
     }
 }

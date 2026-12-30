@@ -1,14 +1,18 @@
 //! A single generic credential, local to this Windows user and computer.
 use crate::connection::{Failure, valid_address};
+use crate::options::Options;
 use std::ptr;
 use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
 use windows_sys::Win32::Security::Credentials::*;
 use zeroize::{Zeroize, Zeroizing};
 
-fn target() -> Vec<u16> {
-    format!("PetrMail/{}/v1\0", crate::connection::CLIENT_ID)
-        .encode_utf16()
-        .collect()
+fn target(options: Options) -> Result<Vec<u16>, Failure> {
+    let name = match (options.offline_test, options.session_test, options.fixture) {
+        (true, Some(id), None) => format!("PetrMail.Test/{id:032x}\0"),
+        (false, None, None) => format!("PetrMail/{}/v1\0", crate::connection::CLIENT_ID),
+        _ => return Err(Failure::Storage),
+    };
+    Ok(name.encode_utf16().collect())
 }
 
 fn decode(blob: &[u8]) -> Result<(String, Zeroizing<String>), Failure> {
@@ -20,8 +24,8 @@ fn decode(blob: &[u8]) -> Result<(String, Zeroizing<String>), Failure> {
     Ok((address.to_owned(), Zeroizing::new(refresh.to_owned())))
 }
 
-pub fn load() -> Result<Option<(String, Zeroizing<String>)>, Failure> {
-    let key = target();
+pub fn load(options: Options) -> Result<Option<(String, Zeroizing<String>)>, Failure> {
+    let key = target(options)?;
     let mut raw = ptr::null_mut();
     // SAFETY: key is NUL terminated, raw is an output pointer. Only read the
     // returned allocation on success and release it exactly once with CredFree.
@@ -50,8 +54,8 @@ pub fn load() -> Result<Option<(String, Zeroizing<String>)>, Failure> {
     }
 }
 
-pub fn save(address: &str, refresh: &str) -> Result<(), Failure> {
-    let mut key = target();
+pub fn save(options: Options, address: &str, refresh: &str) -> Result<(), Failure> {
+    let mut key = target(options)?;
     let mut bytes = Zeroizing::new(format!("{address}\n{refresh}").into_bytes());
     if bytes.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
         return Err(Failure::Storage);
@@ -71,8 +75,8 @@ pub fn save(address: &str, refresh: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-pub fn forget() -> Result<(), Failure> {
-    let key = target();
+pub fn forget(options: Options) -> Result<(), Failure> {
+    let key = target(options)?;
     // SAFETY: key lives until CredDeleteW returns and contains a final NUL.
     unsafe {
         if CredDeleteW(key.as_ptr(), CRED_TYPE_GENERIC, 0) == 0 && GetLastError() != ERROR_NOT_FOUND

@@ -174,10 +174,10 @@ impl Client {
                 }
             }
             Disconnect => {
-                let error = if options.offline_test {
+                let error = if options.offline_test && options.session_test.is_none() {
                     None
                 } else {
-                    crate::credentials::forget().err()
+                    crate::credentials::forget(options).err()
                 };
                 self.disconnect(error);
             }
@@ -203,7 +203,7 @@ impl Client {
         }
     }
 
-    pub(super) fn landing(&self, cx: &Ctx, offline: bool) -> View {
+    pub(super) fn landing(&self, cx: &Ctx, offline: bool, session_test: bool) -> View {
         let l = self.lang;
         let mut items: Vec<View> = vec![
             icon(Symbol::Mail).into(),
@@ -260,12 +260,15 @@ impl Client {
                     .content(label)
                     .automation_id("PilotSignIn")
                     .style(ButtonStyle::Accent)
-                    .on_click(cx.message(Command::Network(Request::Connect(!offline))))
+                    .on_click(
+                        cx.message(Command::Network(Request::Connect(!offline || session_test))),
+                    )
                     .into(),
             );
-            if !offline {
+            if !offline || session_test {
                 items.push(
                     Button::new()
+                        .automation_id("PilotSignInOnce")
                         .content(l.pick("Přihlásit jen jednou", "Sign in just once"))
                         .on_click(cx.message(Command::Network(Request::Connect(false))))
                         .into(),

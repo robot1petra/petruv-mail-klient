@@ -456,6 +456,15 @@ mod tests {
 
     #[test]
     fn loopback_flow_uses_pkce_and_only_delegated_read_permissions() {
+        check_flow(false, "User.Read Mail.Read Calendars.Read");
+    }
+
+    #[test]
+    fn remembered_sign_in_requests_offline_access_without_write_scopes() {
+        check_flow(true, "User.Read Mail.Read Calendars.Read offline_access");
+    }
+
+    fn check_flow(remember: bool, scopes: &str) {
         // Only a local TCP connection. The HTTPS exchange is a deterministic test double.
         let mut browser = None;
         let launch = |url: &Url| {
@@ -464,7 +473,7 @@ mod tests {
             assert_eq!(args["client_id"], TEST_ID);
             assert_eq!(args["response_type"], "code");
             assert_eq!(args["response_mode"], "query");
-            assert_eq!(args["scope"], "User.Read Mail.Read Calendars.Read");
+            assert_eq!(args["scope"], scopes);
             assert_eq!(args["prompt"], "select_account");
             assert_eq!(args["code_challenge_method"], "S256");
             assert!(!args["code_challenge"].is_empty());
@@ -492,14 +501,14 @@ mod tests {
             assert_eq!(form["client_id"], TEST_ID);
             assert_eq!(form["grant_type"], "authorization_code");
             assert_eq!(form["code"], "fixture-code");
-            assert_eq!(form["scope"], "User.Read Mail.Read Calendars.Read");
+            assert_eq!(form["scope"], scopes);
             assert!(form["code_verifier"].len() >= 43);
             assert!(!form.contains_key("client_secret"));
             Ok(oauth2::http::Response::builder()
                 .header("Content-Type", "application/json")
                 .body(br#"{"access_token":"fixture-token","token_type":"Bearer","scope":"User.Read Mail.Read Calendars.Read"}"#.to_vec()).unwrap())
         };
-        let token = run_flow(TEST_ID, false, launch, &exchange).unwrap();
+        let token = run_flow(TEST_ID, remember, launch, &exchange).unwrap();
         assert_eq!(token.access.as_str(), "fixture-token");
         let mut reply = String::new();
         browser.unwrap().read_to_string(&mut reply).unwrap();

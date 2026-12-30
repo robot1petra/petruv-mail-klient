@@ -4,6 +4,7 @@ use crate::{html::FIXTURES, language::Language};
 pub struct Options {
     pub lang: Language,
     pub offline_test: bool,
+    pub session_test: Option<u128>,
     pub fixture: Option<usize>,
     pub width: u16,
     pub dark: bool,
@@ -16,10 +17,18 @@ impl Options {
         let mut width = None;
         let mut lang = vec![];
         let mut offline_test = false;
+        let mut session_test = None;
         let mut dark = false;
         while let Some(arg) = iter.next() {
             match arg.as_str() {
                 "--self-test" if !offline_test && fixture.is_none() => offline_test = true,
+                "--session-test" if session_test.is_none() => {
+                    let id = iter.next()?;
+                    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return None;
+                    }
+                    session_test = Some(u128::from_str_radix(id, 16).ok()?);
+                }
                 "--fixture" if fixture.is_none() && !offline_test => {
                     let index = iter.next()?.parse::<usize>().ok()?.checked_sub(1)?;
                     FIXTURES.get(index)?;
@@ -41,7 +50,11 @@ impl Options {
                 _ => return None,
             }
         }
+        if session_test.is_some() && !offline_test {
+            return None;
+        }
         Some(Self {
+            session_test,
             lang: Language::resolve(&lang, system)?,
             offline_test,
             fixture,
@@ -53,6 +66,26 @@ impl Options {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_test_requires_offline_mode_and_an_isolated_key() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let parse = |args: &[&str]| {
+            Options::parse(
+                &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                Language::Cs,
+            )
+        };
+        assert!(parse(&["--session-test", id]).is_none());
+        assert!(parse(&["--fixture", "1", "--session-test", id]).is_none());
+        assert!(parse(&["--self-test", "--session-test", "../live"]).is_none());
+        assert!(
+            parse(&["--self-test", "--session-test", id])
+                .unwrap()
+                .session_test
+                .is_some()
+        );
+    }
+
     #[test]
     fn fixture_cli_accepts_only_packaged_indices() {
         let parse = |s: &str| {
