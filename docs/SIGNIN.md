@@ -1,0 +1,43 @@
+# Připojení účtu Microsoft pro čtení
+
+> Podklad pro budoucí pilot. Lokální demo nemá přihlašovací obrazovku ani klienta Graph a nepotřebuje žádnou registraci. Při testech se používají pouze simulované odpovědi.
+
+## Registrace aplikace pro budoucí pilot
+
+Jednu registraci mohou používat osobní účty se schránkou Outlook.com i pracovní a školní účty s Exchange Online ve veřejném cloudu. Registraci připravuje vlastník aplikace nebo správce. Používejte pouze veřejné **Application (client) ID** schválené registrace.
+
+1. V [Microsoft Entra admin center](https://entra.microsoft.com/) vyberte správný tenant. Otevřete **Entra ID → App registrations → New registration**. Použijte samostatnou registraci pro pilot, aby se dříve udělená oprávnění jiné aplikace nepřenesla do testu.
+2. Zvolte srozumitelný název a v **Supported account types** vyberte **Any Entra ID Tenant + Personal Microsoft accounts** (`AzureADandPersonalMicrosoftAccount`). Potvrďte **Register**.
+3. V **Overview** zkopírujte **Application (client) ID**. Jde o veřejný identifikátor ve formátu GUID. **Object ID** a **Directory (tenant) ID** slouží jiným účelům.
+4. V **Authentication → Redirect URI configuration → Add Redirect URI** vyberte **Mobile and desktop applications**. Ve starším rozhraní se volba jmenuje **Add a platform**. Jako vlastní adresu zadejte přesně `http://localhost` bez portu a potvrďte **Configure**. Použijte jedinou takovou adresu. Vynechte platformy Web a SPA, implicitní tok i přihlašovací údaje klienta. Volbu **Allow public client flows** pro toky bez návratové adresy ponechte ve výchozím stavu.
+5. V **API permissions → Add a permission → Microsoft Graph → Delegated permissions** doplňte chybějící oprávnění z tabulky a potvrďte **Add permissions**. `User.Read` bývá předvybrané. Pro tento pilot nepřidávejte žádná aplikační ani zápisová oprávnění.
+
+| Delegované oprávnění | Co může aplikace číst |
+| --- | --- |
+| `User.Read` | Profil přihlášeného uživatele |
+| `Mail.Read` | Poštu v jeho schránce včetně obsahu zpráv a příloh |
+| `Calendars.Read` | Události v jeho kalendářích |
+
+**Pracovní účty.** Výchozí zásady Microsoft Entra mohou pro čtení pošty a kalendáře vyžadovat souhlas správce. Pokud se zobrazí žádost o schválení, postupujte podle pravidel příslušné organizace. Správce zkontroluje ID, vydavatele a přesný seznam oprávnění. Volba **Grant admin consent** uděluje souhlas pro celý tenant. Pro omezený pilot je vhodné omezit přístup k podnikové aplikaci na přiřazené testovací uživatele. Zachovejte pravidla Conditional Access.
+
+## Jak funguje izolovaný modul
+
+Klient vyžaduje autorizační kód přes Microsoft identity platform v2 (`common`), kontroluje jednorázový `state` a používá PKCE S256. Po dobu nejvýše tří minut čeká na návrat prohlížeče na náhodném portu rozhraní `127.0.0.1`. Následující výměna kódu za token má limit 25 sekund. Při zavření karty bez návratu se čekání ukončí po vypršení limitu.
+
+Tato verze získává přístupový token pouze pro aktuální relaci v paměti. Nežádá o `offline_access` ani o ID token. Po skončení platnosti přístupu se znovu přihlaste. Zavření aplikace neodhlašuje účet v prohlížeči ani neruší dříve udělený souhlas. Pilot nepoužívá WAM. Organizace, která vyžaduje konkrétního zprostředkovatele přihlášení, může přístup zamítnout.
+
+## Při potížích
+
+| Projev | Co ověřit |
+| --- | --- |
+| Chybné ID nebo nepodporovaný typ účtu | Zkontrolujte **Application (client) ID** a oba podporované typy účtů v registraci. |
+| `AADSTS50011` nebo požadavek na klientské tajemství | Ověřte platformu **Mobile and desktop applications** a jedinou adresu `http://localhost`. Nevytvářejte klientské tajemství. |
+| Prohlížeč se nevrátí do aplikace | Spusťte prohlížeč na stejném počítači. Ověřte dostupnost místního IPv4 rozhraní a platnost tříminutového limitu. Není třeba povolovat příchozí spojení ze sítě. |
+| Přístup zablokovala organizace | Požádejte správce o kontrolu souhlasu, přiřazení a protokolů přihlášení v Entra. Při hlášení potíží nesdílejte celou adresu z prohlížeče, může obsahovat jednorázový kód. |
+
+## Zdroje
+
+- Microsoft Learn · [Registrace aplikace](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app) a [konfigurace desktopového klienta](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration)
+- Microsoft Learn · [Přidání návratové adresy](https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-redirect-uri) a [výjimky pro localhost](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#localhost-exceptions)
+- Microsoft Learn · [Delegovaná oprávnění Graphu](https://learn.microsoft.com/en-us/graph/permissions-reference) a [zásady souhlasu](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies)
+- Microsoft Learn · [Autorizační kód a PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) a [typ veřejného klienta](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest#isfallbackpublicclient-attribute)

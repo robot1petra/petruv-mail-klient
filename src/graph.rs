@@ -1,0 +1,608 @@
+//! Read-only Graph v1.0. Call on a worker thread. Data and tokens stay in memory.
+//! Untrusted strings are display text only. Never pass them to an HTML/RTF parser,
+//! shell, auto-linker or URL loader.
+
+use std::io::Read;
+use std::time::Duration;
+
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use reqwest::{StatusCode, blocking::Client, header, redirect, retry, tls};
+use serde::{Deserialize, de::DeserializeOwned};
+use url::Url;
+use zeroize::Zeroizing;
+
+pub use crate::model::{Event, Message, Snapshot};
+
+/// Never propagate request URLs, tokens, response bodies or server error text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GraphError {
+    Access,
+    Network,
+    Throttled,
+    InvalidData,
+    Service,
+}
+
+use GraphError::InvalidData;
+
+const MIB: usize = 1024 * 1024;
+const INBOX_SIZE: usize = 50;
+const EVENT_LIMIT: usize = 1000;
+const IMMUTABLE: &str = r#"IdType="ImmutableId""#;
+const TEXT_BODY: &str = r#"IdType="ImmutableId", outlook.body-content-type="text""#;
+const UTC_EVENTS: &str = r#"IdType="ImmutableId", outlook.timezone="UTC""#;
+
+/// The first inbox page and the current seven local dates in the primary calendar.
+pub fn fetch(token: &str) -> Result<Snapshot, GraphError> {
+    let client = client()?;
+    let profile: Profile = get(
+        &client,
+        token,
+        endpoint(&[], "id,mail,userPrincipalName")?,
+        None,
+        64 * 1024,
+    )?;
+    let address = profile.address()?;
+    validate_id(&profile.id)?;
+
+    let today = Local::now().date_naive();
+    let inbox: Page<MailRow> = get(&client, token, inbox_url()?, Some(IMMUTABLE), 2 * MIB)?;
+    if inbox.value.len() > INBOX_SIZE {
+        return Err(InvalidData);
+    }
+    let messages = inbox
+        .value
+        .into_iter()
+        .map(|row| row.message(today))
+        .collect::<Result<_, _>>()?;
+
+    let calendar: Page<EventRow> = get(
+        &client,
+        token,
+        calendar_url(today)?,
+        Some(UTC_EVENTS),
+        4 * MIB,
+    )?;
+    let events = calendar.events()?;
+    Ok(Snapshot {
+        id: profile.id,
+        address,
+        messages,
+        events,
+    })
+}
+
+/// Request the selected message only. This never changes isRead.
+pub fn body(token: &str, message_id: &str) -> Result<String, GraphError> {
+    let url = body_url(message_id)?;
+    let result: BodyRow = get(&client()?, token, url, Some(TEXT_BODY), 5 * MIB)?;
+    result.plain_text(message_id)
+}
+
+fn endpoint(segments: &[&str], select: &str) -> Result<Url, GraphError> {
+    let mut url = Url::parse("https://graph.microsoft.com/v1.0/me").map_err(|_| InvalidData)?;
+    url.path_segments_mut()
+        .map_err(|_| InvalidData)?
+        .extend(segments);
+    url.query_pairs_mut().append_pair("$select", select);
+    Ok(url)
+}
+
+fn inbox_url() -> Result<Url, GraphError> {
+    let mut url = endpoint(
+        &["mailFolders", "inbox", "messages"],
+        "id,subject,from,replyTo,receivedDateTime,bodyPreview,isRead,hasAttachments",
+    )?;
+    url.query_pairs_mut()
+        .append_pair("$orderby", "receivedDateTime desc")
+        .append_pair("$top", &INBOX_SIZE.to_string());
+    Ok(url)
+}
+
+fn calendar_url(date: NaiveDate) -> Result<Url, GraphError> {
+    let mut url = endpoint(
+        &["calendar", "calendarView"],
+        "id,subject,start,end,isAllDay,isCancelled,location,organizer",
+    )?;
+    // Resolve each boundary independently. A week spanning a DST change
+    // may contain 167 or 169 hours.
+    let until = date.checked_add_days(Days::new(7)).ok_or(InvalidData)?;
+    url.query_pairs_mut()
+        .append_pair("startDateTime", &midnight(date)?.to_rfc3339())
+        .append_pair("endDateTime", &midnight(until)?.to_rfc3339())
+        .append_pair("$top", &EVENT_LIMIT.to_string());
+    Ok(url)
+}
+
+fn body_url(id: &str) -> Result<Url, GraphError> {
+    validate_id(id)?;
+    endpoint(&["messages", id], "id,body")
+}
+
+fn validate_id(id: &str) -> Result<(), GraphError> {
+    // Outlook IDs are opaque and case-sensitive. The URL builder also encodes
+    // any slash in base64 as part of this single path segment.
+    if id.is_empty()
+        || id.len() > 2048
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/=_-".contains(&b))
+    {
+        return Err(InvalidData);
+    }
+    Ok(())
+}
+
+fn client() -> Result<Client, GraphError> {
+    Client::builder()
+        .https_only(true)
+        .min_tls_version(tls::Version::TLS_1_2)
+        .redirect(redirect::Policy::none())
+        .referer(false)
+        .retry(retry::never())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|_| GraphError::Network)
+}
+
+fn get<T: DeserializeOwned>(
+    client: &Client,
+    token: &str,
+    url: Url,
+    prefer: Option<&str>,
+    limit: usize,
+) -> Result<T, GraphError> {
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(GraphError::Access);
+    }
+    let mut request = client
+        .get(url)
+        .bearer_auth(token)
+        .header(header::ACCEPT, "application/json");
+    if let Some(value) = prefer {
+        request = request.header("Prefer", value);
+    }
+    let response = request.send().map_err(|_| GraphError::Network)?;
+    check_status(response.status())?;
+    let json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"));
+    if !json
+        || response
+            .content_length()
+            .is_some_and(|size| size > limit as u64)
+    {
+        return Err(InvalidData);
+    }
+    read_json(response, limit)
+}
+
+fn check_status(status: StatusCode) -> Result<(), GraphError> {
+    match status {
+        StatusCode::OK => Ok(()),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(GraphError::Access),
+        StatusCode::TOO_MANY_REQUESTS => Err(GraphError::Throttled),
+        _ => Err(GraphError::Service),
+    }
+}
+
+fn read_json<T: DeserializeOwned>(reader: impl Read, limit: usize) -> Result<T, GraphError> {
+    // Also bound chunked responses where Content-Length is missing.
+    let mut bytes = Zeroizing::new(Vec::new());
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| GraphError::Network)?;
+    if bytes.len() > limit {
+        return Err(InvalidData);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| InvalidData)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Profile {
+    id: String,
+    mail: Option<String>,
+    user_principal_name: Option<String>,
+}
+
+impl Profile {
+    fn address(&self) -> Result<String, GraphError> {
+        [self.mail.as_deref(), self.user_principal_name.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .map(|s| display_text(s, false))
+            .ok_or(InvalidData)
+    }
+}
+
+#[derive(Deserialize)]
+struct Page<T> {
+    value: Vec<T>,
+    #[serde(rename = "@odata.nextLink")]
+    next_link: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct Recipient {
+    #[serde(rename = "emailAddress")]
+    email_address: Option<Address>,
+}
+
+#[derive(Deserialize)]
+struct Address {
+    name: Option<String>,
+    address: Option<String>,
+}
+
+impl Recipient {
+    fn address(&self) -> String {
+        let value = self
+            .email_address
+            .as_ref()
+            .and_then(|a| a.address.as_deref())
+            .unwrap_or_default();
+        display_text(value, false)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MailRow {
+    id: String,
+    subject: Option<String>,
+    from: Option<Recipient>,
+    reply_to: Option<Vec<Recipient>>,
+    received_date_time: String,
+    body_preview: Option<String>,
+    is_read: bool,
+    has_attachments: bool,
+}
+
+impl MailRow {
+    fn message(self, today: NaiveDate) -> Result<Message, GraphError> {
+        validate_id(&self.id)?;
+        let received = DateTime::parse_from_rfc3339(&self.received_date_time)
+            .map_err(|_| InvalidData)?
+            .with_timezone(&Local);
+        let format = if received.date_naive() == today {
+            "%H:%M"
+        } else if received.year() == today.year() {
+            "%d.%m."
+        } else {
+            "%d.%m.%y"
+        };
+        let sender = self.from.unwrap_or_default();
+        let from = sender.address();
+        let name = sender
+            .email_address
+            .and_then(|a| a.name)
+            .unwrap_or_default();
+        let reply_to = self
+            .reply_to
+            .unwrap_or_default()
+            .iter()
+            .map(Recipient::address)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(Message {
+            id: self.id,
+            subject: display_text(self.subject.as_deref().unwrap_or_default(), false),
+            name: if name.trim().is_empty() {
+                from.clone()
+            } else {
+                display_text(&name, false)
+            },
+            from,
+            reply_to,
+            time: received.format(format).to_string(),
+            preview: display_text(&self.body_preview.unwrap_or_default(), false),
+            unread: !self.is_read,
+            attachment: self.has_attachments,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct BodyRow {
+    id: String,
+    body: ItemBody,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemBody {
+    content_type: String,
+    content: String,
+}
+
+impl BodyRow {
+    fn plain_text(self, expected: &str) -> Result<String, GraphError> {
+        if self.id != expected
+            || !self.body.content_type.eq_ignore_ascii_case("text")
+            || self.body.content.len() > MIB
+        {
+            return Err(InvalidData);
+        }
+        Ok(display_text(&self.body.content, true))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventRow {
+    id: String,
+    subject: Option<String>,
+    start: CalendarTime,
+    end: CalendarTime,
+    is_all_day: bool,
+    is_cancelled: bool,
+    location: Option<Location>,
+    organizer: Option<Recipient>,
+}
+
+#[derive(Deserialize)]
+struct Location {
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalendarTime {
+    date_time: String,
+    time_zone: String,
+}
+
+impl CalendarTime {
+    fn local(&self, all_day: bool) -> Result<DateTime<Local>, GraphError> {
+        if !self.time_zone.eq_ignore_ascii_case("UTC") {
+            return Err(InvalidData);
+        }
+        let value = self.date_time.strip_suffix('Z').unwrap_or(&self.date_time);
+        let t = NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
+            .map_err(|_| InvalidData)?;
+        if all_day && t.time() == NaiveTime::MIN {
+            // All-day dates are floating calendar dates, not instants that
+            // should drift into the previous day west of the UTC meridian.
+            return midnight(t.date());
+        }
+        Ok(t.and_utc().with_timezone(&Local))
+    }
+}
+
+fn midnight(date: NaiveDate) -> Result<DateTime<Local>, GraphError> {
+    Local
+        .from_local_datetime(&date.and_time(NaiveTime::MIN))
+        .earliest()
+        .ok_or(InvalidData)
+}
+
+impl Page<EventRow> {
+    fn events(self) -> Result<Vec<Event>, GraphError> {
+        // Do not follow URLs from responses. An incomplete calendar must
+        // not appear to be a complete week with apparently free slots.
+        if self.next_link.is_some() || self.value.len() > EVENT_LIMIT {
+            return Err(InvalidData);
+        }
+        let mut events = self
+            .value
+            .into_iter()
+            .filter(|row| !row.is_cancelled)
+            .map(EventRow::event)
+            .collect::<Result<Vec<_>, _>>()?;
+        events.sort_by_key(|e| e.start);
+        Ok(events)
+    }
+}
+
+impl EventRow {
+    fn event(self) -> Result<Event, GraphError> {
+        validate_id(&self.id)?;
+        let start = self.start.local(self.is_all_day)?;
+        let end = self.end.local(self.is_all_day)?;
+        if end < start {
+            return Err(InvalidData);
+        }
+        let place = self
+            .location
+            .and_then(|loc| loc.display_name)
+            .unwrap_or_default();
+        Ok(Event {
+            id: self.id,
+            subject: display_text(self.subject.as_deref().unwrap_or_default(), false),
+            start,
+            end,
+            all_day: self.is_all_day,
+            location: display_text(&place, false),
+            organizer: self.organizer.unwrap_or_default().address(),
+        })
+    }
+}
+
+// Keep headers on one line and make direction overrides and invisible
+// separators conspicuous. Preserve ordinary newlines and tabs in the reader.
+fn display_text(raw: &str, multiline: bool) -> String {
+    let mut text = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' | '\n' | '\u{2028}' | '\u{2029}' => {
+                if c == '\r' {
+                    chars.next_if_eq(&'\n');
+                }
+                text.push(if multiline { '\n' } else { ' ' });
+            }
+            '\t' if multiline => text.push(c),
+            '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}' => text.push('�'),
+            _ if c.is_control() => text.push('�'),
+            _ => text.push(c),
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn inbox_is_metadata_only_and_message_ids_stay_in_one_segment() {
+        let url = inbox_url().unwrap();
+        assert_eq!(url.path(), "/v1.0/me/mailFolders/inbox/messages");
+        let query = url
+            .query_pairs()
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(query["$top"], "50");
+        assert_eq!(query["$orderby"], "receivedDateTime desc");
+        assert!(
+            !query["$select"]
+                .split(',')
+                .any(|s| matches!(s, "body" | "attachments" | "webLink"))
+        );
+        let url = body_url("aA/b+c-d_==").unwrap();
+        assert_eq!(
+            url.origin().ascii_serialization(),
+            "https://graph.microsoft.com"
+        );
+        assert_eq!(url.path(), "/v1.0/me/messages/aA%2Fb+c-d_==");
+        for id in [
+            "",
+            "..",
+            "../sendMail",
+            "a?foo",
+            "a#frag",
+            "%2e%2e",
+            "x\r\n",
+        ] {
+            assert_eq!(body_url(id), Err(InvalidData));
+        }
+    }
+
+    #[test]
+    fn enforce_wire_limit_and_map_errors_without_error_bodies() {
+        assert_eq!(read_json::<u32>(&b"123"[..], 3), Ok(123));
+        assert_eq!(read_json::<u32>(&b"1234"[..], 3), Err(InvalidData));
+        assert_eq!(read_json::<u32>(&b"xx"[..], 3), Err(InvalidData));
+        assert_eq!(
+            check_status(StatusCode::UNAUTHORIZED),
+            Err(GraphError::Access)
+        );
+        assert_eq!(check_status(StatusCode::FORBIDDEN), Err(GraphError::Access));
+        assert_eq!(
+            check_status(StatusCode::TOO_MANY_REQUESTS),
+            Err(GraphError::Throttled)
+        );
+        assert_eq!(check_status(StatusCode::FOUND), Err(GraphError::Service));
+    }
+
+    #[test]
+    fn profile_comes_from_graph_and_missing_mail_uses_upn() {
+        let profile: Profile = serde_json::from_value(json!({
+            "id": "123", "mail": null, "userPrincipalName": "box@example.test"
+        }))
+        .unwrap();
+        assert_eq!(profile.address().unwrap(), "box@example.test");
+    }
+
+    #[test]
+    fn message_keeps_all_reply_addresses_and_exposes_direction_controls() {
+        let row: MailRow = serde_json::from_value(json!({
+            "id": "AAa", "subject": null,
+            "from": {"emailAddress": {"name": "Jana\r\nOd", "address": "a\u{202e}@example.test"}},
+            "replyTo": [
+                {"emailAddress": {"address": "b@example.test"}},
+                {"emailAddress": {"address": "c@example.test"}}
+            ],
+            "receivedDateTime": "2026-11-02T03:04:05.1234567Z",
+            "bodyPreview": "první\r\ndruhý", "isRead": false, "hasAttachments": true
+        }))
+        .unwrap();
+        let m = row.message(Local::now().date_naive()).unwrap();
+        assert_eq!(m.name, "Jana Od");
+        assert_eq!(m.from, "a�@example.test");
+        assert_eq!(m.reply_to, "b@example.test, c@example.test");
+        assert!(m.subject.is_empty());
+        assert_eq!(m.preview, "první druhý");
+        assert!(m.unread && m.attachment);
+    }
+
+    #[test]
+    fn strict_plain_text_and_case_sensitive_body_id() {
+        let accept = |kind: &str, id: &str, text: &str| {
+            let row = BodyRow {
+                id: id.into(),
+                body: ItemBody {
+                    content_type: kind.into(),
+                    content: text.into(),
+                },
+            };
+            row.plain_text("Aa")
+        };
+        assert_eq!(accept("Text", "Aa", "a\r\nb\tc"), Ok("a\nb\tc".into()));
+        assert_eq!(accept("html", "Aa", "<img>"), Err(InvalidData));
+        assert_eq!(accept("text", "aa", "data"), Err(InvalidData));
+        assert_eq!(accept("text", "Aa", &"X".repeat(MIB + 1)), Err(InvalidData));
+    }
+
+    #[test]
+    fn calendar_uses_seven_local_dates_across_dst() {
+        let start = NaiveDate::from_ymd_opt(2026, 3, 26).unwrap();
+        let url = calendar_url(start).unwrap();
+        let query = url
+            .query_pairs()
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(
+            query["startDateTime"],
+            midnight(start).unwrap().to_rfc3339()
+        );
+        let until = NaiveDate::from_ymd_opt(2026, 4, 2).unwrap();
+        assert_eq!(query["endDateTime"], midnight(until).unwrap().to_rfc3339());
+        let timed = CalendarTime {
+            date_time: "2026-03-29T04:30:00.0000000".into(),
+            time_zone: "UTC".into(),
+        };
+        assert_eq!(
+            timed.local(false).unwrap().naive_utc().to_string(),
+            "2026-03-29 04:30:00"
+        );
+    }
+
+    #[test]
+    fn agenda_preserves_all_day_dates_and_omits_cancellations() {
+        let event = |id: &str, cancelled: bool| {
+            json!({
+                "id": id, "subject": "Událost", "isCancelled": cancelled, "isAllDay": true,
+                "start": {"dateTime":"2026-03-29T00:00:00.0000000","timeZone":"UTC"},
+                "end": {"dateTime":"2026-03-30T00:00:00.0000000","timeZone":"UTC"}
+            })
+        };
+        let page: Page<EventRow> = serde_json::from_value(json!({
+            "value":[event("a",true),event("b",false)]
+        }))
+        .unwrap();
+        let events = page.events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, "b");
+        assert_eq!(events[0].start.date_naive().to_string(), "2026-03-29");
+        assert_eq!(events[0].end.date_naive().to_string(), "2026-03-30");
+        let partial: Page<EventRow> = serde_json::from_value(json!({
+            "@odata.nextLink": "https://example.test/", "value": []
+        }))
+        .unwrap();
+        assert!(matches!(partial.events(), Err(InvalidData)));
+    }
+}

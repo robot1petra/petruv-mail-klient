@@ -1,0 +1,639 @@
+//! Windows Reactor shell. Only compiled for the local demo.
+//! Mail and calendar content is displayed as inert text, never as markup or URLs.
+use crate::{
+    calendar,
+    language::Language,
+    mailbox::{Action, Field, Folder, Item, Layout, Notice, Session},
+};
+use std::rc::Rc;
+use windows_reactor::{GridLength as G, *};
+
+#[derive(Clone)]
+pub enum Command {
+    Resize(WindowSize),
+    Calendar(bool),
+    Week(bool),
+    Account(usize),
+    Mail(u64, Action),
+    Fold,
+    Addresses,
+    Initials,
+    Theme(WindowTheme),
+    Ignore,
+}
+
+pub struct Client {
+    lang: Language,
+    session: Session,
+    width: f64,
+    calendar: bool,
+    week: bool,
+    folded: bool,
+    addresses: bool,
+    initials: bool,
+    theme: WindowTheme,
+    to: ElementRef<TextBox>,
+    body: ElementRef<TextBox>,
+}
+
+fn hbox(gap: f64) -> StackPanel {
+    StackPanel::new()
+        .orientation(Orientation::Horizontal)
+        .spacing(gap)
+        .vertical_alignment(VerticalAlignment::Center)
+}
+fn inline(value: impl AsRef<str>) -> TextBlock {
+    TextBlock::new()
+        .text(value)
+        .text_trimming(TextTrimming::CharacterEllipsis)
+        .max_lines(1)
+        .vertical_alignment(VerticalAlignment::Center)
+}
+fn text(value: impl AsRef<str>) -> TextBlock {
+    TextBlock::new()
+        .text(value)
+        .text_wrapping(TextWrapping::Wrap)
+        .is_text_selection_enabled(true)
+}
+fn title(value: impl AsRef<str>) -> TextBlock {
+    inline(value)
+        .font_size(18.)
+        .font_weight(FontWeight::SEMI_BOLD)
+}
+fn icon(symbol: Symbol) -> SymbolIcon {
+    SymbolIcon::new()
+        .symbol(symbol)
+        .vertical_alignment(VerticalAlignment::Center)
+}
+fn tool(symbol: Symbol, label: &str, show: bool) -> Button {
+    let child: View = if show {
+        hbox(8.).children((icon(symbol), inline(label))).into()
+    } else {
+        icon(symbol).into()
+    };
+    Button::new()
+        .automation_name(label)
+        .min_width(32.)
+        .min_height(32.)
+        .padding(Thickness::xy(if show { 10. } else { 5. }, 5.))
+        .style(ButtonStyle::Subtle)
+        .content(child)
+}
+fn labeled(symbol: Symbol, label: &str, show: bool, callback: Callback<()>) -> View {
+    tool(symbol, label, show).on_click(callback).tooltip(label)
+}
+fn sender_name(item: &Item, l: Language) -> String {
+    if matches!(item.folder, Folder::Sent | Folder::Drafts) {
+        format!("{} · {}", l.pick("Komu", "To"), item.to)
+    } else if item.mail.name.is_empty() {
+        item.mail.from.clone()
+    } else {
+        item.mail.name.clone()
+    }
+}
+fn subject(item: &Item, l: Language) -> &str {
+    if item.mail.subject.trim().is_empty() {
+        l.pick("(bez předmětu)", "(no subject)")
+    } else {
+        &item.mail.subject
+    }
+}
+fn tab(label: &str, symbol: Symbol, active: bool, callback: Callback<()>) -> View {
+    let b = Border::new().content(tool(symbol, label, true).on_click(callback));
+    if active {
+        b.border_thickness(Thickness::new(0., 0., 0., 3.))
+            .border_brush(ThemeBrush::Accent)
+            .into()
+    } else {
+        b.padding(Thickness::new(0., 0., 0., 3.)).into()
+    }
+}
+
+type Ctx = ViewContext<Client>;
+
+impl Component for Client {
+    type Input = Language;
+    type Message = Command;
+    fn create(lang: &Language, _: &ComponentContext<Self>) -> Self {
+        Self {
+            lang: *lang,
+            session: Session::local(),
+            width: 1280.,
+            calendar: false,
+            week: false,
+            folded: false,
+            addresses: false,
+            initials: true,
+            theme: WindowTheme::System,
+            to: ElementRef::new(),
+            body: ElementRef::new(),
+        }
+    }
+    fn update(&mut self, cmd: Command, _: &ComponentContext<Self>) {
+        match cmd {
+            Command::Resize(size) => self.width = size.width.max(360.),
+            Command::Calendar(value) => {
+                if value && !self.calendar {
+                    self.week = false;
+                }
+                self.calendar = value;
+            }
+            Command::Week(value) => self.week = value,
+            Command::Account(i) => self.session.switch(i),
+            Command::Fold => self.folded = !self.folded,
+            Command::Addresses => self.addresses = !self.addresses,
+            Command::Initials => self.initials = !self.initials,
+            Command::Theme(t) => self.theme = t,
+            Command::Mail(epoch, action) => {
+                if self.session.epoch == epoch
+                    && matches!(action, Action::Write | Action::Folder(_))
+                {
+                    self.calendar = false;
+                }
+                self.session.dispatch(epoch, action);
+            }
+            Command::Ignore => {}
+        }
+    }
+
+    fn view(&self, _: &Language, cx: &mut Ctx) -> View {
+        let l = self.lang;
+        let a = self.session.active();
+        let layout = Layout::new(self.width, self.folded);
+        cx.on_window_size(cx.callback(Command::Resize));
+        let name = l.pick("Pošta a kalendář", "Mail and Calendar");
+        cx.window_title(format!("{} · {} · Demo", name, a.address));
+        cx.window_visuals(
+            WindowVisuals::new()
+                .backdrop(SystemBackdrop::Mica)
+                .theme(self.theme)
+                .client_size(1280., 800.)
+                .constraints(WindowConstraints {
+                    min_width: Some(360.),
+                    min_height: Some(380.),
+                    ..Default::default()
+                }),
+        );
+        let draft = a
+            .selected
+            .filter(|i| a.items[*i].folder == Folder::Drafts && !self.calendar);
+        let focus = draft.map(|i| {
+            if a.items[i].to.is_empty() {
+                self.to.clone()
+            } else {
+                self.body.clone()
+            }
+        });
+        cx.use_effect("focus-draft", (self.session.epoch, draft), move || {
+            if let Some(target) = focus {
+                let _ = target.request_focus();
+            }
+            None
+        });
+        let mut rows: Vec<View> = vec![self.header(cx), self.commands(cx)];
+        if layout.nav == 0. && !self.calendar && a.selected.is_none() {
+            rows.push(
+                Border::new()
+                    .grid_row(2)
+                    .margin(Thickness::xy(10., 4.))
+                    .content(self.search(cx))
+                    .into(),
+            );
+        }
+        let work: View = if self.calendar {
+            self.calendar_view(cx)
+        } else if layout.nav == 0. {
+            if a.selected.is_some() {
+                self.detail(cx, layout.reader)
+            } else {
+                self.list(cx, layout.list)
+            }
+        } else {
+            let panel = Grid::new()
+                .columns([G::Pixel(layout.list), G::Pixel(1.), G::STAR])
+                .children((
+                    self.list(cx, layout.list),
+                    Border::new()
+                        .grid_column(1)
+                        .background(ThemeBrush::CardStroke),
+                    Border::new()
+                        .grid_column(2)
+                        .background(ThemeBrush::CardBackground)
+                        .content(self.detail(cx, layout.reader)),
+                ));
+            Grid::new()
+                .columns([G::Pixel(layout.nav), G::STAR])
+                .children((
+                    self.folders(cx, layout.nav),
+                    Border::new()
+                        .grid_column(1)
+                        .margin(Thickness::new(0., 0., 8., 0.))
+                        .corner_radius(8.)
+                        .border_brush(ThemeBrush::CardStroke)
+                        .border_thickness(1.)
+                        .background(ThemeBrush::CardBackground)
+                        .content(panel),
+                ))
+                .into()
+        };
+        rows.push(
+            Grid::new()
+                .grid_row(3)
+                .keyed_children([keyed(self.session.epoch, work)])
+                .into(),
+        );
+        rows.push(self.status(cx));
+        let root = Grid::new()
+            .rows([G::Auto, G::Auto, G::Auto, G::STAR, G::Auto])
+            .children(rows);
+        if let Some(i) = a.confirmation {
+            let item = &a.items[i];
+            let epoch = self.session.epoch;
+            root.content_dialog(
+                ContentDialog::new()
+                    .title(l.pick("Nahlásit spam?", "Report spam?"))
+                    .is_open(true)
+                    .content(StackPanel::new().spacing(10.).children((
+                        text(&a.address),
+                        text(subject(item, l)).font_weight(FontWeight::SEMI_BOLD),
+                        text(&item.mail.from),
+                        text(l.pick(
+                            "Ukázka přesune zprávu do nevyžádané pošty. Hlášení se nikam neodešle.",
+                            "This demo moves the message to Junk. No report leaves the app.",
+                        )),
+                    )))
+                    .primary_button_text(l.pick("Nahlásit", "Report"))
+                    .secondary_button_text(l.pick("Jen přesunout", "Move only"))
+                    .close_button_text(l.pick("Zrušit", "Cancel"))
+                    .default_button(ContentDialogButton::Close)
+                    .on_closed(cx.callback(move |result| {
+                        Command::Mail(
+                            epoch,
+                            match result {
+                                ContentDialogResult::Primary => Action::Confirm(i, true),
+                                ContentDialogResult::Secondary => Action::Confirm(i, false),
+                                _ => Action::Cancel,
+                            },
+                        )
+                    })),
+            )
+        } else {
+            root.into()
+        }
+    }
+}
+
+impl Client {
+    fn act(&self, cx: &Ctx, action: Action) -> Callback<()> {
+        cx.message(Command::Mail(self.session.epoch, action))
+    }
+
+    fn search(&self, cx: &Ctx) -> TextBox {
+        let label = self.lang.pick("Hledat v účtu", "Search this account");
+        let epoch = self.session.epoch;
+        TextBox::new()
+            .placeholder_text(label)
+            .automation_name(label)
+            .automation_id("Search")
+            .text(&self.session.active().query)
+            .on_text_changed(
+                cx.callback(move |s: Rc<str>| Command::Mail(epoch, Action::Search(s.to_string()))),
+            )
+    }
+
+    fn header(&self, cx: &Ctx) -> View {
+        let l = self.lang;
+        let a = self.session.active();
+        let account_type = if self.session.current == 0 {
+            l.pick("Pracovní", "Work")
+        } else {
+            l.pick("Osobní", "Personal")
+        };
+        let label = if self.width > 940. {
+            format!("{account_type} · {}", a.address)
+        } else {
+            a.address.clone()
+        };
+        let menu = Menu::new(
+            self.session
+                .accounts
+                .iter()
+                .enumerate()
+                .map(|(i, account)| {
+                    let mark = if i == self.session.current {
+                        "✓ "
+                    } else {
+                        ""
+                    };
+                    MenuItem::item(i.to_string(), format!("{mark}{}", account.address))
+                }),
+            cx.callback(|k: Key| {
+                k.as_str()
+                    .and_then(|s| s.parse().ok())
+                    .map_or(Command::Ignore, Command::Account)
+            }),
+        );
+        let account = DropDownButton::new()
+            .automation_name(format!(
+                "{} · {}",
+                l.pick("Přepnout účet", "Switch account"),
+                a.address
+            ))
+            .content(inline(&label))
+            .menu(menu);
+        let mut bar = TitleBar::new().right_header(account).min_height(50.);
+        if self.width >= 540. {
+            bar = bar
+                .icon(Icon::symbol(Symbol::Mail))
+                .title(l.pick("Pošta a kalendář", "Mail and Calendar"));
+        }
+        if self.width > 680. && !self.calendar {
+            bar = bar.content(self.search(cx).width((self.width - 560.).clamp(124., 365.)));
+        }
+        bar.into()
+    }
+
+    fn commands(&self, cx: &Ctx) -> View {
+        let l = self.lang;
+        let epoch = self.session.epoch;
+        let mut tabs = Vec::new();
+        if !self.calendar {
+            let label = l.pick("Složky", "Folders");
+            let menu = tool(Symbol::GlobalNavigationButton, label, false);
+            tabs.push(if self.width >= 780. {
+                menu.on_click(cx.message(Command::Fold)).tooltip(label)
+            } else {
+                menu.menu(Menu::new(
+                    Folder::ALL.map(|f| MenuItem::item((f as usize).to_string(), f.label(l))),
+                    cx.callback(move |key: Key| {
+                        key.as_str()
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .and_then(|i| Folder::ALL.get(i))
+                            .map_or(Command::Ignore, |f| {
+                                Command::Mail(epoch, Action::Folder(*f))
+                            })
+                    }),
+                ))
+                .tooltip(label)
+            });
+        }
+        tabs.push(tab(
+            l.pick("Pošta", "Mail"),
+            Symbol::Mail,
+            !self.calendar,
+            cx.message(Command::Calendar(false)),
+        ));
+        tabs.push(tab(
+            l.pick("Kalendář", "Calendar"),
+            Symbol::Calendar,
+            self.calendar,
+            cx.message(Command::Calendar(true)),
+        ));
+        let mut actions = vec![];
+        if !self.calendar {
+            let new = l.pick("Nová zpráva", "New message");
+            actions.push(
+                tool(Symbol::Add, new, self.width >= 550.)
+                    .style(ButtonStyle::Accent)
+                    .automation_id("Compose")
+                    .on_click(self.act(cx, Action::Write))
+                    .tooltip(new),
+            );
+        }
+        let on = |flag: bool, label: &str| format!("{}{}", if flag { "✓ " } else { "" }, label);
+        let mut entries = vec![
+            MenuItem::item(
+                "system",
+                on(
+                    self.theme == WindowTheme::System,
+                    l.pick("Podle systému", "System theme"),
+                ),
+            ),
+            MenuItem::item(
+                "light",
+                on(
+                    self.theme == WindowTheme::Light,
+                    l.pick("Světlý motiv", "Light theme"),
+                ),
+            ),
+            MenuItem::item(
+                "dark",
+                on(
+                    self.theme == WindowTheme::Dark,
+                    l.pick("Tmavý motiv", "Dark theme"),
+                ),
+            ),
+        ];
+        if !self.calendar {
+            entries.extend([
+                MenuItem::separator("line"),
+                MenuItem::item(
+                    "addresses",
+                    on(self.addresses, l.pick("Celé adresy", "Full addresses")),
+                ),
+                MenuItem::item(
+                    "initials",
+                    on(self.initials, l.pick("Iniciály", "Initials")),
+                ),
+            ]);
+        }
+        let label = l.pick("Zobrazení", "View");
+        actions.push(
+            tool(Symbol::Setting, label, self.width > 840.)
+                .menu(Menu::new(
+                    entries,
+                    cx.callback(|key: Key| match key.as_str() {
+                        Some("system") => Command::Theme(WindowTheme::System),
+                        Some("light") => Command::Theme(WindowTheme::Light),
+                        Some("dark") => Command::Theme(WindowTheme::Dark),
+                        Some("addresses") => Command::Addresses,
+                        Some("initials") => Command::Initials,
+                        _ => Command::Ignore,
+                    }),
+                ))
+                .tooltip(label),
+        );
+        Grid::new()
+            .grid_row(1)
+            .min_height(46.)
+            .margin(Thickness::xy(8., 0.))
+            .columns([G::STAR, G::Auto])
+            .children((
+                hbox(3.).children(tabs),
+                hbox(6.).grid_column(1).children(actions),
+            ))
+            .into()
+    }
+
+    fn status(&self, cx: &Ctx) -> View {
+        let l = self.lang;
+        let a = self.session.active();
+        let status = match a.notice.filter(|_| !self.calendar) {
+            Some(Notice::Sent) => l.pick(
+                "Ukázka · Uloženo do Odeslané. Nic neodešlo.",
+                "Demo · Moved to Sent. Nothing was sent.",
+            ),
+            Some(Notice::Reported) => l.pick(
+                "Ukázka · Hlášení simulováno, zpráva je v nevyžádané poště.",
+                "Demo · Report simulated. Message moved to Junk.",
+            ),
+            Some(Notice::Moved) => l.pick("Ukázka · Zpráva přesunuta.", "Demo · Message moved."),
+            Some(Notice::Missing) => l.pick(
+                "Vyplňte jednu adresu příjemce a text zprávy.",
+                "Enter one recipient address and a message.",
+            ),
+            Some(Notice::Saved) => l.pick(
+                "Ukázka · Koncept zůstane do zavření aplikace.",
+                "Demo · Draft kept until the app closes.",
+            ),
+            None => l.pick("Ukázka · Pouze místní data", "Demo · Local data only"),
+        };
+        let mut items: Vec<View> = vec![
+            TextBlock::new()
+                .text(status)
+                .text_wrapping(TextWrapping::Wrap)
+                .font_size(12.)
+                .vertical_alignment(VerticalAlignment::Center)
+                .into(),
+        ];
+        if a.notice.is_some() && !self.calendar {
+            items.push(
+                Button::new()
+                    .grid_column(1)
+                    .style(ButtonStyle::Subtle)
+                    .automation_name(l.pick("Skrýt", "Dismiss"))
+                    .content("×")
+                    .on_click(self.act(cx, Action::ClearNotice))
+                    .into(),
+            );
+        } else if self.width > 600. {
+            let note = if self.calendar {
+                a.address.clone()
+            } else {
+                format!(
+                    "{} · {} {}",
+                    a.address,
+                    a.counts[0],
+                    l.pick("nepřečtených", "unread")
+                )
+            };
+            items.push(inline(note).grid_column(1).font_size(12.).into());
+        }
+        Grid::new()
+            .grid_row(4)
+            .margin(Thickness::xy(14., 0.))
+            .min_height(30.)
+            .columns([G::STAR, G::Auto])
+            .children(items)
+            .into()
+    }
+
+    fn calendar_view(&self, cx: &Ctx) -> View {
+        let l = self.lang;
+        Grid::new()
+            .rows([G::Auto, G::STAR])
+            .background(ThemeBrush::CardBackground)
+            .children((
+                hbox(8.).margin(8.).children((
+                    tab(
+                        l.pick("Agenda", "Agenda"),
+                        Symbol::List,
+                        !self.week,
+                        cx.message(Command::Week(false)),
+                    ),
+                    tab(
+                        l.pick("Týden", "Week"),
+                        Symbol::CalendarWeek,
+                        self.week,
+                        cx.message(Command::Week(true)),
+                    ),
+                )),
+                Border::new().grid_row(1).content(calendar::view(
+                    &self.session.active().events,
+                    l,
+                    self.week,
+                    self.width as f32,
+                )),
+            ))
+            .into()
+    }
+
+    fn folders(&self, cx: &Ctx, width: f64) -> View {
+        let l = self.lang;
+        let a = self.session.active();
+        let labels = width > 56.;
+        let mut rows = vec![];
+        if labels {
+            rows.push(
+                title(l.pick("Složky", "Folders"))
+                    .font_size(14.)
+                    .margin(Thickness::xy(12., 14.))
+                    .into(),
+            );
+        }
+        for (f, s) in Folder::ALL.into_iter().zip([
+            Symbol::Mail,
+            Symbol::Edit,
+            Symbol::Send,
+            Symbol::Folder,
+            Symbol::ReportHacked,
+            Symbol::Delete,
+        ]) {
+            let count = a.counts[f as usize];
+            let selected = f == a.folder && a.query.trim().is_empty();
+            let caption = f.label(l);
+            let name = if count == 0 {
+                caption.to_string()
+            } else {
+                format!("{caption} · {count}")
+            };
+            let mut button = tool(s, &name, false)
+                .min_height(38.)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .on_click(self.act(cx, Action::Folder(f)));
+            if labels {
+                let badge = if count > 0 {
+                    count.to_string()
+                } else {
+                    String::new()
+                };
+                button = button
+                    .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                    .content(
+                        Grid::new()
+                            .columns([G::Pixel(23.), G::STAR, G::Auto])
+                            .column_spacing(5.)
+                            .children((
+                                icon(s),
+                                inline(caption).grid_column(1).font_weight(if selected {
+                                    FontWeight::SEMI_BOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                }),
+                                inline(badge).grid_column(2).font_size(12.),
+                            )),
+                    );
+            }
+            let mut row = Border::new()
+                .corner_radius(4.)
+                .content(button.tooltip(&name));
+            if selected {
+                row = row
+                    .background(ThemeBrush::CardBackground)
+                    .border_thickness(Thickness::new(3., 0., 0., 0.))
+                    .border_brush(ThemeBrush::Accent);
+            }
+            rows.push(row.into());
+        }
+        ScrollViewer::new()
+            .content(
+                StackPanel::new()
+                    .margin(Thickness::xy(6., 4.))
+                    .spacing(2.)
+                    .children(rows),
+            )
+            .into()
+    }
+}
+
+mod mail;

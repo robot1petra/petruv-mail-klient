@@ -1,0 +1,523 @@
+//! Seven local dates, shared by the agenda and the week grid. All actions are read-only.
+
+#[cfg(any(windows, test))]
+mod layout {
+    use chrono::{DateTime, NaiveDate, TimeZone, Timelike};
+    use std::ops::Range;
+
+    pub(super) const DAY: usize = 24 * 60;
+
+    // Graph's end is exclusive. Clip at calendar dates, never at start + 24 hours.
+    pub(super) fn on_day<T: TimeZone>(
+        day: NaiveDate,
+        start: &DateTime<T>,
+        end: &DateTime<T>,
+    ) -> Option<Range<usize>> {
+        if end < start || start.date_naive() > day || end.date_naive() < day {
+            return None;
+        }
+        let from = if start.date_naive() < day {
+            0
+        } else {
+            start.num_seconds_from_midnight() as usize / 60
+        };
+        let mut to = if end.date_naive() > day {
+            DAY
+        } else {
+            let seconds = end.num_seconds_from_midnight() + u32::from(end.nanosecond() != 0);
+            (seconds.div_ceil(60) as usize).min(DAY)
+        };
+        if to == 0 && start.date_naive() < day {
+            return None;
+        }
+        // A clock change can put the local end before the local start. In that case
+        // use elapsed time for geometry only. The detail shows both UTC offsets.
+        if to <= from {
+            let elapsed = (end.timestamp() - start.timestamp()).max(1) as usize;
+            to = (from + elapsed.div_ceil(60)).min(DAY);
+        }
+        Some(from..to)
+    }
+
+    #[derive(Debug, PartialEq)]
+    pub(super) struct Lane {
+        pub index: usize,
+        pub count: usize,
+    }
+
+    /// Input is in start order. Reuse a lane as soon as the previous event ends.
+    /// Each connected group gets its own width, including transitive overlaps.
+    pub(super) fn lanes(periods: &[Range<usize>]) -> Vec<Lane> {
+        let mut result: Vec<Lane> = Vec::with_capacity(periods.len());
+        let mut ends = Vec::new();
+        let mut group = 0;
+        let mut latest = 0;
+        for period in periods {
+            if period.start >= latest {
+                for lane in &mut result[group..] {
+                    lane.count = ends.len();
+                }
+                ends.clear();
+                group = result.len();
+            }
+            let index = ends
+                .iter()
+                .position(|&end| end <= period.start)
+                .unwrap_or(ends.len());
+            if index == ends.len() {
+                ends.push(period.end);
+            } else {
+                ends[index] = period.end;
+            }
+            latest = latest.max(period.end);
+            result.push(Lane { index, count: 1 });
+        }
+        for lane in &mut result[group..] {
+            lane.count = ends.len();
+        }
+        result
+    }
+
+    // One shared time ruler. Expand very short slots across all seven columns,
+    // instead of letting a minimum-height button cover the next meeting.
+    pub(super) fn ruler(periods: &[Range<usize>]) -> Vec<f64> {
+        let mut starts = vec![None::<usize>; DAY + 1];
+        for span in periods {
+            let entry = &mut starts[span.end];
+            *entry = Some(entry.unwrap_or_default().max(span.start));
+        }
+        let mut y = vec![0.0_f64; DAY + 1];
+        for minute in 1..=DAY {
+            y[minute] = y[minute - 1] + 1.4;
+            if let Some(start) = starts[minute] {
+                y[minute] = y[minute].max(y[start] + 48.0);
+            }
+        }
+        y
+    }
+}
+
+#[cfg(windows)]
+pub use ui::view;
+
+#[cfg(windows)]
+mod ui {
+    use super::layout::{lanes, on_day, ruler};
+    use crate::{language::Language, model::Event};
+    use chrono::{Datelike, Days, Local, NaiveDate};
+    use std::ops::Range;
+    use windows_reactor::*;
+
+    struct Item<'a> {
+        event: &'a Event,
+        period: Range<usize>,
+    }
+
+    struct Day<'a> {
+        date: NaiveDate,
+        heading: String,
+        items: Vec<Item<'a>>,
+    }
+
+    fn date_name(day: NaiveDate, lang: Language) -> String {
+        let names = [
+            lang.pick("Po", "Mon"),
+            lang.pick("Út", "Tue"),
+            lang.pick("St", "Wed"),
+            lang.pick("Čt", "Thu"),
+            lang.pick("Pá", "Fri"),
+            lang.pick("So", "Sat"),
+            lang.pick("Ne", "Sun"),
+        ];
+        let name = names[day.weekday().num_days_from_monday() as usize];
+        format!("{name} {}", day.format(lang.pick("%-d. %-m.", "%b %-d")))
+    }
+
+    pub fn view(events: &[Event], lang: Language, week: bool, width: f32) -> View {
+        let first = Local::now().date_naive();
+        let days: Vec<_> = (0..7)
+            .map(|offset| {
+                let date = first + Days::new(offset);
+                let mut items: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| {
+                        let period = on_day(date, &event.start, &event.end)?;
+                        Some(Item { event, period })
+                    })
+                    .collect();
+                items.sort_by_key(|item| {
+                    (
+                        !item.event.all_day,
+                        item.period.start,
+                        item.event.start,
+                        &item.event.id,
+                    )
+                });
+                let heading = date_name(date, lang);
+                Day {
+                    date,
+                    heading,
+                    items,
+                }
+            })
+            .collect();
+
+        if week {
+            timeline(&days, lang, width)
+        } else {
+            agenda(&days, lang, width)
+        }
+    }
+
+    fn heading(day: &Day<'_>, today: bool, lang: Language) -> TextBlock {
+        let label = if today {
+            format!("{} · {}", lang.pick("Dnes", "Today"), day.heading)
+        } else {
+            day.heading.clone()
+        };
+        TextBlock::new()
+            .text(label)
+            .automation_heading_level(AutomationHeadingLevel::Level2)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .foreground(if today {
+                ThemeBrush::AccentText
+            } else {
+                ThemeBrush::PrimaryText
+            })
+            .text_wrapping(TextWrapping::Wrap)
+            .padding(Thickness::xy(8.0, 7.0))
+    }
+
+    fn title(event: &Event, lang: Language) -> &str {
+        if event.subject.trim().is_empty() {
+            lang.pick("(bez názvu)", "(untitled)")
+        } else {
+            &event.subject
+        }
+    }
+
+    fn time_label(item: &Item<'_>, lang: Language) -> String {
+        if item.event.all_day {
+            return lang.pick("Celý den", "All day").into();
+        }
+        let clock = |m: usize| format!("{:02}:{:02}", m / 60, m % 60);
+        if item.event.start.date_naive() == item.event.end.date_naive() {
+            format!(
+                "{}–{}",
+                item.event.start.format("%H:%M"),
+                item.event.end.format("%H:%M")
+            )
+        } else {
+            format!("{}–{}", clock(item.period.start), clock(item.period.end))
+        }
+    }
+
+    fn detail(item: &Item<'_>, lang: Language) -> (String, Flyout) {
+        let event = item.event;
+        let date_fmt = lang.pick("%-d. %-m. %Y", "%b %-d, %Y");
+        let period = if event.all_day {
+            let first = event.start.date_naive();
+            let last = event.end.date_naive().pred_opt().unwrap_or(first);
+            let mut dates = first.format(date_fmt).to_string();
+            if last > first {
+                dates.push_str(&format!(" – {}", last.format(date_fmt)));
+            }
+            format!("{dates} · {}", lang.pick("Celý den", "All day"))
+        } else {
+            let fmt = format!("{date_fmt} %H:%M UTC%:z");
+            format!("{} – {}", event.start.format(&fmt), event.end.format(&fmt))
+        };
+        let mut lines = vec![period];
+        for (label, value) in [
+            (lang.pick("Místo", "Location"), &event.location),
+            (lang.pick("Organizátor", "Organizer"), &event.organizer),
+        ] {
+            if !value.trim().is_empty() {
+                lines.push(format!("{label} · {value}"));
+            }
+        }
+        // Everything from the event is inert text, including Teams URLs and locations.
+        let text = lines.join("\n");
+        let name = title(event, lang);
+        let body = StackPanel::new().max_width(340.0).spacing(10.0).children((
+            TextBlock::new()
+                .text(name)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .text_wrapping(TextWrapping::Wrap)
+                .is_text_selection_enabled(true),
+            TextBlock::new()
+                .text(&text)
+                .text_wrapping(TextWrapping::Wrap)
+                .is_text_selection_enabled(true),
+        ));
+        let flyout = Flyout::rich(ScrollViewer::new().max_height(380.0).content(body))
+            .placement(FlyoutPlacement::Auto);
+        (format!("{name}, {text}"), flyout)
+    }
+
+    fn agenda(days: &[Day<'_>], lang: Language, width: f32) -> View {
+        let mut blocks = Vec::new();
+        for (index, day) in days.iter().enumerate() {
+            blocks.push(keyed(
+                day.date.to_string(),
+                heading(day, index == 0, lang).font_size(16.0),
+            ));
+            if day.items.is_empty() {
+                blocks.push(keyed(
+                    format!("empty-{}", day.date),
+                    TextBlock::new()
+                        .text(lang.pick("Bez událostí", "No events"))
+                        .padding(Thickness::new(12.0, 2.0, 8.0, 10.0)),
+                ));
+            }
+            for item in &day.items {
+                let event = item.event;
+                let (name, flyout) = detail(item, lang);
+                let time = TextBlock::new()
+                    .text(time_label(item, lang))
+                    .foreground(ThemeBrush::AccentText)
+                    .font_weight(FontWeight::SEMI_BOLD);
+                let mut summary: Vec<View> = vec![
+                    TextBlock::new()
+                        .text(title(event, lang))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .into(),
+                ];
+                if !event.location.trim().is_empty() {
+                    summary.push(
+                        TextBlock::new()
+                            .text(&event.location)
+                            .text_wrapping(TextWrapping::Wrap)
+                            .into(),
+                    );
+                }
+                let summary = StackPanel::new().spacing(2.0).children(summary);
+                let content: View = if width < 540.0 {
+                    StackPanel::new()
+                        .spacing(4.0)
+                        .children((time, summary))
+                        .into()
+                } else {
+                    Grid::new()
+                        .columns([GridLength::Auto.min(112.0), GridLength::STAR])
+                        .column_spacing(16.0)
+                        .children((time, summary.grid_column(1)))
+                        .into()
+                };
+                let button = Button::new()
+                    .automation_name(name)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                    .padding(Thickness::xy(12.0, 9.0))
+                    .content(content)
+                    .flyout_with(flyout);
+                blocks.push(keyed(format!("{}-{}", day.date, event.id), button));
+            }
+        }
+        ScrollViewer::new()
+            .content(
+                StackPanel::new()
+                    .margin(Thickness::xy(16.0, 8.0))
+                    .spacing(4.0)
+                    .keyed_children(blocks),
+            )
+            .into()
+    }
+
+    fn timeline(days: &[Day<'_>], lang: Language, width: f32) -> View {
+        let times: Vec<_> = days
+            .iter()
+            .flat_map(|day| &day.items)
+            .filter(|item| !item.event.all_day)
+            .map(|item| item.period.clone())
+            .collect();
+        let y = ruler(&times);
+        // Keep ordinary working hours visible, extend them to include every fetched event.
+        let start = times.iter().map(|t| t.start / 60).min().unwrap_or(8).min(8);
+        let end = times
+            .iter()
+            .map(|t| t.end.div_ceil(60))
+            .max()
+            .unwrap_or(18)
+            .max(18);
+        let top = |minute| y[minute] - y[start * 60];
+        let height = top(end * 60);
+        let mut columns = vec![GridLength::Pixel(72.0)];
+        let mut headers: Vec<View> = Vec::new();
+        let mut cells: Vec<View> = Vec::new();
+        let mut axis: Vec<View> = Vec::new();
+        for hour in start..end {
+            axis.push(
+                TextBlock::new()
+                    .text(format!("{hour:02}:00"))
+                    .font_size(12.0)
+                    .margin(Thickness::new(8.0, top(hour * 60), 0.0, 0.0))
+                    .vertical_alignment(VerticalAlignment::Top)
+                    .into(),
+            );
+        }
+        cells.push(Grid::new().grid_row(1).children(axis).into());
+        if days.iter().any(|d| d.items.iter().any(|i| i.event.all_day)) {
+            cells.push(
+                TextBlock::new()
+                    .text(lang.pick("Celý den", "All day"))
+                    .text_wrapping(TextWrapping::Wrap)
+                    .padding(6.0)
+                    .into(),
+            );
+        }
+        for (index, day) in days.iter().enumerate() {
+            let column = index as i32 + 1;
+            let (all_day, timed) = day
+                .items
+                .split_at(day.items.partition_point(|i| i.event.all_day));
+            let periods: Vec<_> = timed.iter().map(|item| item.period.clone()).collect();
+            let positions = lanes(&periods);
+            let max_count = positions.iter().map(|p| p.count).max().unwrap_or(1);
+            let day_width = ((f64::from(width) - 96.0) / 7.0)
+                .floor()
+                .max(144.0)
+                .max(92.0 * max_count as f64);
+            columns.push(GridLength::Pixel(day_width));
+            headers.push(heading(day, index == 0, lang).grid_column(column).into());
+            if !all_day.is_empty() {
+                let buttons = all_day.iter().map(|item| {
+                    let (name, flyout) = detail(item, lang);
+                    keyed(
+                        item.event.id.as_str(),
+                        Button::new()
+                            .automation_name(name)
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .content(
+                                TextBlock::new()
+                                    .text(title(item.event, lang))
+                                    .text_wrapping(TextWrapping::Wrap),
+                            )
+                            .flyout_with(flyout),
+                    )
+                });
+                cells.push(
+                    StackPanel::new()
+                        .grid_column(column)
+                        .margin(2.0)
+                        .spacing(2.0)
+                        .keyed_children(buttons)
+                        .into(),
+                );
+            }
+            let mut tracks = Vec::new();
+            for hour in start..end {
+                let line = Border::new()
+                    .border_brush(ThemeBrush::CardStroke)
+                    .border_thickness(Thickness::new(1.0, 1.0, 0.0, 0.0))
+                    .vertical_alignment(VerticalAlignment::Top)
+                    .height(top((hour + 1) * 60) - top(hour * 60))
+                    .margin(Thickness::new(0.0, top(hour * 60), 0.0, 0.0));
+                tracks.push(keyed(hour as u32, line));
+            }
+            for (item, lane) in timed.iter().zip(positions) {
+                let (name, flyout) = detail(item, lang);
+                let w = day_width / lane.count as f64;
+                let h = top(item.period.end) - top(item.period.start);
+                let label = TextBlock::new()
+                    .text(format!(
+                        "{}\n{}",
+                        time_label(item, lang),
+                        title(item.event, lang)
+                    ))
+                    .text_wrapping(TextWrapping::Wrap)
+                    .text_trimming(TextTrimming::CharacterEllipsis)
+                    .max_lines(((h - 6.0) / 18.0).floor() as i32)
+                    .font_size(12.0);
+                let button = Button::new()
+                    .width(w - 4.0)
+                    .height(h - 4.0)
+                    .margin(Thickness::new(
+                        w * lane.index as f64 + 2.0,
+                        top(item.period.start) + 2.0,
+                        0.0,
+                        0.0,
+                    ))
+                    .horizontal_alignment(HorizontalAlignment::Left)
+                    .vertical_alignment(VerticalAlignment::Top)
+                    .horizontal_content_alignment(HorizontalAlignment::Left)
+                    .vertical_content_alignment(VerticalAlignment::Top)
+                    .padding(Thickness::xy(5.0, 2.0))
+                    .automation_name(name)
+                    .content(label)
+                    .flyout_with(flyout);
+                tracks.push(keyed(item.event.id.as_str(), button));
+            }
+            cells.push(
+                Grid::new()
+                    .grid_row(1)
+                    .grid_column(column)
+                    .keyed_children(tracks)
+                    .into(),
+            );
+        }
+        let titles = Grid::new().columns(columns.clone()).children(headers);
+        let body = Grid::new()
+            .columns(columns)
+            .rows([GridLength::Auto, GridLength::Pixel(height)])
+            .children(cells);
+        let grid = Grid::new()
+            .rows([GridLength::Auto, GridLength::STAR])
+            .children((
+                titles,
+                ScrollViewer::new()
+                    .grid_row(1)
+                    .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+                    .content(body),
+            ));
+        ScrollViewer::new()
+            .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)
+            .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+            .content(grid)
+            .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layout::*;
+    use chrono::DateTime;
+
+    #[test]
+    fn reuses_lanes_and_resets_the_width_after_a_group() {
+        let slots = lanes(&[0..60, 10..40, 20..30, 40..80, 60..90, 90..100]);
+        let actual: Vec<_> = slots.iter().map(|p| (p.index, p.count)).collect();
+        assert_eq!(actual, [(0, 3), (1, 3), (2, 3), (1, 3), (0, 3), (0, 1)]);
+    }
+
+    #[test]
+    fn adjacent_slots_are_full_width_and_retain_a_click_target() {
+        let periods = [540..541, 541..542, 542..550, 550..580];
+        let y = ruler(&periods);
+        for (period, position) in periods.iter().zip(lanes(&periods)) {
+            assert_eq!(position.count, 1);
+            assert!(y[period.end] - y[period.start] >= 48.0);
+        }
+        assert!(y.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(lanes(&[]).is_empty());
+    }
+
+    #[test]
+    fn clips_overnight_and_respects_exclusive_end() {
+        let start = DateTime::parse_from_rfc3339("2026-12-30T23:30:00+01:00").unwrap();
+        let end = DateTime::parse_from_rfc3339("2027-01-01T00:00:00+01:00").unwrap();
+        let day = start.date_naive();
+        assert_eq!(on_day(day, &start, &end), Some(1410..1440));
+        assert_eq!(on_day(day.succ_opt().unwrap(), &start, &end), Some(0..1440));
+        assert_eq!(on_day(end.date_naive(), &start, &end), None);
+    }
+
+    #[test]
+    fn repeated_hour_keeps_a_positive_duration() {
+        let start = DateTime::parse_from_rfc3339("2026-10-25T02:55:00+02:00").unwrap();
+        let end = DateTime::parse_from_rfc3339("2026-10-25T02:05:00+01:00").unwrap();
+        assert_eq!(on_day(start.date_naive(), &start, &end), Some(175..185));
+        assert!(on_day(start.date_naive(), &end, &start).is_none());
+    }
+}

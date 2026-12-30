@@ -1,0 +1,510 @@
+use super::*;
+
+struct RowStyle {
+    selected: Option<usize>,
+    epoch: u64,
+    compact: bool,
+    initials: bool,
+    addresses: bool,
+    lang: Language,
+    sender: LocalSender<Command>,
+}
+impl RowStyle {
+    fn render(&self, i: usize, item: &Item, group: Option<&str>) -> View {
+        let l = self.lang;
+        let m = &item.mail;
+        let from = sender_name(item, l);
+        let selected = self.selected == Some(i);
+        let state = if m.unread {
+            l.pick("Nepřečtená", "Unread")
+        } else {
+            l.pick("Přečtená", "Read")
+        };
+        let weight = if m.unread {
+            FontWeight::SEMI_BOLD
+        } else {
+            FontWeight::NORMAL
+        };
+        let act = |a| self.sender.message(Command::Mail(self.epoch, a));
+        let subject = subject(item, l);
+        let mut lines: Vec<View> = vec![
+            Grid::new()
+                .columns([G::STAR, G::Auto])
+                .column_spacing(4.)
+                .children((
+                    inline(&from).font_weight(weight),
+                    inline(&m.time).grid_column(1).font_size(12.),
+                ))
+                .into(),
+        ];
+        let mut head = vec![inline(subject).font_weight(weight).into()];
+        if m.attachment {
+            head.push(
+                icon(Symbol::Attach)
+                    .grid_column(1)
+                    .automation_name(l.pick("Příloha", "Attachment"))
+                    .into(),
+            );
+        }
+        lines.push(
+            Grid::new()
+                .columns([G::STAR, G::Auto])
+                .children(head)
+                .into(),
+        );
+        if self.addresses {
+            lines.push(
+                TextBlock::new()
+                    .font_size(12.)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .text(if matches!(item.folder, Folder::Sent | Folder::Drafts) {
+                        &item.to
+                    } else {
+                        &m.from
+                    })
+                    .into(),
+            );
+        } else {
+            lines.push(inline(&m.preview).font_size(12.).into());
+        }
+        let mut children: Vec<View> = vec![
+            StackPanel::new()
+                .grid_column(2)
+                .spacing(3.)
+                .children(lines)
+                .into(),
+        ];
+        if m.unread {
+            children.push(
+                inline("●")
+                    .font_size(11.)
+                    .foreground(ThemeBrush::AccentText)
+                    .into(),
+            );
+        }
+        if self.initials {
+            children.push(
+                PersonPicture::new()
+                    .display_name(&from)
+                    .grid_column(1)
+                    .width(32.)
+                    .height(32.)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .into(),
+            );
+        }
+        let open = Button::new()
+            .style(ButtonStyle::Subtle)
+            .padding(Thickness::xy(5., 9.))
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .automation_name(format!("{state} · {from} · {subject} · {}", m.time))
+            .on_click(act(Action::Open(i)))
+            .content(
+                Grid::new()
+                    .columns([
+                        G::Pixel(12.),
+                        G::Pixel(if self.initials { 40. } else { 0. }),
+                        G::STAR,
+                    ])
+                    .children(children),
+            );
+        let mut actions: Vec<View> = vec![open.into()];
+        if matches!(item.folder, Folder::Inbox | Folder::Archive) {
+            let label = l.pick("Nahlásit spam", "Report spam");
+            actions.push(
+                tool(Symbol::ReportHacked, label, false)
+                    .grid_column(1)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .automation_name(format!("{label} · {subject}"))
+                    .on_click(act(Action::Report(i)))
+                    .tooltip(label),
+            );
+        }
+        let mut row = Border::new()
+            .border_brush(ThemeBrush::CardStroke)
+            .border_thickness(Thickness::new(0., 0., 0., 1.))
+            .content(Grid::new().columns([G::STAR, G::Auto]).children(actions));
+        if selected {
+            row = row
+                .border_brush(ThemeBrush::Accent)
+                .border_thickness(Thickness::new(3., 0., 0., 0.))
+                .background(ThemeBrush::CardBackground);
+        }
+        if let Some(name) = group {
+            StackPanel::new()
+                .children((
+                    inline(name)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .font_size(12.)
+                        .margin(Thickness::xy(if self.compact { 10. } else { 16. }, 6.)),
+                    row,
+                ))
+                .into()
+        } else {
+            row.into()
+        }
+    }
+}
+
+impl Client {
+    pub(super) fn list(&self, cx: &Ctx, width: f64) -> View {
+        let a = self.session.active();
+        let l = self.lang;
+        let heading = if a.query.trim().is_empty() {
+            a.folder.label(l)
+        } else {
+            l.pick("Výsledky", "Results")
+        };
+        let filter = l.pick("Jen nepřečtené", "Unread only");
+        let order = if a.reverse {
+            l.pick("Od nejnovějších", "Newest first")
+        } else {
+            l.pick("Od nejstarších", "Oldest first")
+        };
+        let mut toggle =
+            tool(Symbol::Filter, filter, width >= 370.).on_click(self.act(cx, Action::Unread));
+        if a.unread {
+            toggle = toggle.style(ButtonStyle::Accent);
+        }
+        let header = Grid::new()
+            .columns([G::STAR, G::Auto])
+            .margin(Thickness::xy(12., 0.))
+            .min_height(50.)
+            .children((
+                title(heading),
+                hbox(3.).grid_column(1).children((
+                    toggle.tooltip(filter),
+                    labeled(
+                        if a.reverse { Symbol::Up } else { Symbol::Sort },
+                        order,
+                        false,
+                        self.act(cx, Action::Reverse),
+                    ),
+                )),
+            ));
+        let list: View = if a.visible.is_empty() {
+            text(if a.query.trim().is_empty() && !a.unread {
+                l.pick("Složka je prázdná.", "This folder is empty.")
+            } else {
+                l.pick("Žádné výsledky.", "No results.")
+            })
+            .margin(16.)
+            .into()
+        } else {
+            let style = RowStyle {
+                selected: a.selected,
+                epoch: self.session.epoch,
+                compact: width < 300.,
+                initials: self.initials && width >= 285.,
+                addresses: self.addresses,
+                lang: l,
+                sender: cx.sender(),
+            };
+            let items = a.items.clone();
+            let keys = a.visible.clone();
+            let rows = keys.clone();
+            let source = VirtualSource::new(
+                self.session.revision,
+                rows.len(),
+                move |n| keys[n],
+                move |n| {
+                    let id = rows[n];
+                    let date = |i: usize| {
+                        if items[i].mail.time.contains(':') {
+                            l.pick("Dnes", "Today")
+                        } else {
+                            items[i].mail.time.as_str()
+                        }
+                    };
+                    let label = date(id);
+                    let group = (n == 0 || date(rows[n - 1]) != label).then_some(label);
+                    style.render(id, &items[id], group)
+                },
+            );
+            ScrollViewer::new()
+                .automation_id("Messages")
+                .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+                .content(ItemsRepeater::new().virtual_source(source))
+                .into()
+        };
+        Grid::new()
+            .rows([G::Auto, G::STAR])
+            .children((header, Border::new().grid_row(1).content(list)))
+            .into()
+    }
+
+    pub(super) fn detail(&self, cx: &Ctx, width: f64) -> View {
+        let a = self.session.active();
+        let l = self.lang;
+        let Some(i) = a.selected else {
+            return StackPanel::new()
+                .spacing(10.)
+                .margin(20.)
+                .vertical_alignment(VerticalAlignment::Center)
+                .horizontal_alignment(HorizontalAlignment::Center)
+                .children((
+                    FontIcon::new()
+                        .glyph("\u{E8C3}")
+                        .font_size(38.)
+                        .foreground(ThemeBrush::AccentText)
+                        .horizontal_alignment(HorizontalAlignment::Center),
+                    title(l.pick("Vyberte zprávu", "Select a message"))
+                        .horizontal_alignment(HorizontalAlignment::Center),
+                    TextBlock::new()
+                        .text(l.pick(
+                            "Zde si ji můžete přečíst a odpovědět na ni.",
+                            "Read and reply to it here.",
+                        ))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .horizontal_alignment(HorizontalAlignment::Center),
+                ))
+                .into();
+        };
+        let item = &a.items[i];
+        let content = if item.folder == Folder::Drafts {
+            self.editor(cx, i, item)
+        } else {
+            self.reader(cx, i, item, width)
+        };
+        Grid::new().keyed_children([keyed(i, content)]).into()
+    }
+
+    fn reader(&self, cx: &Ctx, i: usize, item: &Item, width: f64) -> View {
+        let l = self.lang;
+        let m = &item.mail;
+        let single = self.width <= 680.;
+        let reply = l.pick("Odpovědět", "Reply");
+        let close = if single {
+            l.pick("Zpět na seznam", "Back to list")
+        } else {
+            l.pick("Zavřít zprávu", "Close message")
+        };
+        let back = labeled(
+            if single { Symbol::Back } else { Symbol::Cancel },
+            close,
+            false,
+            self.act(cx, Action::Close),
+        );
+        let mut tools = vec![
+            tool(Symbol::MailReply, reply, width >= 357.)
+                .on_click(self.act(cx, Action::Reply(i)))
+                .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
+                    AcceleratorKey::R,
+                    AcceleratorModifiers::Control,
+                    self.act(cx, Action::Reply(i)),
+                )]))
+                .tooltip(reply),
+        ];
+        if matches!(
+            item.folder,
+            Folder::Junk | Folder::Archive | Folder::Deleted
+        ) {
+            tools.push(labeled(
+                Symbol::MoveToFolder,
+                l.pick("Do Doručené", "Move to Inbox"),
+                false,
+                self.act(cx, Action::Move(i, Folder::Inbox)),
+            ));
+        } else {
+            tools.push(labeled(
+                Symbol::Folder,
+                l.pick("Archivovat", "Archive"),
+                false,
+                self.act(cx, Action::Move(i, Folder::Archive)),
+            ));
+        }
+        if item.folder != Folder::Deleted {
+            tools.push(labeled(
+                Symbol::Delete,
+                l.pick("Odstranit", "Delete"),
+                false,
+                self.act(cx, Action::Move(i, Folder::Deleted)),
+            ));
+        }
+        if matches!(item.folder, Folder::Inbox | Folder::Archive) {
+            tools.push(labeled(
+                Symbol::ReportHacked,
+                l.pick("Nahlásit spam", "Report spam"),
+                width >= 495.,
+                self.act(cx, Action::Report(i)),
+            ));
+        }
+        let bar = if single {
+            tools.insert(0, back);
+            hbox(6.).children(tools).into()
+        } else {
+            Grid::new()
+                .columns([G::STAR, G::Auto])
+                .children((
+                    hbox(6.).children(tools),
+                    Border::new().grid_column(1).content(back),
+                ))
+                .into()
+        };
+        let mut pieces: Vec<View> = vec![
+            text(subject(item, l))
+                .font_size(21.)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .automation_heading_level(AutomationHeadingLevel::Level1)
+                .into(),
+            Grid::new()
+                .columns([G::Pixel(44.), G::STAR, G::Auto])
+                .column_spacing(6.)
+                .children((
+                    PersonPicture::new()
+                        .display_name(&m.name)
+                        .height(40.)
+                        .width(40.),
+                    text(&m.name)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .grid_column(1)
+                        .vertical_alignment(VerticalAlignment::Center),
+                    inline(&m.time).grid_column(2).font_size(12.),
+                ))
+                .into(),
+            text(format!(
+                "{}  {}\n{}  {}",
+                l.pick("Od", "From"),
+                m.from,
+                l.pick("Komu", "To"),
+                item.to
+            ))
+            .into(),
+        ];
+        if item.different_reply() {
+            pieces.push(warning(format!(
+                "{} · {}",
+                l.pick(
+                    "Pozor, odpověď půjde na jinou adresu",
+                    "Replies go to a different address"
+                ),
+                m.reply_to
+            )));
+        }
+        pieces.push(text(&item.body).font_size(14.).line_height(22.).into());
+        if !item.quote.is_empty() {
+            pieces.push(text(&item.quote).font_size(13.).into());
+        }
+        pieces.push(
+            hbox(8.)
+                .children((
+                    Button::new()
+                        .content(reply)
+                        .on_click(self.act(cx, Action::Reply(i))),
+                    Button::new()
+                        .content(l.pick("Přeposlat", "Forward"))
+                        .on_click(self.act(cx, Action::Forward(i))),
+                ))
+                .into(),
+        );
+        let content = StackPanel::new()
+            .spacing(16.)
+            .margin(Thickness::xy((width * 0.05).clamp(14., 26.), 21.))
+            .children(pieces);
+        pane(bar, content)
+    }
+
+    fn editor(&self, cx: &Ctx, id: usize, item: &Item) -> View {
+        let l = self.lang;
+        let epoch = self.session.epoch;
+        let input = |field, label: &str, value: &str| {
+            TextBox::new()
+                .text(value)
+                .automation_name(label)
+                .placeholder_text(label)
+                .on_text_changed(cx.callback(move |s: Rc<str>| {
+                    Command::Mail(epoch, Action::Edit(id, field, s.to_string()))
+                }))
+        };
+        let send = l.pick("Odeslat nanečisto", "Simulate send");
+        let bar = hbox(6.).children((
+            tool(Symbol::Send, send, true)
+                .style(ButtonStyle::Accent)
+                .on_click(self.act(cx, Action::Send(id))),
+            labeled(
+                Symbol::Save,
+                l.pick("Uložit a zavřít", "Save and close"),
+                false,
+                self.act(cx, Action::Close),
+            ),
+            labeled(
+                Symbol::Delete,
+                l.pick("Do koše", "Move to trash"),
+                false,
+                self.act(cx, Action::Move(id, Folder::Deleted)),
+            ),
+        ));
+        let mut fields: Vec<View> = vec![
+            text(format!("{} · {}", l.pick("Od", "From"), item.mail.from))
+                .font_weight(FontWeight::SEMI_BOLD)
+                .into(),
+            input(Field::To, l.pick("Komu", "To"), &item.to)
+                .element_ref(&self.to)
+                .into(),
+            input(
+                Field::Subject,
+                l.pick("Předmět", "Subject"),
+                &item.mail.subject,
+            )
+            .into(),
+        ];
+        if let Some(source) = item.source {
+            let original = &self.session.active().items[source];
+            if original.different_reply() {
+                fields.push(warning(format!(
+                    "{} · {}\nReply-To · {}",
+                    l.pick("Původní odesílatel", "Original sender"),
+                    original.mail.from,
+                    original.mail.reply_to
+                )));
+            }
+        }
+        fields.push(
+            input(Field::Body, l.pick("Text zprávy", "Message"), &item.body)
+                .element_ref(&self.body)
+                .accepts_return(true)
+                .text_wrapping(TextWrapping::Wrap)
+                .min_height(180.)
+                .into(),
+        );
+        fields.push(
+            text(l.pick(
+                "Koncept je pouze v paměti. Po zavření aplikace zmizí.",
+                "Drafts are kept in memory until you close the app.",
+            ))
+            .font_size(12.)
+            .into(),
+        );
+        if !item.quote.is_empty() {
+            fields.push(text(&item.quote).font_size(13.).into());
+        }
+        pane(
+            bar.into(),
+            StackPanel::new().spacing(12.).margin(16.).children(fields),
+        )
+    }
+}
+fn pane(bar: View, content: StackPanel) -> View {
+    Grid::new()
+        .rows([G::Auto, G::STAR])
+        .children((
+            Border::new()
+                .min_height(50.)
+                .margin(Thickness::xy(8., 0.))
+                .content(bar),
+            ScrollViewer::new()
+                .grid_row(1)
+                .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+                .content(content),
+        ))
+        .into()
+}
+fn warning(value: String) -> View {
+    Border::new()
+        .background(ThemeBrush::SystemCriticalBackground)
+        .padding(12.)
+        .corner_radius(6.)
+        .content(text(value))
+        .into()
+}

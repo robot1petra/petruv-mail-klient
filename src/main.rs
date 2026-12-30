@@ -1,0 +1,46 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    use petr_mail::{language::Language, ui::Client};
+    use std::process::ExitCode;
+    let system = Language::system();
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let Some(lang) = Language::resolve(&args, system) else {
+        alert(system.pick(
+            "Použijte --lang cs, --lang en nebo --lang auto.",
+            "Use --lang cs, --lang en or --lang auto.",
+        ));
+        return ExitCode::from(2);
+    };
+    match windows_reactor::App::run_component::<Client>(lang) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(_) => {
+            alert(lang.pick(
+                "Aplikaci nelze spustit. Zkontrolujte Windows App Runtime 2.6.4 x64.",
+                "Cannot start the app. Check Windows App Runtime 2.6.4 x64.",
+            ));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(windows)]
+fn alert(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let text: Vec<_> = message.encode_utf16().chain([0]).collect();
+    // SAFETY: null parent, two valid null-terminated strings for this synchronous call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            windows_sys::w!("Petr Mail"),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn main() -> std::process::ExitCode {
+    eprintln!("Windows 11 x64 required.");
+    std::process::ExitCode::FAILURE
+}

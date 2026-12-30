@@ -1,0 +1,503 @@
+//! State machine for the disposable, in-memory demo. No transport capabilities.
+use crate::{
+    demo,
+    language::Language,
+    model::{Event, Message, Snapshot},
+};
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Folder {
+    Inbox,
+    Drafts,
+    Sent,
+    Archive,
+    Junk,
+    Deleted,
+}
+
+impl Folder {
+    pub const ALL: [Self; 6] = [
+        Self::Inbox,
+        Self::Drafts,
+        Self::Sent,
+        Self::Archive,
+        Self::Junk,
+        Self::Deleted,
+    ];
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            Self::Inbox => l.pick("Doručená", "Inbox"),
+            Self::Drafts => l.pick("Koncepty", "Drafts"),
+            Self::Sent => l.pick("Odeslaná", "Sent"),
+            Self::Archive => l.pick("Archiv", "Archive"),
+            Self::Junk => l.pick("Nevyžádaná", "Junk"),
+            Self::Deleted => l.pick("Odstraněná", "Deleted"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Field {
+    To,
+    Subject,
+    Body,
+}
+
+#[derive(Clone, Debug)]
+pub enum Action {
+    Folder(Folder),
+    Search(String),
+    Unread,
+    Reverse,
+    Open(usize),
+    Close,
+    Write,
+    Reply(usize),
+    Forward(usize),
+    Edit(usize, Field, String),
+    Send(usize),
+    Move(usize, Folder),
+    Report(usize),
+    Confirm(usize, bool),
+    Cancel,
+    ClearNotice,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Notice {
+    Sent,
+    Reported,
+    Moved,
+    Missing,
+    Saved,
+}
+
+#[derive(Clone)]
+pub struct Item {
+    pub mail: Message,
+    pub folder: Folder,
+    pub body: String,
+    pub to: String,
+    pub quote: String,
+    pub source: Option<usize>,
+    search: String,
+}
+impl Item {
+    fn index(&mut self) {
+        self.search = format!(
+            "{}\n{}\n{}\n{}\n{}\n{}",
+            self.mail.name, self.mail.from, self.to, self.mail.subject, self.body, self.quote
+        )
+        .to_lowercase();
+    }
+    pub fn different_reply(&self) -> bool {
+        !self.mail.reply_to.is_empty() && !self.mail.reply_to.eq_ignore_ascii_case(&self.mail.from)
+    }
+}
+
+pub struct Mailbox {
+    pub address: String,
+    pub events: Vec<Event>,
+    // Slot numbers never change. Removing a message only changes its folder.
+    pub items: Rc<Vec<Rc<Item>>>,
+    pub visible: Rc<Vec<usize>>,
+    pub folder: Folder,
+    pub query: String,
+    pub unread: bool,
+    pub reverse: bool,
+    pub selected: Option<usize>,
+    pub confirmation: Option<usize>,
+    pub notice: Option<Notice>,
+    pub counts: [usize; 6],
+    incoming: usize,
+}
+impl Mailbox {
+    fn new(snapshot: Snapshot) -> Self {
+        let items: Vec<_> = snapshot
+            .messages
+            .into_iter()
+            .map(|mail| {
+                let mut item = Item {
+                    body: demo::body(&snapshot.id, &mail.id),
+                    mail,
+                    folder: Folder::Inbox,
+                    to: snapshot.address.clone(),
+                    quote: String::new(),
+                    source: None,
+                    search: String::new(),
+                };
+                item.index();
+                Rc::new(item)
+            })
+            .collect();
+        let mut state = Self {
+            address: snapshot.address,
+            events: snapshot.events,
+            incoming: items.len(),
+            items: Rc::new(items),
+            visible: Rc::default(),
+            folder: Folder::Inbox,
+            query: String::new(),
+            unread: false,
+            reverse: false,
+            selected: None,
+            confirmation: None,
+            notice: None,
+            counts: [0; 6],
+        };
+        state.refresh();
+        state
+    }
+
+    fn item_mut(&mut self, id: usize) -> &mut Item {
+        Rc::make_mut(&mut Rc::make_mut(&mut self.items)[id])
+    }
+    fn refresh(&mut self) {
+        let query = self.query.trim().to_lowercase();
+        let mut rows = Vec::new();
+        self.counts = [0; 6];
+        for i in (self.incoming..self.items.len())
+            .rev()
+            .chain(0..self.incoming)
+        {
+            let item = &self.items[i];
+            if item.folder == Folder::Drafts || item.mail.unread {
+                self.counts[item.folder as usize] += 1;
+            }
+            let matches = if query.is_empty() {
+                item.folder == self.folder
+            } else {
+                item.search.contains(&query)
+            };
+            if matches && (!self.unread || item.mail.unread) {
+                rows.push(i);
+            }
+        }
+        if self.reverse {
+            rows.reverse()
+        }
+        self.visible = Rc::new(rows);
+    }
+    fn compose(&mut self, source: Option<usize>, forward: bool) {
+        let id = self.items.len();
+        let mut to = String::new();
+        let mut subject = String::new();
+        let mut quote = String::new();
+        if let Some(i) = source {
+            let original = &self.items[i];
+            let m = &original.mail;
+            if !forward {
+                to = if m.from == self.address {
+                    original.to.clone()
+                } else if original.different_reply() {
+                    m.reply_to.clone()
+                } else {
+                    m.from.clone()
+                };
+            }
+            subject = format!("{} {}", if forward { "Fwd:" } else { "Re:" }, m.subject);
+            quote = format!(
+                "{} · {}\n{}",
+                m.from,
+                m.subject,
+                original
+                    .body
+                    .lines()
+                    .map(|s| format!("> {s}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
+        let mail = Message {
+            id: format!("draft-{id}"),
+            name: self.address.clone(),
+            from: self.address.clone(),
+            subject,
+            reply_to: String::new(),
+            preview: String::new(),
+            time: chrono::Local::now().format("%H:%M").to_string(),
+            unread: false,
+            attachment: false,
+        };
+        let mut item = Item {
+            mail,
+            folder: Folder::Drafts,
+            body: String::new(),
+            to,
+            quote,
+            source,
+            search: String::new(),
+        };
+        item.index();
+        Rc::make_mut(&mut self.items).push(Rc::new(item));
+        self.selected = Some(id);
+    }
+    fn apply(&mut self, action: Action) {
+        use crate::mailbox::Folder as F;
+        use Action::*;
+        let active = |i| self.selected == Some(i);
+        let draft = |i: usize| active(i) && self.items[i].folder == F::Drafts;
+        if self.confirmation.is_some() && !matches!(action, Cancel | Confirm(..)) {
+            return;
+        }
+        self.notice = None;
+        match action {
+            Search(q) if q != self.query => {
+                self.query = q;
+                self.selected = None;
+            }
+            Folder(f) => {
+                self.folder = f;
+                self.query.clear();
+                self.unread = false;
+                self.selected = None;
+            }
+            Unread => {
+                self.unread = !self.unread;
+            }
+            Reverse => self.reverse = !self.reverse,
+            Open(i) if self.visible.contains(&i) => {
+                self.selected = Some(i);
+                if self.items[i].mail.unread {
+                    self.item_mut(i).mail.unread = false;
+                }
+            }
+            Close => {
+                if self.selected.is_some_and(draft) {
+                    self.notice = Some(Notice::Saved);
+                }
+                self.selected = None;
+            }
+            Write => self.compose(None, false),
+            Reply(i) if active(i) && !draft(i) => self.compose(Some(i), false),
+            Forward(i) if active(i) && !draft(i) => self.compose(Some(i), true),
+            Edit(i, field, text) if draft(i) => {
+                let item = self.item_mut(i);
+                match field {
+                    Field::To => item.to = text,
+                    Field::Subject => item.mail.subject = text,
+                    Field::Body => {
+                        item.mail.preview = text.chars().take(100).collect();
+                        item.body = text;
+                    }
+                }
+                item.index();
+                if self.folder != F::Drafts && self.query.is_empty() {
+                    return;
+                }
+            }
+            Send(i) if draft(i) => {
+                let item = self.item_mut(i);
+                let valid = item
+                    .to
+                    .trim()
+                    .split_once('@')
+                    .is_some_and(|(local, domain)| {
+                        !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+                    })
+                    && !item.to.contains(char::is_whitespace);
+                if !valid || item.body.trim().is_empty() {
+                    self.notice = Some(Notice::Missing);
+                    return;
+                }
+                item.folder = F::Sent;
+                self.selected = None;
+                self.notice = Some(Notice::Sent);
+            }
+            Move(i, folder)
+                if active(i) && matches!(folder, F::Archive | F::Deleted | F::Inbox) =>
+            {
+                self.item_mut(i).folder = folder;
+                self.selected = None;
+                self.notice = Some(Notice::Moved);
+            }
+            Report(i)
+                if (active(i) || self.visible.contains(&i))
+                    && matches!(self.items[i].folder, F::Inbox | F::Archive) =>
+            {
+                self.confirmation = Some(i);
+                return;
+            }
+            Confirm(i, report) if self.confirmation == Some(i) => {
+                self.confirmation = None;
+                if !matches!(
+                    self.items.get(i).map(|v| v.folder),
+                    Some(F::Inbox | F::Archive)
+                ) {
+                    return;
+                }
+                if active(i) {
+                    self.selected = None
+                }
+                self.item_mut(i).folder = F::Junk;
+                self.notice = Some(if report {
+                    Notice::Reported
+                } else {
+                    Notice::Moved
+                });
+            }
+            Cancel => {
+                self.confirmation = None;
+                return;
+            }
+            _ => return,
+        }
+        self.refresh()
+    }
+}
+
+pub struct Session {
+    pub accounts: Vec<Mailbox>,
+    pub current: usize,
+    // Stamp callbacks with the active session, including switches back to the same account.
+    pub epoch: u64,
+    pub revision: u64,
+}
+impl Session {
+    pub fn local() -> Self {
+        Self {
+            accounts: demo::accounts().into_iter().map(Mailbox::new).collect(),
+            current: 0,
+            epoch: 0,
+            revision: 0,
+        }
+    }
+    pub fn active(&self) -> &Mailbox {
+        &self.accounts[self.current]
+    }
+    pub fn switch(&mut self, index: usize) {
+        if index >= self.accounts.len() || index == self.current {
+            return;
+        }
+        self.accounts[self.current].confirmation = None;
+        self.current = index;
+        self.epoch += 1;
+        self.revision += 1;
+    }
+    pub fn dispatch(&mut self, epoch: u64, action: Action) {
+        if self.epoch != epoch {
+            return;
+        }
+        let a = &mut self.accounts[self.current];
+        let before = a.visible.clone();
+        a.apply(action);
+        if *before != *a.visible {
+            self.revision += 1
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
+    pub nav: f64,
+    pub list: f64,
+    pub reader: f64,
+}
+impl Layout {
+    pub fn new(w: f64, folded: bool) -> Self {
+        if w <= 680. {
+            return Self {
+                nav: 0.,
+                list: w,
+                reader: w,
+            };
+        }
+        let wide = w >= 886.;
+        let nav = if w < 780. || folded {
+            56.
+        } else if wide {
+            182.
+        } else {
+            155.
+        };
+        let free = w - nav - 10.;
+        let (min, max) = if wide { (253., 385.) } else { (230., 310.) };
+        let list = (free * 0.37).round().clamp(min, max);
+        Self {
+            nav,
+            list,
+            reader: free - list - 1.,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::{Cancel, Confirm, Edit, Open, Reply, Report, Search, Send};
+    #[test]
+    fn widths_match_reference() {
+        for (w, nav, list, reader) in [
+            (1280., 182., 385., 702.),
+            (1024., 182., 308., 523.),
+            (800., 155., 235., 399.),
+            (720., 56., 242., 411.),
+            (680., 0., 680., 680.),
+            (465., 0., 465., 465.),
+        ] {
+            assert_eq!(Layout::new(w, false), Layout { nav, list, reader });
+        }
+        for (w, n) in [
+            (681., 56.),
+            (779., 56.),
+            (780., 155.),
+            (885., 155.),
+            (886., 182.),
+        ] {
+            assert_eq!(Layout::new(w, false).nav, n)
+        }
+    }
+    #[test]
+    fn delayed_commands_cannot_cross_accounts_or_change_saved_drafts() {
+        let mut s = Session::local();
+        assert_eq!(s.active().selected, None);
+        s.dispatch(0, Open(0));
+        s.dispatch(0, Reply(0));
+        let id = s.active().selected.unwrap();
+        s.dispatch(0, Edit(id, Field::Body, "private".into()));
+        s.switch(1);
+        s.dispatch(1, Open(0));
+        s.dispatch(0, Report(0));
+        s.dispatch(0, Reply(0));
+        assert_eq!(s.active().selected, Some(0));
+        assert_eq!(s.active().confirmation, None);
+        s.switch(0);
+        s.dispatch(0, Edit(id, Field::Body, "stale".into()));
+        assert_eq!(s.active().items[id].body, "private");
+        assert_eq!(s.active().items[id].to, "jana.mala@studio.example");
+        s.dispatch(2, Send(id));
+        s.dispatch(2, Send(id));
+        assert_eq!(s.active().items[id].folder, Folder::Sent);
+        assert_eq!(s.active().items.len(), 10_001);
+    }
+    #[test]
+    fn reporting_does_not_open_or_mark_read_and_requires_current_target() {
+        let mut s = Session::local();
+        s.dispatch(0, Report(1));
+        s.dispatch(0, Cancel);
+        assert_eq!(s.active().selected, None);
+        assert!(s.active().items[1].mail.unread);
+        s.dispatch(0, Confirm(1, true));
+        assert_eq!(s.active().items[1].folder, Folder::Inbox);
+        s.dispatch(0, Report(1));
+        s.dispatch(0, Confirm(0, true));
+        assert_eq!(s.active().items[0].folder, Folder::Inbox);
+        s.dispatch(0, Confirm(1, false));
+        assert_eq!(s.active().items[1].folder, Folder::Junk);
+        assert_eq!(s.active().notice, Some(Notice::Moved));
+        assert!(s.active().items[1].mail.unread);
+    }
+    #[test]
+    fn search_and_sort_do_not_retarget_a_reply() {
+        let mut s = Session::local();
+        s.dispatch(0, Search("ÚČTÁRNA".into()));
+        assert_eq!(s.active().visible.as_slice(), [1]);
+        s.dispatch(0, Open(1));
+        s.dispatch(0, Action::Reverse);
+        s.dispatch(0, Reply(1));
+        let i = s.active().selected.unwrap();
+        assert_eq!(s.active().items[i].to, "kontrola@jina-domena.example");
+        s.dispatch(0, Send(i));
+        assert_eq!(s.active().notice, Some(Notice::Missing));
+    }
+}
