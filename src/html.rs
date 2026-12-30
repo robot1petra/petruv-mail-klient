@@ -191,7 +191,7 @@ impl Builder {
             value.push(c);
             self.space = false;
         }
-        if value.is_empty() {
+        if value.is_empty() || (!s.pre && value.trim().is_empty()) {
             return;
         }
         self.quote = s.quote;
@@ -287,10 +287,12 @@ impl Builder {
                     .map(|pt| pt * 4. / 3.)
             })
             .unwrap_or_default();
-        s.large |= tag == "h1" || (24.0..=96.0).contains(&px);
-        s.heading |= s.large || (18.0..24.0).contains(&px);
+        s.large |= tag == "h1" || (34.0..=96.0).contains(&px);
+        s.heading |= s.large || (21.0..34.0).contains(&px);
         s.emphasis |= matches!(tag, "a" | "td")
-            && (!style_value(el, "background-color").is_empty() || el.attr("bgcolor").is_some())
+            && (!style_value(el, "background-color").is_empty()
+                || el.attr("bgcolor").is_some()
+                || style_value(el, "border").contains("solid"))
             && (tag == "a"
                 || (el.child_elements().any(|e| name(e) == "a")
                     && el.text().map(str::len).sum::<usize>() < 110));
@@ -376,10 +378,17 @@ impl Builder {
                 }
             }
             "table"
-                if !matches!(el.attr("role"), Some("presentation" | "none"))
-                    && el
-                        .descendent_elements()
-                        .any(|e| name(e) == "th" || name(e) == "caption") =>
+                if paired_columns(el)
+                    || (!matches!(el.attr("role"), Some("presentation" | "none"))
+                        && el
+                            .descendent_elements()
+                            .filter(|e| matches!(name(*e), "th" | "caption"))
+                            .any(|e| {
+                                e.ancestors()
+                                    .filter_map(Element::wrap)
+                                    .find(|a| name(*a) == "table")
+                                    == Some(el)
+                            })) =>
             {
                 if let Some(table) = self.table(el, s) {
                     self.push(table)
@@ -510,6 +519,23 @@ pub fn document(index: usize, l: Language) -> Vec<Block> {
         return vec![];
     };
     convert(input, l)
+}
+fn paired_columns(el: Element<'_>) -> bool {
+    let mut rows = el
+        .child_elements()
+        .filter(|e| name(*e) == "tbody")
+        .flat_map(|e| e.child_elements());
+    let Some(row) = rows.next() else { return false };
+    if rows.next().is_some() || name(row) != "tr" {
+        return false;
+    }
+    let mut cells = row.child_elements().filter(|e| !hidden(*e));
+    let readable = |cell: Element<'_>| {
+        name(cell) == "td" && cell.text().map(|t| t.trim().chars().count()).sum::<usize>() >= 36
+    };
+    cells.next().is_some_and(readable)
+        && cells.next().is_some_and(readable)
+        && cells.next().is_none()
 }
 pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
     let mut b = Builder::new(l);
@@ -664,7 +690,7 @@ mod tests {
     #[test]
     fn newsletter_keeps_hierarchy_without_executable_markup() {
         let mut blocks = convert(
-            r#"<table role="presentation"><tr><td align="center" style="font-size:28px">Welcome</td></tr></table><img src="cid:logo"><a href="https://example.test/secret?x=3">Open</a><script>attack()</script>"#,
+            r#"<table role="presentation"><tr><td align="center" style="font-size:40px">Welcome</td></tr></table><img src="cid:logo"><a href="https://example.test/secret?x=3">Open</a><script>attack()</script>"#,
             En,
         );
         assert!(validate(&mut blocks));
@@ -684,6 +710,16 @@ mod tests {
             !blocks
                 .iter()
                 .any(|b| matches!(b, Block::Placeholder { logo: true, .. }))
+        );
+    }
+    #[test]
+    fn newsletter_columns_and_outline_are_inert() {
+        let b = convert(
+            r#"<table role="presentation"><tr><td>First plan with details and a monthly subscription<a style="border:1px solid blue">Choose</a></td><td>Second plan with more storage and a yearly subscription</td></tr></table>"#,
+            En,
+        );
+        assert!(
+            matches!(b.first(), Some(Block::Table{cols:2,rows:1,cells}) if matches!(cells[0].content.first(),Some(Block::Paragraph{emphasis:true,..})))
         );
     }
     #[test]

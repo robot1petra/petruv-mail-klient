@@ -384,25 +384,22 @@ impl Client {
         if !self.calendar {
             let label = l.pick("Složky", "Folders");
             let menu = tool(Symbol::GlobalNavigationButton, label, false);
-            tabs.push(
-                (if self.width >= 780. {
-                    menu.on_click(cx.message(Command::Fold)).tooltip(label)
-                } else {
-                    menu.menu(Menu::new(
-                        Folder::ALL.map(|f| MenuItem::item((f as usize).to_string(), f.label(l))),
-                        cx.callback(move |key: Key| {
-                            key.as_str()
-                                .and_then(|s| s.parse::<usize>().ok())
-                                .and_then(|i| Folder::ALL.get(i))
-                                .map_or(Command::Ignore, |f| {
-                                    Command::Mail(epoch, Action::Folder(*f))
-                                })
-                        }),
-                    ))
-                    .tooltip(label)
-                })
-                .into(),
-            );
+            tabs.push(if self.width >= 780. {
+                menu.on_click(cx.message(Command::Fold)).tooltip(label)
+            } else {
+                menu.menu(Menu::new(
+                    Folder::ALL.map(|f| MenuItem::item((f as usize).to_string(), f.label(l))),
+                    cx.callback(move |key: Key| {
+                        key.as_str()
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .and_then(|i| Folder::ALL.get(i))
+                            .map_or(Command::Ignore, |f| {
+                                Command::Mail(epoch, Action::Folder(*f))
+                            })
+                    }),
+                ))
+                .tooltip(label)
+            });
         }
 
         for (icon, label, id, cal) in [
