@@ -1,6 +1,6 @@
 # Pošta a kalendář pro Microsoft 365
 
-**Produktová specifikace (PRD) · pracovní verze 0.3 · 30. 12. 2026**
+**Produktová specifikace (PRD) · pracovní verze 0.4 · 30. 12. 2026**
 
 > **Cíl** · Číst a vyřídit poštu, bezpečně nahlásit podezřelou zprávu a domluvit schůzku v jednom jednoduchém klientu. Hlavní navigace má jen dvě záložky.
 
@@ -11,18 +11,17 @@
 | Oblast | Co musí první verze umět |
 | --- | --- |
 | Platforma | Desktopová aplikace v Rustu pouze pro Windows 11 na AMD64 (x64). Výběr technologií musí ponechat možnost budoucího rozšíření o Windows ARM64. |
-| Rozhraní | Nativní WinUI 3 bez WebView. Výchozí knihovnou pro ověření je Windows Reactor. Platí [dodatek B09–B11 a T15–T18](PRD-navrh-GUI-Windows.md) a [DESIGN.md](DESIGN.md). |
+| Rozhraní | Nativní WinUI 3 bez WebView. Výchozí knihovnou pro ověření je Windows Reactor. Platí [dodatek B09–B11 a T15–T18](https://github.com/robot1petra/petruv-mail-klient/blob/main/PRD-navrh-GUI-Windows.md) a [DESIGN.md](https://github.com/robot1petra/petruv-mail-klient/blob/main/DESIGN.md). |
 | Jazyk | Čeština a angličtina podle J01. |
 | Účty | Pouze Microsoft. Osobní Outlook.com a pracovní Microsoft 365 mohou být přihlášené současně. Každý má oddělenou poštu i kalendář. |
 | Pošta | Číst zprávy, psát a odpovídat, hlásit spam. Zachovat základní formátování a zobrazit vložené obrázky na požádání. Chránit uživatele před nebezpečným obsahem. |
-| Kalendář | Prohlížet program, vytvářet vlastní události a odpovídat na pozvánky. Pořádat schůzky s účastníky včetně opakování a vytvářet odkazy Teams, pokud to kalendář umožňuje. |
+| Skrytý obsah | Povinně odhalit skrytý text v HTML a podezřelé neviditelné znaky Unicode, umožnit jejich bezpečné zobrazení a chránit kopírování i citace (B12–B15). |
+| Kalendář | Prohlížet program i jako spirálu vybraného dne. Vytvářet vlastní události, odpovídat na pozvánky, pořádat i opakované schůzky s účastníky a přidat odkaz Teams, pokud to kalendář umožňuje. |
 | Bez internetu | Po restartu číst nedávnou poštu i kalendář ze šifrované místní kopie. |
 
 ### J01 · Výběr jazyka
 
 Parametr `--lang cs` nebo `--lang en` má přednost před Windows. Stejnou hodnotu lze předat i zápisem `--lang=cs` nebo `--lang=en`. Bez parametru a při `--lang auto` klient při spuštění přečte první preferovaný jazyk uživatelského rozhraní Windows. Pro `cs` a jeho regionální varianty zvolí češtinu. Při jiném nebo nezjištěném jazyce použije angličtinu. Další jazyky v pořadí ani formát regionu výběr nemění. Volba platí pro celou aplikaci včetně chyb a popisů pro čtečky. Text zpráv a pozvánek zůstává původní.
-
-**T19 · Jazyky.** Ověřit české Windows, anglické Windows s českým regionem, slovenštinu s češtinou jako druhým jazykem a oba směry přepnutí parametrem. Po ukončení se ruční volba neukládá. Neplatný parametr nesmí spustit připojení.
 
 ### Jak poznáme, že je klient jednoduchý
 
@@ -36,7 +35,7 @@ Navrhuji psaní prostým textem a koncepty uložené na serveru. Pro offline čt
 
 Další poskytovatelé a lokální Exchange, sdílené schránky, delegování, pravidla, správa kontaktů, doplňky, AI a odesílání ve frontě bez připojení. U nepodporované nebo chráněné zprávy klient vysvětlí omezení. Může nabídnout ruční přechod do oficiálního Outlooku na webu. Adresu pro přechod nikdy nepřebírá z těla zprávy.
 
-Potvrzené zadání je v tabulce výše. Podrobnosti, limity a přejímací testy jsou návrhy k revizi. Čísla v hranatých závorkách odkazují na podklady na konci dokumentu.
+Požadavky B12–B15 jsou závazné. Jejich splnění ověřují testy T21–T24. Čísla v hranatých závorkách odkazují na podklady na konci dokumentu.
 
 ## Od doručení po odeslání
 
@@ -62,7 +61,7 @@ Nová zpráva obsahuje účet odesílatele, pole Komu, předmět, prostý text a
 
 Po poslední změně začít do 5 s ukládat koncept do schránky. Rozlišit „Ukládám“, „Uloženo“ a „Neuloženo“. Z Konceptů lze pokračovat v psaní nebo koncept zahodit. Při konfliktu zachovat obě verze k porovnání.
 
-Před odesláním porovnat skutečné adresáty, text a všechny přílohy s tím, co vidí uživatel. Platí i pro odpovědi a koncepty z jiných klientů. Odeslat jen viditelnou textovou citaci. Nepřenášet skryté HTML ani obrázky. Při rozdílu odeslání zastavit a ukázat rozdíl. [12]
+Před odesláním porovnat skutečné adresáty, text a všechny přílohy s tím, co vidí uživatel. Platí i pro odpovědi a koncepty z jiných klientů. Odeslat jen viditelnou textovou citaci podle B15. Nepřenášet skryté HTML ani obrázky. Při rozdílu odeslání zastavit a ukázat rozdíl. [12]
 
 Dvojklik smí vyvolat jediný požadavek. HTTP 202 znamená „Přijato k odeslání“. Po výpadku ověřit koncept a Odeslanou poštu podle stabilního ID. Pokud stav nelze zjistit, ukázat „Odeslání se nepodařilo ověřit“. Bez automatického opakování. [13]
 
@@ -99,7 +98,7 @@ Graph v1.0 nabízí pro oba typy účtů `reportMessage` s delegovaným `Mail.Re
 
 ## Kalendář a pozvánky
 
-Při přechodu z pošty se otevře sedmidenní Agenda od dneška. Přepínač Týden ukáže časovou osu od pondělí do neděle. Volby Dnes, Předchozí a Další fungují v obou pohledech.
+Z pošty se otevře sedmidenní Agenda od dneška. Týden ukáže časovou osu od pondělí do neděle. Spirála zobrazí vybraný den (K08). Ve všech pohledech fungují volby Dnes, Předchozí a Další.
 
 ### K01  ·  Události a časová pásma
 
@@ -153,17 +152,33 @@ Při souběžné úpravě zastavit zápis a ukázat aktuální data. Při změn�
 - **Teams.** Volbu „Přidat Teams“ povolit, jen pokud kalendář podporuje `teamsForBusiness`. Po vytvoření zkontrolovat `onlineMeeting.joinUrl`. Chybějící odkaz oznámit a znovu načíst stejnou událost. Nevytvářet druhou pozvánku. Bez podpory nabídnout vložení vlastního odkazu. Po aktivaci už nenabízet vypnutí Teams. [26]
 - **Opakování.** Denně, týdně s volbou dnů, měsíčně podle data nebo ročně. Nastavit interval a konec datem, počtem nebo bez omezení. Ukázat až tři příští termíny v pásmu série. Při změně či rušení vyžádat volbu „Tento výskyt“ nebo „Celá série“. Změna celé série s výjimkami vyžaduje upozornění na dopad a možné další e-maily. [24, 27]
 
+## Den ve spirále
+
+### K08  ·  Volitelný pohled na vybraný den
+
+V Agendě nebo Týdnu uživatel vybere datum a přepne na Spirálu. Hned vidí, kdy má další schůzku a kde zbývá čas mezi událostmi. Inspirací je Nautilus Omnibus Tomáše Baránka. [29]
+
+> **Příklad** · Porada v 9.00 a hovor ve 21.00 začínají vlevo na různých závitech. Školení od 11.30 do 12.30 plynule přechází přes poledne. S telefonátem od 12.15 do 12.45 se překrývá 15 minut.
+
+- **Navigace.** Při přepnutí zachovat účet a vybrané datum. Bez výběru použít dnešek. Předchozí a Další posunou spirálu o jeden místní den. Dnes vrátí aktuální datum. Po návratu do Agendy nebo Týdne zůstane vybraný den viditelný.
+
+- **Čtení času.** Od půlnoci nahoře se spirála stáčí po směru hodinových ručiček dovnitř. Dva závity po 12 hodinách pokryjí celý den. Výseč sahá od začátku do konce události v místním čase. Mezery zůstávají volné. Jen dnes ukazuje červená ručička s popiskem „Nyní“ na správný závit. Minulé události ztlumit a zachovat čitelnost.
+
+- **Výběr události.** Vedle spirály je časově seřazený seznam. Výběr v něm zvýrazní příslušnou výseč a naopak. Kliknutí na výseč nebo Enter na položce otevře stejný detail jako v Agendě. Při zvětšení na 200 % se seznam může přesunout pod spirálu. Každou událost lze otevřít klávesnicí a čtečka přečte název, čas a stav účasti.
+
+- **Souběhy a hranice dne.** Překryvy rozdělit do souběžných pruhů. Celodenní položky uvést zvlášť nad spirálou. U události přes půlnoc zobrazit jen část ve vybraném dni a označit pokračování. Při změně času vyznačit vynechanou hodinu a opakovanou rozlišit podle posunu vůči UTC (K01).
+
+- **Stejný kalendář.** Použít stejné výskyty jako v Agendě, i při čtení offline (S01–S03). Spirálu vykreslit nativně, bez přenosu dat do Nautilu. Přepnutí pohledu ani pohyb ručičky nesmí změnit termín či odeslat pozvánku. Úkoly se automaticky neplánují.
+
 ## Bezpečné čtení zpráv
 
 > **Podmínka vydání** · Seznam, detail, odpověď, přeposlání ani připomínka nesmí vyvolat DNS, HTTP(S), SMB nebo jiný přístup k cíli z obsahu. Platí také pro kalendář, koncepty a synchronizaci na pozadí.
 
 ### B01  ·  Čtečka bez aktivního obsahu
 
-Zprávy a popisy událostí zobrazit v nativních prvcích. Převodník v Rustu z HTML převezme jen text, odstavce, důraz, seznamy, citace, jednoduché tabulky, odkazy a zástupná místa obrázků. Nepoužívá prohlížeč, původní styly, skripty, formuláře, SVG ani vzdálené fonty. Hlavičku s adresami, tlačítka a varování vždy kreslí samotná aplikace mimo zprávu. [4, 5]
+Zprávy a popisy událostí zobrazit v nativních prvcích. Převodník v Rustu z HTML převezme jen text, odstavce, důraz, seznamy, citace, jednoduché tabulky, odkazy a zástupná místa obrázků. Při zobrazení nepoužívá prohlížeč, původní styly, skripty, formuláře, SVG ani vzdálené fonty. Hlavičku s adresami, tlačítka a varování vždy kreslí samotná aplikace mimo zprávu. [4, 5]
 
 U formulářů, videí a vložených rámců musí zůstat čitelný text a popisky. Na místě původního prvku klient zobrazí neaktivní náhradu s vysvětlením, proč nelze prvek použít. Pole, tlačítka, přehrávače ani cizí stránky se nezaktivují. Úplné vynechání viditelného prvku vyžaduje předchozí konzultaci s vlastníkem produktu. Drobné rozdíly v sazbě jsou přijatelné při zachování čitelnosti a významu.
-
-**T20 · HTML ve čtečce.** Pro každou změnu převodníku nebo čtečky projít [sadu vzorů](docs/TESTING.md). Uchovat snímky nativního zobrazení včetně spodních částí a stav obsahových kontrol. Výpadek prvku nesmí být schválen pouhým přepsáním očekávaného snímku.
 
 Při chybě převodu použít uložený text nebo požádat Graph o prostý text. Pokud není dostupný, zobrazit hlavičku a důvod. Online ponechat možnost archivace a hlášení. U obrázkové zprávy oznámit, že text může chybět. Nenabízet vypnutí ochran.
 
@@ -216,6 +231,37 @@ Vydávat podepsaný instalační balíček pouze pro Windows 11 x64. Přiložit 
 
 Jediným cílem pro sestavení, testy a distribuci je AMD64. Doporučený cíl Rustu je `x86_64-pc-windows-msvc`. Při výběru překladače, knihoven pro uživatelské rozhraní a nativních závislostí ověřit v dokumentaci možnost podpory Windows ARM64 nebo popsat konkrétní náhradu bez přepisu jádra. Pro ARM64 se nyní nic neimplementuje, nesestavuje ani netestuje. [28]
 
+## Skrytý text a bezpečné citace
+
+> **Povinné pro první verzi** · Uživatel se dozví, co bylo skryto a proč. Při kopírování do jiné aplikace, například do AI asistenta, smí odejít jen text, který mohl zkontrolovat.
+
+Kontrola běží místně, bez AI a bez síťových požadavků vyvolaných obsahem. Platí pro oba účty, včetně citovaných vláken a textů pozvánek. Upozorňuje na způsoby skrytí textu. Z nálezu nelze určit úmysl autora ani vyloučit jiné pokusy o podvržení instrukcí (prompt injection). [30, 31]
+
+### B12  ·  Detekce skrytého HTML obsahu
+
+Převodník podle B06 vyhodnotí dostupné HTML před odstraněním stylů. Zohlední atributy, vložené styly, jednoduchá pravidla pro prvek, třídu a ID i vliv nadřazených prvků. Styly nepřenese do rozhraní. Pro každý skrytý úsek uchová jeho místo, čitelný text a důvody odděleně od běžného obsahu.
+
+- Rozpoznat alespoň atribut `hidden`, `display:none`, `visibility:hidden`, nulovou neprůhlednost, písmo do 1 px včetně, shodnou barvu písma a pozadí, úplné oříznutí a text odsunutý mimo viditelnou plochu. Bílá na bílé musí být zjistitelná i v tmavém režimu.
+- Při neúplném vstupu, nevyhodnotitelném stylu ovlivňujícím viditelnost nebo překročení limitu ukázat „Kontrola skrytého obsahu není úplná“. To platí i při převodu HTML do prostého textu před kontrolou. Neověřený úsek automaticky necitovat. Původní zprávu neměnit.
+
+### B13  ·  Detekce neviditelných znaků Unicode
+
+V HTML po dekódování entit i v prostém textu kontrolovat znaky nulové šířky, řídicí znaky směru písma a skryté značky Unicode (Tags). Kontrola zahrne i předmět, zobrazené adresy, odkazy a názvy příloh. U podezřelých sekvencí označit místo a uvést kód znaku, například `U+202E`. [31, 32]
+
+Rozlišit běžné použití ve spojených emoji a v přirozeném písmu. Zachovat jejich význam a čitelnost. Samotná arabština, hebrejština ani platná sekvence emoji nesmí vyvolat varování. V bezpečnostně významných údajích zůstává v platnosti B03.
+
+### B14  ·  Zobrazit skrytý obsah
+
+Nad zprávou v části ovládané klientem uvést počet nálezů a akci „Zobrazit skrytý obsah“ / „Show hidden content“. Běžný skrytý náhled newsletteru označit informačně. U maskovaného textu nebo změny směru v adrese zobrazit výrazné varování s důvodem. Barva sama nestačí.
+
+Po aktivaci otevřít oddělený panel s místem, důvodem a textem každého nálezu. Použít běžnou velikost, kontrastní barvy a viditelné značky řídicích znaků. Odkazy a další obsah zůstanou neaktivní. Panel je dostupný klávesnicí i čtečkou obrazovky. Při změně zprávy nebo účtu jej vyprázdnit.
+
+### B15  ·  Bezpečné kopírování a citování
+
+Ctrl+C, místní nabídka a výběr všeho v těle zprávy předají do schránky Windows jen viditelný prostý text. Stejná pravidla platí pro citaci v odpovědi, odpovědi všem a přeposlání. Vyloučit skryté úseky, původní HTML a neviditelné cíle odkazů. Podezřelé řídicí znaky nahradit viditelnými značkami. Zabránit slepení částí do jiné adresy nebo částky.
+
+Otevření panelu nemění výběr v těle ani citaci. Z panelu lze výslovně kopírovat jen zobrazený prostý text se značkami. Před odesláním znovu ověřit i citaci vloženou serverem podle P03. Skrytý obsah nesmí proniknout do náhledů, vyhledávacího indexu ani logů. Pro offline detail uložit jen oddělený šifrovaný text nálezů a jejich popis podle S01 a U04.
+
 ## Čtení bez připojení
 
 > **Po restartu bez sítě** · Uživatel otevře aplikaci ve svém profilu Windows, vybere schránku a přečte si synchronizovanou zprávu nebo program. Vidí čas poslední úspěšné aktualizace a rozsah uložených dat.
@@ -224,7 +270,7 @@ Jediným cílem pro sestavení, testy a distribuci je AMD64. Doporučený cíl R
 
 | Oblast | Navržený výchozí rozsah pro každý účet |
 | --- | --- |
-| Pošta | Posledních 30 dní v Doručené a Odeslané poště. Ukládat hlavičky, bezpečně převedený obsah včetně odkazů a názvy příloh. Bez binárních příloh, obrázků a původního HTML. |
+| Pošta | Posledních 30 dní v Doručené a Odeslané poště. Ukládat hlavičky, bezpečně převedený obsah včetně odkazů a názvy příloh. Nálezy uložit odděleně podle B15. Bez binárních příloh, obrázků a původního HTML. |
 | Kalendář | Od 30 dní zpět do 90 dní dopředu včetně dneška. Termín, pásmo, místo, organizátor, účastníci, stav, text a odkaz pro připojení. |
 | Hranice | Nejvýše 1 GiB na účet. Přednost má kalendář a nejnovější zprávy. Při dosažení limitu odstranit nejstarší položky kopie a ukázat skutečný rozsah. Na serveru se nic nesmaže. |
 
@@ -248,9 +294,11 @@ Denně posunout okno, doplnit nové období a vyřadit stará data. Pro nové ka
 
 Klient používá přímo Microsoft Graph v1.0 a přihlášení Microsoftu. Podporuje osobní účet s funkční schránkou Outlook.com a pracovní či školní účet s Exchange Online ve veřejném cloudu. Aplikace nepoužívá vlastní server pro poštu ani vložené klientské tajemství. [17]
 
-V pilotu ověřit systémové přihlášení přes Web Account Manager (WAM) z Rustu. Pro podporované přihlášení v systémovém prohlížeči použít OAuth 2.0 s autorizačním kódem, PKCE S256 a OpenID Connect. Nikdy nezachytávat heslo. Zákaz přístupu neobcházet jiným postupem. [18]
+Po prvním testu čtení ověřit systémové přihlášení přes Web Account Manager (WAM) z Rustu. Pro podporované přihlášení v systémovém prohlížeči použít OAuth 2.0 s autorizačním kódem, PKCE S256 a OpenID Connect. Nikdy nezachytávat heslo. Zákaz přístupu neobcházet jiným postupem. [18]
 
 ### U02  ·  Jen oprávnění přihlášeného uživatele
+
+> **První test pouze pro čtení** · Pro [samostatnou registraci pilotu](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/SIGNIN.md) stačí delegovaná oprávnění `User.Read`, `Mail.Read` a `Calendars.Read`. Pilot používá systémový prohlížeč, PKCE a relaci v paměti. Tabulka níže platí pro plnou verzi. [18, 19]
 
 | Delegované oprávnění Graph | Důvod a okamžik žádosti |
 | --- | --- |
@@ -273,7 +321,7 @@ Odpojení odstraní klíč, místní data a tokeny pod kontrolou klienta. Na ser
 
 ## Přejímací testy první verze
 
-Každý scénář je podmínkou vydání. Funkce účtů se zkoušejí na Outlook.com i Exchange Online, včetně souběžného přihlášení. Firemní zásady patří do vyhrazeného testovacího tenantu. Níže jsou očekávané výsledky. Testy zatím neproběhly.
+Každý scénář je podmínkou vydání. Funkce účtů se zkoušejí na Outlook.com i Exchange Online, včetně souběžného přihlášení. Firemní zásady patří do vyhrazeného testovacího tenantu. Níže jsou očekávané výsledky. Stav provedení se eviduje zvlášť.
 
 | Test | Scénář a měřitelný výsledek |
 | --- | --- |
@@ -293,6 +341,36 @@ Každý scénář je podmínkou vydání. Funkce účtů se zkoušejí na Outloo
 | T14 · Platforma | Ověřit instalaci a běh na Windows 11 x64. U zásadních nástrojů a nativních knihoven zkontrolovat záznam o přenositelnosti podle B08. Ověření probíhá bez sestavení pro ARM64. |
 
 **Použitelnost** · Alespoň čtyři z pěti nových uživatelů bez nápovědy odpovědí ze správné schránky, nahlásí spam a naplánují týdenní schůzku do pěti minut celkem. Jakékoli odeslání z chybného účtu blokuje vydání.
+
+## Přejímací testy rozhraní a bezpečnosti
+
+### Rozhraní, jazyk a HTML
+
+| Test | Scénář a měřitelný výsledek |
+| --- | --- |
+| T15 · Čtečka | Na zprávě s českým textem, citací, odkazem, tabulkou a vloženým obrázkem ověřit pořadí čtení, výběr i kopírování přes více odstavců. Před potvrzením odkazu nesmí žádná forma aktivace otevřít externí aplikaci. Zopakovat síťovou kontrolu T05 i při zobrazení obrázku. |
+| T16 · Schránka | V testovacím seznamu s 10 000 zprávami přidat novou položku při posunu, vyhledávání a otevřeném detailu. Výběr zůstane u téže zprávy. Po jejím odstranění se příslušná akce zruší. Při přepnutí účtu se nezobrazí opožděná odpověď z původní schránky. |
+| T17 · Přístupnost | Na klávesnici s Předčítáním Windows a poté s NVDA projít poštu, odpověď, hlášení a týdenní kalendář se dvěma překrývajícími se schůzkami. Při 100 %, 150 % a 200 % i ve vysokém kontrastu musí být zjistitelný účet, celé adresy, aktuální výběr, začátky a konce obou schůzek. |
+| T18 · Distribuce | Na čistém spravovaném Windows 11 x64 nainstalovat podepsaný balíček a schválené závislosti. Ověřit spuštění, čtení offline, editor i kalendář. Trasováním ověřit, že klient pro tyto operace nevytvoří WebView ani neinicializuje webový renderer. Samostatně zkontrolovat seznam přibalených DLL. |
+| T19 · Jazyky | Ověřit české Windows, anglické Windows s českým regionem, slovenštinu s češtinou jako druhým jazykem a oba směry přepnutí parametrem. Po ukončení se ruční volba neukládá. Neplatný parametr nesmí spustit připojení. |
+| T20 · HTML ve čtečce | Pro každou změnu převodníku nebo čtečky projít [sadu vzorů](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/TESTING.md). Uchovat snímky nativního zobrazení včetně spodních částí a stav obsahových kontrol. Výpadek prvku nesmí být schválen pouhým přepsáním očekávaného snímku. |
+
+### Kontrola skrytého obsahu
+
+> **Podmínka vydání** · T21–T24 patří do sady T20. Použít syntetická data. Ověřit české i anglické rozhraní, světlý a tmavý motiv, široké a úzké okno. Snímky doplnit kontrolou skutečného obsahu schránky Windows a výsledné zprávy.
+
+| Test | Scénář a měřitelný výsledek |
+| --- | --- |
+| T21 · HTML | Mezi dva běžné odstavce vložit jedinečný testovací text postupně každou technikou z B12. Zkusit i bílý text o velikosti 1 px na bílém pozadí rodiče a skrytí třídou. Oba odstavce zůstanou viditelné, panel obsahuje celý testovací text s důvodem. Při nedostupném HTML po předchozím převodu do textu se ukáže omezení kontroly. |
+| T22 · Unicode | Vložit U+200B doprostřed adresy, U+202E do názvu přílohy a skrytou sekvenci Tags do těla. Ověřit přesné místo a kódy v HTML s číselnými entitami i v prostém textu. Kontrolní vzorek s českou diakritikou, arabštinou, perským spojováním a rodinným emoji zůstane čitelný bez poplachu. |
+| T23 · Odhalení | Klávesnicí otevřít detail dvou skrytých úseků, přečíst oba pomocí Předčítání a zavřít panel. Ověřit správný počet, důvody, neaktivní odkaz, nulový provoz k cílům z obsahu a stejný výsledek offline. Po přepnutí účtu nesmí zůstat žádný dřívější nález. Běžný skrytý náhled newsletteru má informační označení. |
+| T24 · Přenos | Před odhalením i po něm zkopírovat vše i výběr přes skrytý úsek klávesnicí a nabídkou. Ověřit prostý text bez HTML, testovacího textu a skrytých řídicích znaků. Totéž ověřit u všech tří citací z B15 v konceptu a v datech pro odeslání. Vrátí-li server skrytý úsek do konceptu, klient odeslání zastaví. |
+
+### Denní kalendář
+
+| Test | Scénář a měřitelný výsledek |
+| --- | --- |
+| T25 · Spirála | V příkladu K08 otevřít klávesnicí poradu v 9.00 a hovor ve 21.00. Ověřit 15 minut překryvu, stejný program offline a návrat do Týdne bez změny data, účtu či termínů. Ručička se ukáže jen dnes. |
 
 ## Zdroje a podklady
 
@@ -337,6 +415,13 @@ Dokumentace ověřena 30. 12. 2026. Odkazy vedou na Microsoft Learn, pokud není
 - [26] **Teams** · [Vytvoření online schůzky](https://learn.microsoft.com/en-us/graph/outlook-calendar-online-meetings) · [Možnosti kalendáře](https://learn.microsoft.com/en-us/graph/api/resources/calendar?view=graph-rest-1.0)
 - [27] **Opakování** · [Vzory sérií](https://learn.microsoft.com/en-us/graph/outlook-schedule-recurring-events) · [Platnost série](https://learn.microsoft.com/en-us/graph/api/resources/recurrencerange?view=graph-rest-1.0) · [Výskyty](https://learn.microsoft.com/en-us/graph/api/event-list-instances?view=graph-rest-1.0)
 
-### Platforma
+### Platforma a inspirace
 
 - [28] **Windows x64** · [Rust a cíle MSVC](https://doc.rust-lang.org/rustc/platform-support/windows-msvc.html) · [Microsoft a označení x64](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/x64-architecture)
+- [29] **Spirála dne** · [Nautilus Omnibus](https://nautilus-omnibus.web.app/) · [Tomáš Baránek o principu spirály](https://www.lifehacky.cz/jak-jsem-naucil-lepe-planovat-aneb-kdyz-vam-hlava-nebere-seznamy/)
+
+### Skrytý obsah
+
+- [30] **Microsoft Defender** · [Skryté instrukce v elektronické poště](https://learn.microsoft.com/en-us/defender-office-365/step-by-step-guides/prompt-injection-protection-defender-for-office-365)
+- [31] **OWASP** · [Ochrana před prompt injection a neviditelnými znaky](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
+- [32] **Unicode** · [Směr písma](https://www.unicode.org/reports/tr9/) · [Znaky nulové šířky a emoji](https://unicode.org/reports/tr14/)
