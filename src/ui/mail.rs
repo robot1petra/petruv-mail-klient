@@ -418,7 +418,13 @@ impl Client {
                 cx.message(Command::Logo(self.session.epoch, i)),
             ));
         } else if read_only {
-            if let Some(error) = self.connection.error {
+            if self.connection.body_task.is_some() {
+                pieces.push(
+                    text(l.pick("Načítám zprávu…", "Loading message…"))
+                        .automation_id("PilotBodyLoading")
+                        .into(),
+                );
+            } else if let Some(error) = self.connection.error {
                 pieces.push(warning(connected::explain(error, l).to_owned()));
             } else {
                 let body = if item.body.trim().is_empty() {

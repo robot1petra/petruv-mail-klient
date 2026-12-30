@@ -15,7 +15,7 @@
 #>
 [CmdletBinding(DefaultParameterSetName = 'SelfTest')]
 param(
-    [string] $Exe = (Join-Path $PSScriptRoot 'petr-mail.exe'),
+    [string] $Exe,
     [Parameter(ParameterSetName = 'SelfTest')]
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')][switch] $Live,
@@ -88,6 +88,9 @@ try {
     Add-Type -AssemblyName WindowsBase, UIAutomationTypes, UIAutomationClient
 
     $stage = 'checking EXE and process identity'
+    if (!$PSBoundParameters.ContainsKey('Exe')) {
+        $Exe = Join-Path $PSScriptRoot 'petr-mail.exe'
+    }
     $file = Get-Item -LiteralPath $Exe
     if ($file -isnot [IO.FileInfo] -or $file.Name -ine 'petr-mail.exe') {
         throw 'Expected the pilot executable.'
@@ -98,6 +101,8 @@ try {
     } else {
         $app = Start-Process -FilePath $file.FullName -WorkingDirectory $file.DirectoryName -PassThru `
             -ArgumentList @('--self-test', '--lang', $Lang.ToLowerInvariant())
+        [void]$app.WaitForInputIdle(10000)
+        $app.Refresh()
     }
     if ($app.HasExited -or $app.SessionId -ne $sessionId -or $app.MainModule.FileName -ine $file.FullName) {
         throw 'Process mismatch.'
@@ -118,14 +123,31 @@ try {
         Write-Host 'SKIP  Message body (empty inbox).'
     } else {
         Invoke-PilotButton 'PilotMessage0'
+        if ($owned) {
+            [void](Wait-PilotControl 'PilotBodyLoading')
+            $stage = 'checking mailbox while loading a message'
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+            if (!(Find-PilotControl $root 'PilotMail') -or !(Find-PilotControl $root 'PilotMessage0')) {
+                throw 'Inbox was replaced.'
+            }
+            Write-Host 'PASS  Mailbox stays visible while reading.'
+        }
         [void](Wait-PilotControl 'PilotBody')
         Write-Host 'PASS  Message body view.'
     }
 
     Invoke-PilotButton 'PilotCalendar'
-    Invoke-PilotButton 'PilotWeek'
+    [void](Wait-PilotControl 'PilotWeekDay0')
     Invoke-PilotButton 'PilotAgenda'
-    [void](Wait-PilotControl 'PilotWeek')
+    [void](Wait-PilotControl 'PilotAgendaDay0')
+    if ($owned) {
+        Invoke-PilotButton 'PilotEvent'
+        Invoke-PilotButton 'PilotEventBack'
+        [void](Wait-PilotControl 'PilotAgendaDay0')
+        Write-Host 'PASS  Event detail and return.'
+    }
+    Invoke-PilotButton 'PilotWeek'
+    [void](Wait-PilotControl 'PilotWeekDay0')
     Write-Host 'PASS  Calendar, week and agenda.'
 
     Invoke-PilotButton 'PilotMail'

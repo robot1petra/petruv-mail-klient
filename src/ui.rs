@@ -18,6 +18,7 @@ pub enum Command {
     Logo(u64, usize),
     Calendar(bool),
     Week(bool),
+    SelectEvent(Option<String>),
     Account(usize),
     Mail(u64, Action),
     Fold,
@@ -35,6 +36,7 @@ pub struct Client {
     logo: bool,
     calendar: bool,
     week: bool,
+    selected_event: Option<String>,
     folded: bool,
     addresses: bool,
     initials: bool,
@@ -143,7 +145,8 @@ impl Component for Client {
             session,
             width: options.width as f64,
             calendar: false,
-            week: false,
+            week: true,
+            selected_event: None,
             folded: false,
             addresses: false,
             initials: true,
@@ -177,17 +180,21 @@ impl Component for Client {
             Command::Calendar(value) => {
                 self.connection.refreshed = false;
                 if !value && self.connection.account.is_some() {
+                    self.connection.body_task = None;
                     self.session.dispatch(self.session.epoch, Action::Close);
                     self.connection.error = None;
                 }
-                if value && !self.calendar {
-                    self.week = false;
-                }
+                self.selected_event = None;
                 self.calendar = value;
             }
-            Command::Week(value) => self.week = value,
+            Command::Week(value) => {
+                self.week = value;
+                self.selected_event = None;
+            }
+            Command::SelectEvent(id) => self.selected_event = id,
             Command::Account(i) => {
                 self.logo = false;
+                self.selected_event = None;
                 self.session.switch(i);
             }
             Command::Fold => self.folded = !self.folded,
@@ -205,6 +212,10 @@ impl Component for Client {
                     && epoch == self.session.epoch
                     && self.session.active().visible.contains(&i)
                 {
+                    if self.session.active().selected == Some(i) && self.connection.error.is_none()
+                    {
+                        return;
+                    }
                     self.session.dispatch(epoch, Action::Open(i));
                     self.load_body(i, cx);
                     return;
@@ -212,6 +223,7 @@ impl Component for Client {
                 let before = self.session.active().selected;
                 self.session.dispatch(epoch, action);
                 if self.session.active().selected != before {
+                    self.connection.body_task = None;
                     self.logo = false;
                 }
             }
@@ -248,7 +260,7 @@ impl Component for Client {
                     ..Default::default()
                 }),
         );
-        if self.session.accounts.is_empty() || self.connection.task.is_some() {
+        if self.session.accounts.is_empty() {
             return self.landing(cx, options.offline_test);
         }
         let a = self.session.active();
@@ -662,6 +674,8 @@ impl Client {
                     l,
                     self.week,
                     self.width as f32,
+                    self.selected_event.as_deref(),
+                    &|id| cx.message(Command::SelectEvent(id)),
                 )),
             ))
             .into()
