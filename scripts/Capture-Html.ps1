@@ -185,7 +185,9 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
     $info.WorkingDirectory = [IO.Path]::GetDirectoryName($binary)
     $app = [Diagnostics.Process]::Start($info)
     try {
-        $suffix = " $([char]0x00b7) HTML $Number"
+        # WinUI's custom TitleBar can replace the title of the top-level HWND.
+        # Verify the subject inside the owned reader, never a transient frame caption.
+        $prefix = "HTML $Number $([char]0x00b7) "
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $body = $null
         $ready = $null
@@ -195,18 +197,20 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $app.Refresh()
             if ($app.HasExited) { throw "Demo exited ($($app.ExitCode)). Check Windows App Runtime 2.6.4 x64 and the demo CLI." }
             $hwnd = $app.MainWindowHandle
-            if ($hwnd -eq [IntPtr]::Zero -or !$app.MainWindowTitle.EndsWith($suffix, [StringComparison]::Ordinal)) { continue }
-            $Case.titleMatched = $true
+            if ($hwnd -eq [IntPtr]::Zero) { continue }
             try {
                 $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
                 $ready = Get-Sentinel $root 'HtmlReady' $app.Id
                 $body = Get-Sentinel $root 'HtmlBody' $app.Id
                 $Case.htmlReady = $null -ne $ready
                 $Case.htmlBody = $null -ne $body
-                if ($Case.htmlReady -and $Case.htmlBody) { break }
+                if ($Case.htmlReady -and $Case.htmlBody -and $ready.Current.Name.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                    $Case.subjectMatched = $true
+                    break
+                }
             } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
         } while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds)
-        if (!$Case.titleMatched) { throw 'Fixture window missing. Verify Windows App Runtime 2.6.4 x64, an unlocked desktop, and the HTML demo build.' }
+        if (!$Case.subjectMatched) { throw 'Fixture subject not found in the reader. Verify Windows App Runtime 2.6.4 x64, an unlocked desktop, and the HTML demo build.' }
         if (!$Case.htmlReady -or !$Case.htmlBody) { throw 'Visible UI Automation sentinels HtmlReady and HtmlBody were not both found.' }
 
         $Case.dpi = [DemoCapture]::GetDpiForWindow($hwnd)
@@ -222,7 +226,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             Start-Sleep -Milliseconds 500
             $app.Refresh()
             if ($app.HasExited -or $app.MainWindowHandle -ne $hwnd -or
-                !$app.MainWindowTitle.EndsWith($suffix, [StringComparison]::Ordinal)) {
+                $body.Current.ProcessId -ne $app.Id -or !$ready.Current.Name.StartsWith($prefix, [StringComparison]::Ordinal)) {
                 throw 'The expected demo window changed.'
             }
             $position = 0.0
@@ -309,7 +313,7 @@ try {
         foreach ($size in $Width) {
             $case = [ordered]@{
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
-                titleMatched = $false; htmlReady = $false; htmlBody = $false
+                subjectMatched = $false; htmlReady = $false; htmlBody = $false
                 blank = $false; pages = @(); error = $null; observed = @(); missing = @()
             }
             try {
@@ -322,7 +326,6 @@ try {
             }
             $report.cases += $case
             Write-Report
-            if (!$case.titleMatched) { throw $case.error }
         }
     }
     $report.ok = $report.cases.Count -eq $report.requested -and !($report.cases | Where-Object { !$_.ok })

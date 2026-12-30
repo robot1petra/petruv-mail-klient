@@ -58,6 +58,7 @@ jobs:
       - name: Check Windows App Runtime on the temporary runner
         shell: powershell
         run: |
+          $ProgressPreference = 'SilentlyContinue'
           function Get-DemoRuntime {
             Get-AppxPackage -Name Microsoft.WindowsAppRuntime.2 | Where-Object {
               $_.Architecture -eq 'X64' -and [version]$_.Version -ge [version]'2.6.4.0'
