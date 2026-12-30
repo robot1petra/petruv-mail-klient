@@ -1,0 +1,57 @@
+name: Windows x64 demo
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup show active-toolchain
+          rustc --version --verbose
+          cargo fmt --all -- --check
+      - name: Lint both adapters
+        run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - name: Run local tests with synthetic data
+        run: cargo test --locked --all-features
+      - name: Check offline demo dependencies
+        run: |
+          $tree = cargo tree --locked --no-default-features --features demo -e normal --prefix none
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($tree -match '^(reqwest|oauth2|open|hyper|wry|webview2-com) ') { throw "Unexpected demo dependency" }
+      - name: Build isolated Windows demo
+        run: cargo build --locked --release --no-default-features --features demo --bin petr-mail-demo
+      - name: Verify executable and prepare files
+        shell: pwsh
+        run: |
+          $binary = 'target\x86_64-pc-windows-msvc\release\petr-mail-demo.exe'
+          $pe = [IO.File]::ReadAllBytes((Resolve-Path $binary))
+          $offset = [BitConverter]::ToInt32($pe, 0x3c)
+          if ([BitConverter]::ToUInt16($pe, $offset+4) -ne 0x8664) { throw "Not AMD64" }
+          if ([BitConverter]::ToUInt16($pe, $offset+92) -ne 2) { throw "Not a GUI program" }
+          New-Item -ItemType Directory -Path dist
+          Copy-Item $binary, README.md, docs\TESTING.md -Destination dist
+          $hash = (Get-FileHash $binary -Algorithm SHA256).Hash
+          "$hash  petr-mail-demo.exe" | Set-Content -Encoding ascii dist\SHA256SUMS.txt
+          Write-Host "Demo SHA-256 $hash"
+      - name: Publish unsigned demo to this repository
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: petr-mail-demo-win11-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
