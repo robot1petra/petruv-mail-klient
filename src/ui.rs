@@ -92,7 +92,7 @@ fn labeled(symbol: Symbol, label: &str, show: bool, callback: Callback<()>) -> V
     tool(symbol, label, show).on_click(callback).tooltip(label)
 }
 fn sender_name(item: &Item, l: Language) -> String {
-    if matches!(item.folder, Folder::Sent | Folder::Drafts) {
+    if matches!(item.folder, Folder::Sent | Folder::Drafts) && !item.to.is_empty() {
         format!("{} · {}", l.pick("Komu", "To"), item.to)
     } else if item.mail.name.is_empty() {
         item.mail.from.clone()
@@ -206,6 +206,13 @@ impl Component for Client {
             Command::Initials => self.initials = !self.initials,
             Command::Theme(t) => self.theme = t,
             Command::Mail(epoch, action) => {
+                if let Action::Folder(folder) = &action
+                    && self.connection.account.is_some()
+                    && self.session.epoch == epoch
+                {
+                    self.handle_request(connected::Request::OpenFolder(*folder), cx);
+                    return;
+                }
                 if self.session.epoch == epoch
                     && matches!(action, Action::Write | Action::Folder(_))
                 {
@@ -273,13 +280,10 @@ impl Component for Client {
             );
         }
         let a = self.session.active();
-        let mut layout = Layout::new(self.width, self.folded);
-        if a.read_only && layout.nav > 0. {
-            layout.reader += layout.nav;
-        }
+        let layout = Layout::new(self.width, self.folded);
         let draft = a
             .selected
-            .filter(|i| a.items[*i].folder == Folder::Drafts && !self.calendar);
+            .filter(|i| a.items[*i].folder == Folder::Drafts && !a.read_only && !self.calendar);
         let focus = draft.map(|i| {
             if a.items[i].to.is_empty() {
                 self.to.clone()
@@ -338,9 +342,7 @@ impl Component for Client {
                         .background(ThemeBrush::CardBackground)
                         .content(self.detail(cx, layout.reader)),
                 ));
-            if a.read_only {
-                panel.into()
-            } else {
+            {
                 Grid::new()
                     .columns([G::Pixel(layout.nav), G::STAR])
                     .children((

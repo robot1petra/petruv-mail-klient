@@ -1,6 +1,7 @@
 //! Read-only read access. Only the explicit self-test uses local data.
 use crate::auth::{self, AuthError};
 use crate::graph::{self, Event, GraphError, Message, Snapshot};
+use crate::mailbox::Folder;
 use crate::options::Options;
 use chrono::{Duration, Local};
 use std::sync::Arc;
@@ -38,6 +39,7 @@ enum Source {
 #[derive(Clone)]
 pub struct Account {
     source: Source,
+    pub folder: Folder,
     pub data: Arc<Snapshot>,
     pub calendar_issue: Option<GraphError>,
     pub(crate) report: Option<graph::delivery::Report>,
@@ -141,6 +143,7 @@ impl Account {
     fn read(token: Arc<Zeroizing<String>>, expected: &str) -> Result<Self, GraphError> {
         let (data, calendar_issue) = graph::fetch_for(&token, expected)?;
         Ok(Self {
+            folder: Folder::Inbox,
             source: Source::Graph(token),
             data: Arc::new(data),
             calendar_issue,
@@ -149,17 +152,51 @@ impl Account {
     }
 
     pub fn refresh(&self) -> Result<Self, Failure> {
+        self.open_folder(self.folder)
+    }
+
+    pub fn open_folder(&self, folder: Folder) -> Result<Self, Failure> {
         match &self.source {
-            Source::Local => Ok(Self::fixture()),
+            Source::Local => {
+                let mut a = Self::fixture();
+                if folder != Folder::Inbox {
+                    Arc::make_mut(&mut a.data).messages.clear();
+                }
+                a.folder = folder;
+                Ok(a)
+            }
             Source::Graph(token) => {
-                let mut updated =
-                    Self::read(token.clone(), &self.data.address).map_err(Failure::Read)?;
+                let (data, calendar_issue) = graph::fetch_folder(token, &self.data.address, folder)
+                    .map_err(Failure::Read)?;
+                let updated = Self {
+                    data: Arc::new(data),
+                    folder,
+                    calendar_issue,
+                    ..self.clone()
+                };
                 if updated.data.id != self.data.id {
                     return Err(Failure::Read(GraphError::WrongAccount));
                 }
-                updated.report = self.report.clone();
+
                 Ok(updated)
             }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn reading(
+        &self,
+        index: usize,
+        lang: crate::language::Language,
+    ) -> Result<graph::Reading, GraphError> {
+        let row = self
+            .data
+            .messages
+            .get(index)
+            .ok_or(GraphError::InvalidData)?;
+        match &self.source{
+            Source::Graph(token)=>graph::reading(token,&row.id,lang),
+            Source::Local=>crate::isolated::read("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>KONEC-HTML</p>".into(),lang).map(graph::Reading::Document).ok_or(GraphError::InvalidData),
         }
     }
 
@@ -203,6 +240,7 @@ impl Account {
             }],
         };
         Self {
+            folder: Folder::Inbox,
             source: Source::Local,
             data: Arc::new(data),
             calendar_issue: None,

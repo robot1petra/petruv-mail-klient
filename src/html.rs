@@ -1,7 +1,8 @@
-//! Native document model for the *bundled fixtures only*. Do not feed real
-//! messages into this in-process parser. Production requires B06 isolation.
+//! Native document model. Live input is converted in the restricted worker.
+#![forbid(unsafe_code)]
 use crate::language::Language;
 use scraper::{ElementRef as Element, Html, Node};
+use serde::{Deserialize, Serialize};
 
 pub const FIXTURES: [(&str, &str); 7] = [
     (
@@ -33,13 +34,13 @@ pub const FIXTURES: [(&str, &str); 7] = [
         include_str!("../fixtures/html/07-dark.html"),
     ),
 ];
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Run {
     pub text: String,
     pub bold: bool,
     pub italic: bool,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub row: usize,
     pub col: usize,
@@ -48,12 +49,15 @@ pub struct Cell {
     pub header: bool,
     pub content: Vec<Block>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Block {
     Paragraph {
         runs: Vec<Run>,
         quote: usize,
         heading: bool,
+        centered: bool,
+        large: bool,
+        emphasis: bool,
     },
     Table {
         rows: usize,
@@ -73,6 +77,9 @@ struct Style {
     bold: bool,
     italic: bool,
     heading: bool,
+    centered: bool,
+    large: bool,
+    emphasis: bool,
     quote: usize,
     pre: bool,
     depth: usize,
@@ -85,6 +92,9 @@ struct Builder {
     runs: Vec<Run>,
     quote: usize,
     heading: bool,
+    centered: bool,
+    large: bool,
+    emphasis: bool,
     space: bool,
 }
 fn visible_text(s: &str) -> String {
@@ -93,7 +103,8 @@ fn visible_text(s: &str) -> String {
             '\u{061c}'
             | '\u{200b}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{e0000}'..='\u{e007f}'
             | '\u{feff}' => '�',
             c if c.is_control() && !c.is_whitespace() => '�',
             _ => c,
@@ -139,6 +150,9 @@ impl Builder {
             runs: vec![],
             quote: 0,
             heading: false,
+            centered: false,
+            large: false,
+            emphasis: false,
             space: false,
         }
     }
@@ -148,6 +162,9 @@ impl Builder {
                 runs: std::mem::take(&mut self.runs),
                 quote: self.quote,
                 heading: self.heading,
+                centered: self.centered,
+                large: self.large,
+                emphasis: self.emphasis,
             });
         }
         // Preserve the rest of the sentence, including punctuation after an anchor.
@@ -179,6 +196,9 @@ impl Builder {
         }
         self.quote = s.quote;
         self.heading = s.heading;
+        self.centered = s.centered;
+        self.large = s.large;
+        self.emphasis = s.emphasis;
         self.runs.push(Run {
             text: value,
             bold: s.bold || s.heading,
@@ -248,6 +268,32 @@ impl Builder {
             );
         s.italic |= matches!(tag, "i" | "em" | "cite") || style_value(el, "font-style") == "italic";
         s.heading |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        // Map typographic hints to a small native hierarchy. Never pass CSS to WinUI.
+        let align = el
+            .attr("align")
+            .unwrap_or_else(|| style_value(el, "text-align"));
+        if !align.is_empty() {
+            s.centered = align.eq_ignore_ascii_case("center");
+        } else if tag == "center" {
+            s.centered = true;
+        }
+        let size = style_value(el, "font-size");
+        let px = size
+            .strip_suffix("px")
+            .and_then(|v| v.parse::<f32>().ok())
+            .or_else(|| {
+                size.strip_suffix("pt")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .map(|pt| pt * 4. / 3.)
+            })
+            .unwrap_or_default();
+        s.large |= tag == "h1" || (24.0..=96.0).contains(&px);
+        s.heading |= s.large || (18.0..24.0).contains(&px);
+        s.emphasis |= matches!(tag, "a" | "td")
+            && (!style_value(el, "background-color").is_empty() || el.attr("bgcolor").is_some())
+            && (tag == "a"
+                || (el.child_elements().any(|e| name(e) == "a")
+                    && el.text().map(str::len).sum::<usize>() < 110));
         s.pre |= tag == "pre";
         if tag == "blockquote" {
             s.quote += 1;
@@ -465,9 +511,9 @@ pub fn document(index: usize, l: Language) -> Vec<Block> {
     };
     convert(input, l)
 }
-fn convert(input: &str, l: Language) -> Vec<Block> {
+pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
     let mut b = Builder::new(l);
-    if input.len() > 128 * 1024 {
+    if input.len() > 5 * 1024 * 1024 {
         b.note(
             l.pick("Zpráva je příliš velká", "Message too large"),
             "",
@@ -480,6 +526,87 @@ fn convert(input: &str, l: Language) -> Vec<Block> {
     }
     b.blocks
 }
+/// Recheck even successfully decoded IPC. Keep the fixture-only image action
+/// and raw tracking URLs out of the live reader.
+#[cfg(any(windows, test))]
+pub(crate) fn validate(blocks: &mut [Block]) -> bool {
+    fn check(blocks: &mut [Block], depth: usize, remaining: &mut usize) -> bool {
+        if depth > 4 || blocks.len() > *remaining {
+            return false;
+        }
+        *remaining -= blocks.len();
+        for b in blocks {
+            match b {
+                Block::Paragraph { runs, quote, .. } => {
+                    if *quote > 48 || runs.len() > *remaining || runs.is_empty() {
+                        return false;
+                    }
+                    *remaining -= runs.len();
+                    for r in runs {
+                        if r.text.len() > 65536 {
+                            return false;
+                        }
+                        r.text = visible_text(&r.text);
+                    }
+                }
+                Block::Table { rows, cols, cells } => {
+                    if !(1..=60).contains(rows)
+                        || !(1..=12).contains(cols)
+                        || cells.len() > *remaining
+                    {
+                        return false;
+                    }
+                    *remaining -= cells.len();
+                    let mut used = vec![false; *rows * *cols];
+                    for c in cells {
+                        if c.row >= *rows
+                            || c.col >= *cols
+                            || c.down == 0
+                            || c.across == 0
+                            || c.down > *rows - c.row
+                            || c.across > *cols - c.col
+                        {
+                            return false;
+                        }
+                        for y in c.row..c.row + c.down {
+                            for x in c.col..c.col + c.across {
+                                if std::mem::replace(&mut used[y * *cols + x], true) {
+                                    return false;
+                                }
+                            }
+                        }
+                        if !check(&mut c.content, depth + 1, remaining) {
+                            return false;
+                        }
+                    }
+                }
+                Block::Placeholder { label, logo } => {
+                    if label.len() > 2048 {
+                        return false;
+                    }
+                    *label = visible_text(label);
+                    *logo = false;
+                }
+                Block::Link(target) => {
+                    *target = url::Url::parse(target)
+                        .ok()
+                        .filter(|url| {
+                            matches!(url.scheme(), "http" | "https")
+                                && url.username().is_empty()
+                                && url.password().is_none()
+                        })
+                        .and_then(|url| url.host_str().map(str::to_owned))
+                        .unwrap_or_else(|| "—".to_string());
+                }
+                Block::Rule => {}
+            }
+        }
+        true
+    }
+    let mut budget = 1200;
+    !blocks.is_empty() && check(blocks, 0, &mut budget)
+}
+
 pub fn plain(blocks: &[Block]) -> String {
     blocks
         .iter()
@@ -533,6 +660,39 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn newsletter_keeps_hierarchy_without_executable_markup() {
+        let mut blocks = convert(
+            r#"<table role="presentation"><tr><td align="center" style="font-size:28px">Welcome</td></tr></table><img src="cid:logo"><a href="https://example.test/secret?x=3">Open</a><script>attack()</script>"#,
+            En,
+        );
+        assert!(validate(&mut blocks));
+        assert!(matches!(
+            blocks.first(),
+            Some(Block::Paragraph {
+                centered: true,
+                large: true,
+                ..
+            })
+        ));
+        let copy = plain(&blocks);
+        assert!(
+            copy.contains("example.test") && !copy.contains("secret") && !copy.contains("attack")
+        );
+        assert!(
+            !blocks
+                .iter()
+                .any(|b| matches!(b, Block::Placeholder { logo: true, .. }))
+        );
+    }
+    #[test]
+    fn rejects_bad_ipc_dimensions() {
+        assert!(!validate(&mut [Block::Table {
+            rows: usize::MAX,
+            cols: 1,
+            cells: vec![]
+        }]));
     }
     #[test]
     fn invoice_preserves_cell_positions_and_spans() {

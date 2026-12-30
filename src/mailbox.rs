@@ -396,10 +396,31 @@ impl Session {
         self.epoch += 1;
         self.revision += 1;
     }
+    pub fn select_loaded_folder(&mut self, folder: Folder) {
+        let a = &mut self.accounts[self.current];
+        if !a.read_only || a.folder == folder {
+            return;
+        }
+        a.folder = folder;
+        for row in Rc::make_mut(&mut a.items).iter_mut() {
+            Rc::make_mut(row).folder = folder;
+        }
+        a.refresh();
+    }
+    pub fn set_document(&mut self, index: usize, doc: Vec<crate::html::Block>) {
+        let a = &mut self.accounts[self.current];
+        if a.read_only && a.selected == Some(index) {
+            let item = a.item_mut(index);
+            item.body.clear();
+            item.html = Some(Rc::new(doc));
+        }
+    }
     pub fn set_body(&mut self, index: usize, body: String) {
         let a = &mut self.accounts[self.current];
         if a.read_only && a.selected == Some(index) {
-            a.item_mut(index).body = body;
+            let item = a.item_mut(index);
+            item.html = None;
+            item.body = body;
         }
     }
     pub fn local() -> Self {

@@ -277,7 +277,7 @@ impl Client {
                 .into();
         };
         let item = &a.items[i];
-        let content = if item.folder == Folder::Drafts {
+        let content = if !a.read_only && item.folder == Folder::Drafts {
             self.editor(cx, i, item)
         } else {
             self.reader(cx, i, item, width)
@@ -304,7 +304,16 @@ impl Client {
         let read_only = self.session.active().read_only;
         let bar = if read_only {
             hbox(8.)
-                .children((back, inline(l.pick("Prostý text", "Plain text"))))
+                .children((
+                    back,
+                    inline(if self.connection.body_task.is_some() {
+                        l.pick("Načítám…", "Loading…")
+                    } else if item.html.is_some() {
+                        l.pick("Formátovaná zpráva", "Formatted message")
+                    } else {
+                        l.pick("Prostý text", "Plain text")
+                    }),
+                ))
                 .into()
         } else {
             let mut tools = vec![
@@ -409,14 +418,38 @@ impl Client {
                 m.reply_to
             )));
         }
-        if let Some(blocks) = &item.html {
-            pieces.push(document::render(
+        if let Some(blocks) = &item.html
+            && (!read_only
+                || (self.connection.body_task.is_none() && self.connection.error.is_none()))
+        {
+            let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
+            let content = document::render(
                 blocks,
                 l,
-                width - 2. * (width * 0.05).clamp(14., 26.) - 16.,
+                if read_only {
+                    (available - 40.).clamp(100., 640.)
+                } else {
+                    available
+                },
                 self.logo,
                 cx.message(Command::Logo(self.session.epoch, i)),
-            ));
+            );
+            if read_only {
+                pieces.push(
+                    Border::new()
+                        .automation_id("PilotBody")
+                        .max_width(680.)
+                        .corner_radius(8.)
+                        .padding(Thickness::xy(18., 18.))
+                        .border_thickness(1.)
+                        .border_brush(ThemeBrush::CardStroke)
+                        .background(ThemeBrush::CardBackground)
+                        .content(content)
+                        .into(),
+                );
+            } else {
+                pieces.push(content);
+            }
         } else if read_only {
             if self.connection.body_task.is_some() {
                 pieces.push(

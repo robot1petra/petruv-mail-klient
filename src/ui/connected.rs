@@ -23,8 +23,9 @@ pub enum Request {
     Restored(Result<Option<Account>, Failure>),
     Disconnect,
     Refresh,
+    OpenFolder(Folder),
     Connected(Result<Account, Failure>, bool),
-    Body(u64, u64, usize, Result<String, GraphError>),
+    Body(u64, u64, usize, Result<crate::graph::Reading, GraphError>),
 }
 
 pub(super) fn explain(error: Failure, l: Language) -> &'static str {
@@ -117,6 +118,7 @@ impl Client {
                     Ok(account) => {
                         self.session
                             .replace_inbox((*account.data).clone(), self.lang);
+                        self.session.select_loaded_folder(account.folder);
                         link.account = Some(account);
                         link.refreshed = refreshed;
                         link.error = None;
@@ -125,6 +127,15 @@ impl Client {
                             self.calendar = false;
                             self.week = true;
                         }
+                    }
+                    Err(error)
+                        if link.account.is_some()
+                            && !matches!(
+                                error,
+                                Failure::Read(GraphError::Access | GraphError::WrongAccount)
+                            ) =>
+                    {
+                        link.error = Some(error)
                     }
                     Err(error) => self.disconnect(Some(error)),
                 }
@@ -139,7 +150,10 @@ impl Client {
                     return;
                 }
                 match result {
-                    Ok(body) => self.session.set_body(index, body),
+                    Ok(crate::graph::Reading::Text(body)) => self.session.set_body(index, body),
+                    Ok(crate::graph::Reading::Document(doc)) => {
+                        self.session.set_document(index, doc)
+                    }
                     Err(GraphError::Access) => {
                         self.disconnect(Some(Failure::Read(GraphError::Access)))
                     }
@@ -163,6 +177,15 @@ impl Client {
                         false,
                     ))
                 }));
+            }
+            OpenFolder(folder) => {
+                if let Some(account) = link.account.clone() {
+                    link.refreshed = false;
+                    link.body_task = None;
+                    link.task = Some(cx.spawn_background(move |_| {
+                        Command::Network(Connected(account.open_folder(folder), false))
+                    }));
+                }
             }
             Refresh => {
                 if let Some(account) = link.account.clone() {
@@ -194,13 +217,19 @@ impl Client {
             let epoch = self.session.epoch;
             self.connection.body_request += 1;
             let request = self.connection.body_request;
+            let lang = self.lang;
             let offline = cx.input().offline_test;
             self.connection.body_task = Some(cx.spawn_background(move |_| {
                 // Keep the in-flight state observable for the offline UI regression test.
                 if offline {
                     std::thread::sleep(std::time::Duration::from_millis(900));
                 }
-                Command::Network(Request::Body(epoch, request, index, account.body(index)))
+                Command::Network(Request::Body(
+                    epoch,
+                    request,
+                    index,
+                    account.reading(index, lang),
+                ))
             }));
         }
     }
@@ -349,31 +378,65 @@ impl Client {
         let l = self.lang;
         let refresh = l.pick("Obnovit", "Refresh");
         let leave = l.pick("Odpojit", "Disconnect");
-        let labels = self.width >= 550.;
+        let labels = self.width >= 650.;
+        let epoch = self.session.epoch;
+        let mut tabs = Vec::<View>::new();
+        if !self.calendar {
+            let label = l.pick("Složky", "Folders");
+            let menu = tool(Symbol::GlobalNavigationButton, label, false);
+            tabs.push(
+                (if self.width >= 780. {
+                    menu.on_click(cx.message(Command::Fold)).tooltip(label)
+                } else {
+                    menu.menu(Menu::new(
+                        Folder::ALL.map(|f| MenuItem::item((f as usize).to_string(), f.label(l))),
+                        cx.callback(move |key: Key| {
+                            key.as_str()
+                                .and_then(|s| s.parse::<usize>().ok())
+                                .and_then(|i| Folder::ALL.get(i))
+                                .map_or(Command::Ignore, |f| {
+                                    Command::Mail(epoch, Action::Folder(*f))
+                                })
+                        }),
+                    ))
+                    .tooltip(label)
+                })
+                .into(),
+            );
+        }
+
+        for (icon, label, id, cal) in [
+            (Symbol::Mail, l.pick("Pošta", "Mail"), "PilotMail", false),
+            (
+                Symbol::Calendar,
+                l.pick("Kalendář", "Calendar"),
+                "PilotCalendar",
+                true,
+            ),
+        ] {
+            let b = Border::new().content(
+                tool(icon, label, self.width >= 470.)
+                    .automation_id(id)
+                    .tooltip(label)
+                    .on_click(cx.message(Command::Calendar(cal))),
+            );
+            tabs.push(
+                if self.calendar == cal {
+                    b.border_thickness(Thickness::new(0., 0., 0., 3.))
+                        .border_brush(ThemeBrush::Accent)
+                } else {
+                    b.padding(Thickness::new(0., 0., 0., 3.))
+                }
+                .into(),
+            );
+        }
         Grid::new()
             .grid_row(1)
             .min_height(46.)
             .columns([G::STAR, G::Auto])
             .margin(Thickness::xy(8., 0.))
             .children((
-                hbox(3.).children((
-                    tool(Symbol::Mail, l.pick("Pošta", "Mail"), true)
-                        .automation_id("PilotMail")
-                        .style(if self.calendar {
-                            ButtonStyle::Subtle
-                        } else {
-                            ButtonStyle::Accent
-                        })
-                        .on_click(cx.message(Command::Calendar(false))),
-                    tool(Symbol::Calendar, l.pick("Kalendář", "Calendar"), true)
-                        .automation_id("PilotCalendar")
-                        .style(if self.calendar {
-                            ButtonStyle::Accent
-                        } else {
-                            ButtonStyle::Subtle
-                        })
-                        .on_click(cx.message(Command::Calendar(true))),
-                )),
+                hbox(3.).children(tabs),
                 hbox(4.).grid_column(1).children((
                     tool(Symbol::Refresh, refresh, labels)
                         .automation_id("PilotRefresh")
@@ -423,12 +486,9 @@ impl Client {
             format!(
                 "{} · {} {} · {}",
                 msg,
-                l.pick("Doručená", "Inbox"),
+                self.session.active().folder.label(l),
                 count,
-                l.pick(
-                    "Prostý text · HTML se nekontroluje",
-                    "Plain text · HTML not inspected"
-                )
+                l.pick("Vzdálené obrázky blokovány", "Remote images blocked")
             )
         };
         text(label)

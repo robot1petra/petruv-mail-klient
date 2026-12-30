@@ -8,7 +8,7 @@ Pouze pro vyhrazený testovací účet. Spusťte `petr-mail.exe --test-delivery`
 
 Tento režim žádá samostatně o delegovaná oprávnění `User.Read`, `Mail.Read`, `Mail.Send` a `Calendars.ReadWrite`. Oprávnění Microsoftu jsou širší než samotné testovací operace. Souhlas u Microsoftu může zůstat platný. Test nežádá offline přístup, nepoužívá uložené pověření a neukládá novou relaci. Další části návodu popisují běžný režim čtení.
 
-Stavový řádek ukazuje přijetí jednotlivých požadavků. Doručení ověřte nezávisle podle společného identifikátoru zpráv a události. Otazník znamená nepotvrzený výsledek. Použijte Obnovit, které jen čte. Nové spuštění testu vytváří další položky. Čtečka zobrazuje prostý text získaný z Graphu i u HTML zpráv.
+Stavový řádek ukazuje přijetí jednotlivých požadavků. Doručení ověřte nezávisle podle společného identifikátoru zpráv a události. Otazník znamená nepotvrzený výsledek. Použijte Obnovit, které jen čte. Nové spuštění testu vytváří další položky. Čtečka převádí HTML v odděleném procesu AppContainer na nativní odstavce, nadpisy a tabulky. Při selhání převodu žádá Graph o prostý text. Úplná detekce skrytého obsahu B12–B15 zatím chybí.
 
 ## Kontrola registrace
 

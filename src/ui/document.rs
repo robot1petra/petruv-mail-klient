@@ -15,12 +15,22 @@ pub(super) fn render(
                 runs,
                 quote,
                 heading,
+                centered,
+                large,
+                emphasis,
             } => {
                 let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+                let size = if *large {
+                    27.
+                } else if *heading {
+                    20.
+                } else {
+                    15.
+                };
                 let runs = runs.iter().map(|r| {
                     RichTextInline::Run(RichTextRun {
                         text: r.text.clone(),
-                        is_bold: r.bold,
+                        is_bold: r.bold || *emphasis,
                         is_italic: r.italic,
                     })
                 });
@@ -29,9 +39,21 @@ pub(super) fn render(
                     .automation_name(accessible)
                     .paragraphs(RichText::single_paragraph(runs))
                     .text_wrapping(TextWrapping::Wrap)
-                    .font_size(if *heading { 18. } else { 14. })
+                    .font_size(size)
                     .is_text_selection_enabled(true);
-                if *quote == 0 {
+                if *quote == 0 && (*centered || *emphasis) {
+                    let mut box_view = Border::new()
+                        .horizontal_alignment(HorizontalAlignment::Center)
+                        .padding(Thickness::xy(8., 5.));
+                    if *emphasis {
+                        box_view = box_view
+                            .border_brush(ThemeBrush::Accent)
+                            .border_thickness(1.)
+                            .corner_radius(4.)
+                            .padding(Thickness::xy(20., 9.));
+                    }
+                    box_view.content(rich).into()
+                } else if *quote == 0 {
                     rich.into()
                 } else {
                     Border::new()

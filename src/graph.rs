@@ -4,6 +4,7 @@
 
 pub(crate) mod delivery;
 
+use crate::mailbox::Folder;
 use std::io::Read;
 use std::time::Duration;
 
@@ -42,6 +43,14 @@ pub fn fetch_for(
     token: &str,
     expected: &str,
 ) -> Result<(Snapshot, Option<GraphError>), GraphError> {
+    fetch_folder(token, expected, Folder::Inbox)
+}
+
+pub(crate) fn fetch_folder(
+    token: &str,
+    expected: &str,
+    folder: Folder,
+) -> Result<(Snapshot, Option<GraphError>), GraphError> {
     let client = client()?;
     let profile: Profile = get(
         &client,
@@ -53,7 +62,13 @@ pub fn fetch_for(
     let address = profile.verify(expected)?;
 
     let today = Local::now().date_naive();
-    let inbox: Page<MailRow> = get(&client, token, inbox_url()?, Some(IMMUTABLE), 2 * MIB)?;
+    let inbox: Page<MailRow> = get(
+        &client,
+        token,
+        folder_url(folder)?,
+        Some(IMMUTABLE),
+        2 * MIB,
+    )?;
     if inbox.value.len() > INBOX_SIZE {
         return Err(InvalidData);
     }
@@ -88,6 +103,36 @@ fn calendar_page(client: &Client, token: &str, today: NaiveDate) -> Result<Vec<E
     page.events()
 }
 
+#[derive(Clone)]
+pub enum Reading {
+    Text(String),
+    Document(Vec<crate::html::Block>),
+}
+
+#[cfg(windows)]
+pub fn reading(
+    token: &str,
+    id: &str,
+    lang: crate::language::Language,
+) -> Result<Reading, GraphError> {
+    let url = body_url(id)?;
+    let result: Result<BodyRow, _> = get(&client()?, token, url, Some(IMMUTABLE), 5 * MIB);
+    match result {
+        Ok(row) if row.id != id => return Err(InvalidData),
+        Ok(row) if row.body.content_type.eq_ignore_ascii_case("text") => {
+            return row.plain_text(id).map(Reading::Text);
+        }
+        Ok(row) if row.body.content_type.eq_ignore_ascii_case("html") => {
+            if let Some(blocks) = crate::isolated::read(row.body.content, lang) {
+                return Ok(Reading::Document(blocks));
+            }
+        }
+        Err(e) if e != InvalidData => return Err(e),
+        _ => {}
+    }
+    body(token, id).map(Reading::Text)
+}
+
 /// Request the selected message only. This never changes isRead.
 pub fn body(token: &str, message_id: &str) -> Result<String, GraphError> {
     let url = body_url(message_id)?;
@@ -104,9 +149,17 @@ fn endpoint(segments: &[&str], select: &str) -> Result<Url, GraphError> {
     Ok(url)
 }
 
-fn inbox_url() -> Result<Url, GraphError> {
+fn folder_url(folder: Folder) -> Result<Url, GraphError> {
+    let key = match folder {
+        Folder::Inbox => "inbox",
+        Folder::Drafts => "drafts",
+        Folder::Sent => "sentitems",
+        Folder::Archive => "archive",
+        Folder::Junk => "junkemail",
+        Folder::Deleted => "deleteditems",
+    };
     let mut url = endpoint(
-        &["mailFolders", "inbox", "messages"],
+        &["mailFolders", key, "messages"],
         "id,subject,from,replyTo,receivedDateTime,bodyPreview,isRead,hasAttachments",
     )?;
     url.query_pairs_mut()
@@ -488,7 +541,7 @@ mod tests {
 
     #[test]
     fn inbox_is_metadata_only_and_message_ids_stay_in_one_segment() {
-        let url = inbox_url().unwrap();
+        let url = folder_url(Folder::Inbox).unwrap();
         assert_eq!(url.path(), "/v1.0/me/mailFolders/inbox/messages");
         let query = url
             .query_pairs()

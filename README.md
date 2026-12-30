@@ -20,7 +20,7 @@ Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sob�
 
 Používejte pouze testovací schránku s umělými daty. Balíček je nepodepsaný. Podporuje jednu relaci pro čtení a uchovává zprávy a schůzky pouze v paměti. Při zapamatování ukládá adresu a obnovovací token ve Správci pověření Windows. Chybí zápis, odesílání, skutečné hlášení spamu, práce s přílohami, ukládání offline a správa schůzek. Přepnutí účtu a simulované změny lze zkoušet jen na vzorech.
 
-Graph poskytuje klientu prostý text. Živý přenos proto neověřuje vzhled HTML ani úplnou detekci skrytého obsahu B12–B15. Původní styly, přílohy ani vzdálené obrázky se neotevírají. Vstupy z pošty a kalendáře vždy považujte za nedůvěryhodné. Velké či nepodporované odpovědi klient odmítne. Při chybě kalendáře se zobrazí důvod místo prázdného týdne.
+Čtečka převádí HTML v odděleném procesu AppContainer na nativní odstavce, nadpisy a tabulky. Při selhání převodu žádá Graph o prostý text. Úplná detekce skrytého obsahu B12–B15 zatím chybí. Původní styly, přílohy ani vzdálené obrázky se neotevírají. Vstupy z pošty a kalendáře vždy považujte za nedůvěryhodné. Velké či nepodporované odpovědi klient odmítne. Při chybě kalendáře se zobrazí důvod místo prázdného týdne.
 
 ## Spuštění
 
