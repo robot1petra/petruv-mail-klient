@@ -42,34 +42,59 @@ pub struct Account {
     pub calendar_issue: Option<GraphError>,
 }
 
+const TEST_ADDRESS: &str = "petr-mail-fixture@outlook.com";
+
 impl Account {
     pub fn connect(options: Options, address: &str, remember: bool) -> Result<Self, Failure> {
-        if options.offline_test {
-            return Ok(Self::fixture());
-        }
-        if !valid_address(address) {
-            return Err(Failure::Address);
-        }
-        let grant = auth::sign_in(CLIENT_ID, remember).map_err(Failure::Login)?;
-        let account = Self::read(Arc::new(grant.access), address).map_err(Failure::Read)?;
+        let (account, address, refresh) = if options.offline_test {
+            if options.session_test.is_none() {
+                return Ok(Self::fixture());
+            }
+            (
+                Self::fixture(),
+                TEST_ADDRESS,
+                Some(Zeroizing::new("synthetic-v1".to_owned())),
+            )
+        } else {
+            if !valid_address(address) {
+                return Err(Failure::Address);
+            }
+            let grant = auth::sign_in(CLIENT_ID, remember).map_err(Failure::Login)?;
+            let account = Self::read(Arc::new(grant.access), address).map_err(Failure::Read)?;
+            (account, address, grant.refresh)
+        };
+        #[cfg(not(windows))]
+        let _ = (address, refresh);
         #[cfg(windows)]
         if remember {
-            let refresh = grant.refresh.ok_or(Failure::Storage)?;
-            crate::credentials::save(address, &refresh)?;
+            let refresh = refresh.ok_or(Failure::Storage)?;
+            crate::credentials::save(options, address, &refresh)?;
         }
         Ok(account)
     }
 
     #[cfg(windows)]
-    pub(crate) fn restore() -> Result<Option<Self>, Failure> {
-        let Some((address, saved)) = crate::credentials::load()? else {
+    pub(crate) fn restore(options: Options) -> Result<Option<Self>, Failure> {
+        let Some((address, saved)) = crate::credentials::load(options)? else {
             return Ok(None);
         };
-        let grant = auth::renew(&saved).map_err(Failure::Login)?;
-        // Graph verifies the stored address before fetching mail or calendar data.
-        let account = Self::read(Arc::new(grant.access), &address).map_err(Failure::Read)?;
-        if let Some(rotated) = grant.refresh {
-            crate::credentials::save(&address, &rotated)?;
+        let (account, rotated) = if options.offline_test {
+            if address != TEST_ADDRESS || !matches!(saved.as_str(), "synthetic-v1" | "synthetic-v2")
+            {
+                return Err(Failure::Storage);
+            }
+            (
+                Self::fixture(),
+                Some(Zeroizing::new("synthetic-v2".to_owned())),
+            )
+        } else {
+            let grant = auth::renew(&saved).map_err(Failure::Login)?;
+            // Graph verifies the stored address before fetching mail or calendar data.
+            let account = Self::read(Arc::new(grant.access), &address).map_err(Failure::Read)?;
+            (account, grant.refresh)
+        };
+        if let Some(rotated) = rotated {
+            crate::credentials::save(options, &address, &rotated)?;
         }
         Ok(Some(account))
     }
