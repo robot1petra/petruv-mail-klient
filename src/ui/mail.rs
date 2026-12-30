@@ -479,6 +479,9 @@ impl Client {
                         )));
                     }
                     if !entries.is_empty() {
+                        if entries.iter().all(|e| e.preview) {
+                            pieces.push(text(l.pick("Zpráva obsahuje skrytý náhled. Můžete si ho prohlédnout níže.","This message includes hidden preview text. You can review it below.")).automation_id("InspectionPreview").font_size(14.).into());
+                        }
                         let label = format!(
                             "{} ({})",
                             l.pick("Zobrazit skrytý obsah", "Show hidden content"),
@@ -499,6 +502,7 @@ impl Client {
                                     e.reason,
                                     e.text
                                 ))
+                                .is_text_selection_enabled(true)
                                 .automation_id("InspectionFinding")
                                 .font_size(15.)
                                 .into()
