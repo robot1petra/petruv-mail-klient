@@ -252,7 +252,7 @@ impl Builder {
             self.note(l.pick("Skrytý obsah", "Hidden content"), "", false);
             return;
         }
-        if s.depth >= 48 {
+        if s.depth >= 80 {
             self.note(
                 l.pick("Příliš hluboké vnoření", "Nesting limit reached"),
                 "",
@@ -633,6 +633,139 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
     !blocks.is_empty() && check(blocks, 0, &mut budget)
 }
 
+/// Compact repeated decorations in validated live newsletters, retaining every
+/// alternative description and the first occurrence of each inert destination.
+#[cfg(any(windows, test))]
+pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
+    if blocks
+        .iter()
+        .filter(|b| matches!(b, Block::Paragraph { heading: true, .. }))
+        .count()
+        < 2
+    {
+        return blocks;
+    }
+    let mut result: Vec<Block> = Vec::new();
+    let mut hosts = std::collections::HashSet::new();
+    let image = l.pick("Externí obrázek zablokován", "External image blocked");
+    let hidden = l.pick("Skrytý obsah", "Hidden content");
+    let mut align = true;
+    for block in blocks {
+        match block {
+            Block::Link(host) => {
+                if let Some(Block::Paragraph {
+                    runs,
+                    heading: false,
+                    emphasis,
+                    centered,
+                    ..
+                }) = result.last_mut()
+                    && !runs.is_empty()
+                    && runs.iter().all(|r| r.bold)
+                    && runs.iter().map(|r| r.text.len()).sum::<usize>() <= 80
+                {
+                    *emphasis = true;
+                    *centered = align;
+                }
+                if hosts.insert(host.clone()) {
+                    result.push(Block::Link(host))
+                }
+            }
+            Block::Placeholder { label, logo: false } if label.starts_with(image) => {
+                if let Some(Block::Placeholder {
+                    label: last,
+                    logo: false,
+                }) = result.last_mut()
+                    && last.starts_with(image)
+                    && last.len() + label.len() < 2048
+                {
+                    let alt = label[image.len()..].trim_start_matches([' ', '·']);
+                    if !alt.is_empty() {
+                        last.push_str(" · ");
+                        last.push_str(alt)
+                    }
+                } else {
+                    result.push(Block::Placeholder { label, logo: false });
+                }
+            }
+            Block::Placeholder { ref label, .. }
+                if label == hidden
+                    && matches!(result.last(),Some(Block::Placeholder{label,..}) if label==hidden) =>
+                {}
+            Block::Paragraph {
+                heading: true,
+                centered,
+                ..
+            } => {
+                align = centered;
+                result.push(block);
+            }
+            _ => result.push(block),
+        }
+    }
+    // Some email generators use adjacent nested layout tables for two plans.
+    // Rebuild only a matched pair of short, numeric headings with the same
+    // suffix and identical body structure. Keep the footer outside the grid.
+    let numeric = |b: &Block| -> Option<String> {
+        let Block::Paragraph {
+            runs,
+            heading: true,
+            centered: false,
+            ..
+        } = b
+        else {
+            return None;
+        };
+        let text = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+        let mut words = text.split_whitespace();
+        words.next()?.parse::<u64>().ok()?;
+        words.next()?;
+        let suffix = words.collect::<Vec<_>>().join(" ");
+        (!suffix.is_empty()).then_some(suffix)
+    };
+    let heads = result
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| numeric(b).map(|key| (i, key)))
+        .collect::<Vec<_>>();
+    if let [(left, key), (right, other)] = heads.as_slice()
+        && key == other
+    {
+        let width = right - left;
+        if (3..=10).contains(&width)
+            && right + width <= result.len()
+            && (1..width).all(|offset| {
+                std::mem::discriminant(&result[left + offset])
+                    == std::mem::discriminant(&result[right + offset])
+            })
+        {
+            let mut pair = result.drain(*left..right + width).collect::<Vec<_>>();
+            let second = pair.split_off(width);
+            let cells = [pair, second]
+                .into_iter()
+                .enumerate()
+                .map(|(col, content)| Cell {
+                    row: 0,
+                    col,
+                    down: 1,
+                    across: 1,
+                    header: false,
+                    content,
+                })
+                .collect();
+            result.insert(
+                *left,
+                Block::Table {
+                    rows: 1,
+                    cols: 2,
+                    cells,
+                },
+            );
+        }
+    }
+    result
+}
+
 pub fn plain(blocks: &[Block]) -> String {
     blocks
         .iter()
@@ -720,6 +853,24 @@ mod tests {
         );
         assert!(
             matches!(b.first(), Some(Block::Table{cols:2,rows:1,cells}) if matches!(cells[0].content.first(),Some(Block::Paragraph{emphasis:true,..})))
+        );
+    }
+    #[test]
+    fn compact_newsletter_preserves_deep_calls_to_action_and_footer() {
+        let sample = format!(
+            "{}<a href='https://example.test/a'>Top</a><h1>Plans</h1><h2>100 GB of storage</h2><p>First</p><p><a href='https://example.test/a'><b>Select</b></a></p><h2>1 TB of storage</h2><p>Second</p><p><a href='https://example.test/b'><b>Buy</b></a></p><p>Footer</p>",
+            "<div>".repeat(51)
+        );
+        let mut blocks = convert(&sample, En);
+        assert!(validate(&mut blocks));
+        let result = newsletter(blocks, En);
+        let text = plain(&result);
+        assert!(text.contains("Select") && text.contains("Buy") && text.contains("Footer"));
+        assert_eq!(text.matches("example.test").count(), 1);
+        assert!(
+            result
+                .iter()
+                .any(|b| matches!(b, Block::Table { cols: 2, .. }))
         );
     }
     #[test]

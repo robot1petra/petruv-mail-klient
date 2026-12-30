@@ -330,5 +330,5 @@ fn project(input: String, lang: Language, stage: &mut i32) -> Option<Vec<Block>>
     *stage = 18;
     let mut blocks: Vec<Block> = serde_json::from_slice(&io.join().ok()??).ok()?;
     *stage = 19;
-    html::validate(&mut blocks).then_some(blocks)
+    html::validate(&mut blocks).then(|| html::newsletter(blocks, lang))
 }

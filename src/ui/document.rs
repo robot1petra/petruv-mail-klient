@@ -21,9 +21,11 @@ pub(super) fn render(
             } => {
                 let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
                 let size = if *large {
-                    (available * 0.067).clamp(26., 40.)
+                    (available * 0.07).clamp(26., 42.)
                 } else if *heading {
-                    (available * 0.05).clamp(21., 30.)
+                    (available * 0.052).clamp(21., 32.)
+                } else if *emphasis {
+                    18.
                 } else {
                     16.
                 };
