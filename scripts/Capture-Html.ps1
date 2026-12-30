@@ -17,7 +17,7 @@ param(
     [string] $OutputDir = (Join-Path $PSScriptRoot '..\captures'),
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
     [ValidateRange(1, 7)][int[]] $Fixture = (1..7),
-    [ValidateSet('1280', '465')][int[]] $Width = @(1280, 465),
+    [ValidateSet('1280', '1024', '465')][int[]] $Width = @(1280, 465),
     [ValidateRange(5, 90)][int] $TimeoutSeconds = 20,
     [switch] $FullScroll,
     [switch] $IsolatedRunner

@@ -38,6 +38,8 @@ Sedm souborů v `fixtures/html` se kompiluje do pracovní schránky na pozice 4�
 | 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. |
 | 7 | Tmavá šablona | Čitelný kontrast se systémovými barvami a zalomení dlouhé adresy. Ověřit i po přepnutí motivu. |
 
+Virtuální plocha hostovaného runneru omezila původní pokus o 1280 DIP na 1028 DIP. V CI proto kontrolujeme dvě výslovné šířky 1024 a 465 DIP. Měření skutečné plochy zůstává zapnuté. Na samostatném Windows 11 je výchozí sada 1280 a 465 DIP.
+
 Na interaktivní stanici s Windows 11 spusťte v 64bitovém Windows PowerShellu 5.1 z kořene repozitáře následující příkazy. Vyžadují prázdnou cílovou složku pro každou sadu.
 
 ```powershell

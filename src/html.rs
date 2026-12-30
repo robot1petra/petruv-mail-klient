@@ -81,6 +81,7 @@ struct Style {
 struct Builder {
     l: Language,
     blocks: Vec<Block>,
+    pending_links: Vec<String>,
     runs: Vec<Run>,
     quote: usize,
     heading: bool,
@@ -134,6 +135,7 @@ impl Builder {
         Self {
             l,
             blocks: vec![],
+            pending_links: vec![],
             runs: vec![],
             quote: 0,
             heading: false,
@@ -148,6 +150,9 @@ impl Builder {
                 heading: self.heading,
             });
         }
+        // Preserve the rest of the sentence, including punctuation after an anchor.
+        self.blocks
+            .extend(self.pending_links.drain(..).map(Block::Link));
         self.space = false;
     }
     fn push(&mut self, b: Block) {
@@ -314,7 +319,11 @@ impl Builder {
                         || target.starts_with("http://")
                         || target.starts_with("mailto:")
                     {
-                        self.push(Block::Link(target));
+                        if self.runs.len() == 1 && self.runs[0].text == target {
+                            // The full URL already is the entire label. Show one explicit target.
+                            self.runs.clear();
+                        }
+                        self.pending_links.push(target);
                     } else {
                         self.note(l.pick("Odkaz zablokován", "Link blocked"), &alt, false);
                     }
@@ -341,11 +350,10 @@ impl Builder {
                         "Formulář je neaktivní, aby nemohl odeslat vaše údaje.",
                         "Form disabled to prevent sending your data.",
                     )
+                } else if tag == "button" {
+                    l.pick("Neaktivní tlačítko", "Disabled button")
                 } else {
-                    l.pick(
-                        "Pole i tlačítka se zobrazují pouze jako text.",
-                        "Fields and buttons are shown as text only.",
-                    )
+                    l.pick("Neaktivní pole", "Disabled field")
                 };
                 self.note(label, &alt, false);
                 self.children(el, s);
@@ -640,6 +648,13 @@ mod tests {
         ] {
             assert!(body.contains(phrase), "{phrase}");
         }
+    }
+    #[test]
+    fn link_targets_do_not_break_sentences_or_repeat_identical_urls() {
+        let body = plain(&document(5, Cs));
+        assert!(body.contains("stránce překladatelů.\nhttps://slova.example/vystava"));
+        let long = plain(&document(6, Cs));
+        assert_eq!(long.matches("https://knihovna.example/katalog/").count(), 1);
     }
     #[test]
     fn invalid_tables_and_depth_have_bounded_fallbacks() {

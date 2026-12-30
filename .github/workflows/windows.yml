@@ -79,7 +79,7 @@ jobs:
         shell: powershell
         timeout-minutes: 8
         run: |
-          & .\scripts\Capture-Html.ps1 -Exe .\dist\petr-mail-demo.exe -OutputDir .\captures -FullScroll -IsolatedRunner
+          & .\scripts\Capture-Html.ps1 -Exe .\dist\petr-mail-demo.exe -OutputDir .\captures -Width 1024,465 -FullScroll -IsolatedRunner
       - name: Store native screenshots and capture report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
