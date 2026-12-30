@@ -7,6 +7,7 @@ use crate::graph::GraphError;
 #[derive(Default)]
 pub(super) struct Connection {
     pub address: String,
+    pub query: String,
     pub account: Option<Account>,
     pub task: Option<ComponentTask>,
     pub body_task: Option<ComponentTask>,
@@ -23,6 +24,9 @@ pub enum Request {
     Restored(Result<Option<Account>, Failure>),
     Disconnect,
     Refresh,
+    Query(u64, String),
+    SubmitSearch,
+    More,
     OpenFolder(Folder),
     Connected(Result<Account, Failure>, bool),
     Body(u64, u64, usize, Result<crate::graph::Reading, GraphError>),
@@ -139,6 +143,7 @@ impl Client {
                             self.session.select_loaded_folder(account.folder);
                             None
                         };
+                        link.query = account.search.clone().unwrap_or_default();
                         link.account = Some(account);
                         link.refreshed = refreshed;
                         link.error = None;
@@ -208,6 +213,28 @@ impl Client {
                     link.body_task = None;
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(account.open_folder(folder), false))
+                    }));
+                }
+            }
+            Query(epoch, s) if epoch == self.session.epoch && link.account.is_some() => {
+                link.query = s;
+            }
+            SubmitSearch | More => {
+                if let Some(account) = link.account.clone() {
+                    let more = matches!(req, More);
+                    let query = link.query.clone();
+                    link.refreshed = false;
+                    link.body_task = None;
+                    link.error = None;
+                    link.task = Some(cx.spawn_background(move |_| {
+                        Command::Network(Connected(
+                            if more {
+                                account.more()
+                            } else {
+                                account.search_mail(query)
+                            },
+                            more,
+                        ))
                     }));
                 }
             }
@@ -451,6 +478,35 @@ impl Client {
                 .into(),
             );
         }
+        if !self.calendar
+            && self
+                .connection
+                .account
+                .as_ref()
+                .is_some_and(|a| a.is_live())
+        {
+            let label = l.pick("Hledat v celé schránce", "Search entire mailbox");
+            tabs.push(
+                tool(Symbol::Find, label, self.width >= 860.)
+                    .automation_id("SearchServer")
+                    .on_click(cx.message(Command::Network(Request::SubmitSearch)))
+                    .tooltip(label),
+            );
+            if self
+                .connection
+                .account
+                .as_ref()
+                .is_some_and(|a| a.next.is_some())
+            {
+                let label = l.pick("Načíst dalších 50", "Load next 50");
+                tabs.push(
+                    tool(Symbol::Download, label, self.width >= 1050.)
+                        .automation_id("LoadMore")
+                        .on_click(cx.message(Command::Network(Request::More)))
+                        .tooltip(label),
+                );
+            }
+        }
         Grid::new()
             .grid_row(1)
             .min_height(46.)
@@ -484,7 +540,29 @@ impl Client {
         } else {
             l.pick("Pouze čtení", "Read only")
         };
-        let label = if let Some(report) = self
+        let label = if self.connection.error.is_some() {
+            msg.to_string()
+        } else if !self.calendar
+            && self
+                .connection
+                .account
+                .as_ref()
+                .is_some_and(|a| a.search.is_some())
+        {
+            format!(
+                "{} · {} · {} {count}",
+                msg,
+                l.pick("Celá schránka", "Entire mailbox"),
+                if count >= 1000 {
+                    l.pick(
+                        "Zpřesněte dotaz, dosažen limit",
+                        "Refine search, limit reached",
+                    )
+                } else {
+                    l.pick("Výsledky", "Results")
+                }
+            )
+        } else if let Some(report) = self
             .connection
             .account
             .as_ref()

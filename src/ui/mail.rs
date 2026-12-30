@@ -159,7 +159,12 @@ impl Client {
     pub(super) fn list(&self, cx: &Ctx, width: f64) -> View {
         let a = self.session.active();
         let l = self.lang;
-        let heading = if a.query.trim().is_empty() {
+        let searching = self
+            .connection
+            .account
+            .as_ref()
+            .is_some_and(|a| a.search.is_some());
+        let heading = if a.query.trim().is_empty() && !searching {
             a.folder.label(l)
         } else {
             l.pick("Výsledky", "Results")
@@ -192,7 +197,7 @@ impl Client {
                 )),
             ));
         let list: View = if a.visible.is_empty() {
-            text(if a.query.trim().is_empty() && !a.unread {
+            text(if a.query.trim().is_empty() && !a.unread && !searching {
                 l.pick("Složka je prázdná.", "This folder is empty.")
             } else {
                 l.pick("Žádné výsledky.", "No results.")

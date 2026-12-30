@@ -40,6 +40,8 @@ enum Source {
 pub struct Account {
     source: Source,
     pub folder: Folder,
+    pub(crate) next: Option<url::Url>,
+    pub(crate) search: Option<String>,
     pub data: Arc<Snapshot>,
     pub calendar_issue: Option<GraphError>,
     pub(crate) report: Option<graph::delivery::Report>,
@@ -48,6 +50,9 @@ pub struct Account {
 const TEST_ADDRESS: &str = "petr-mail-fixture@outlook.com";
 
 impl Account {
+    pub fn is_live(&self) -> bool {
+        matches!(self.source, Source::Graph(_))
+    }
     pub fn connect(options: Options, address: &str, remember: bool) -> Result<Self, Failure> {
         if options.delivery {
             if options.offline_test
@@ -141,10 +146,16 @@ impl Account {
     }
 
     fn read(token: Arc<Zeroizing<String>>, expected: &str) -> Result<Self, GraphError> {
-        let (data, calendar_issue) = graph::fetch_for(&token, expected)?;
+        let graph::FolderData {
+            snapshot: data,
+            issue: calendar_issue,
+            next,
+        } = graph::fetch_folder(&token, expected, Folder::Inbox, None)?;
         Ok(Self {
             folder: Folder::Inbox,
             source: Source::Graph(token),
+            next,
+            search: None,
             data: Arc::new(data),
             calendar_issue,
             report: None,
@@ -152,10 +163,40 @@ impl Account {
     }
 
     pub fn refresh(&self) -> Result<Self, Failure> {
-        self.open_folder(self.folder)
+        self.load_list(self.folder, self.search.clone())
     }
 
     pub fn open_folder(&self, folder: Folder) -> Result<Self, Failure> {
+        self.load_list(folder, None)
+    }
+    pub fn search_mail(&self, term: String) -> Result<Self, Failure> {
+        let term = term.trim();
+        self.load_list(self.folder, (!term.is_empty()).then(|| term.to_owned()))
+    }
+    pub fn more(&self) -> Result<Self, Failure> {
+        let (Source::Graph(token), Some(next)) = (&self.source, &self.next) else {
+            return Err(Failure::Read(GraphError::InvalidData));
+        };
+        let (rows, next) = graph::more_messages(token, next, self.folder, self.search.as_deref())
+            .map_err(Failure::Read)?;
+        let mut result = self.clone();
+        let data = Arc::make_mut(&mut result.data);
+        let mut ids = data
+            .messages
+            .iter()
+            .map(|m| m.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        data.messages
+            .extend(rows.into_iter().filter(|row| ids.insert(row.id.clone())));
+        result.next = if self.search.is_some() && data.messages.len() >= 1000 {
+            data.messages.truncate(1000);
+            None
+        } else {
+            next
+        };
+        Ok(result)
+    }
+    fn load_list(&self, folder: Folder, search: Option<String>) -> Result<Self, Failure> {
         match &self.source {
             Source::Local => {
                 let mut a = Self::fixture();
@@ -166,12 +207,18 @@ impl Account {
                 Ok(a)
             }
             Source::Graph(token) => {
-                let (data, calendar_issue) = graph::fetch_folder(token, &self.data.address, folder)
+                let graph::FolderData {
+                    snapshot: data,
+                    issue: calendar_issue,
+                    next,
+                } = graph::fetch_folder(token, &self.data.address, folder, search.as_deref())
                     .map_err(Failure::Read)?;
                 let updated = Self {
                     data: Arc::new(data),
                     folder,
                     calendar_issue,
+                    next,
+                    search,
                     ..self.clone()
                 };
                 if updated.data.id != self.data.id {
@@ -242,6 +289,8 @@ impl Account {
         Self {
             folder: Folder::Inbox,
             source: Source::Local,
+            next: None,
+            search: None,
             data: Arc::new(data),
             calendar_issue: None,
             report: None,

@@ -452,7 +452,15 @@ impl Client {
     }
 
     fn search(&self, cx: &Ctx) -> TextBox {
-        let label = if self.session.active().read_only {
+        let online = self
+            .connection
+            .account
+            .as_ref()
+            .is_some_and(|a| a.is_live());
+        let label = if online {
+            self.lang
+                .pick("Odesílatel, předmět nebo obsah", "Sender, subject or body")
+        } else if self.session.active().read_only {
             self.lang
                 .pick("Hledat v načtených hlavičkách", "Search loaded headers")
         } else {
@@ -463,10 +471,18 @@ impl Client {
             .placeholder_text(label)
             .automation_name(label)
             .automation_id("Search")
-            .text(&self.session.active().query)
-            .on_text_changed(
-                cx.callback(move |s: Rc<str>| Command::Mail(epoch, Action::Search(s.to_string()))),
-            )
+            .text(if online {
+                &self.connection.query
+            } else {
+                &self.session.active().query
+            })
+            .on_text_changed(cx.callback(move |s: Rc<str>| {
+                if online {
+                    Command::Network(connected::Request::Query(epoch, s.to_string()))
+                } else {
+                    Command::Mail(epoch, Action::Search(s.to_string()))
+                }
+            }))
     }
 
     fn header(&self, cx: &Ctx) -> View {

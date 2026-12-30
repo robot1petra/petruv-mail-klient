@@ -43,14 +43,20 @@ pub fn fetch_for(
     token: &str,
     expected: &str,
 ) -> Result<(Snapshot, Option<GraphError>), GraphError> {
-    fetch_folder(token, expected, Folder::Inbox)
+    fetch_folder(token, expected, Folder::Inbox, None).map(|p| (p.snapshot, p.issue))
 }
 
+pub(crate) struct FolderData {
+    pub snapshot: Snapshot,
+    pub issue: Option<GraphError>,
+    pub next: Option<Url>,
+}
 pub(crate) fn fetch_folder(
     token: &str,
     expected: &str,
     folder: Folder,
-) -> Result<(Snapshot, Option<GraphError>), GraphError> {
+    search: Option<&str>,
+) -> Result<FolderData, GraphError> {
     let client = client()?;
     let profile: Profile = get(
         &client,
@@ -65,7 +71,7 @@ pub(crate) fn fetch_folder(
     let inbox: Page<MailRow> = get(
         &client,
         token,
-        folder_url(folder)?,
+        list_url(folder, search)?,
         Some(IMMUTABLE),
         2 * MIB,
     )?;
@@ -89,7 +95,11 @@ pub(crate) fn fetch_folder(
         messages,
         events,
     };
-    Ok((snapshot, issue))
+    Ok(FolderData {
+        snapshot,
+        issue,
+        next: continuation(inbox.next_link, folder, search)?,
+    })
 }
 
 fn calendar_page(client: &Client, token: &str, today: NaiveDate) -> Result<Vec<Event>, GraphError> {
@@ -168,6 +178,68 @@ fn folder_url(folder: Folder) -> Result<Url, GraphError> {
     Ok(url)
 }
 
+fn list_url(folder: Folder, search: Option<&str>) -> Result<Url, GraphError> {
+    let Some(raw) = search else {
+        return folder_url(folder);
+    };
+    let term = raw.trim();
+    if term.is_empty()
+        || term.chars().count() > 256
+        || term
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\\'))
+    {
+        return Err(InvalidData);
+    }
+    let mut url = endpoint(
+        &["messages"],
+        "id,subject,from,replyTo,receivedDateTime,isRead,hasAttachments",
+    )?;
+    url.query_pairs_mut()
+        .append_pair("$search", &format!(r#""{term}""#))
+        .append_pair("$top", &INBOX_SIZE.to_string());
+    Ok(url)
+}
+fn continuation(
+    link: Option<String>,
+    folder: Folder,
+    search: Option<&str>,
+) -> Result<Option<Url>, GraphError> {
+    let Some(raw) = link else { return Ok(None) };
+    let base = list_url(folder, search)?;
+    let url = Url::parse(&raw).map_err(|_| InvalidData)?;
+    if url.origin() != base.origin()
+        || !url.path().eq_ignore_ascii_case(base.path())
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.query().is_none()
+    {
+        return Err(InvalidData);
+    }
+    Ok(Some(url))
+}
+pub(crate) fn more_messages(
+    token: &str,
+    next: &Url,
+    folder: Folder,
+    search: Option<&str>,
+) -> Result<(Vec<Message>, Option<Url>), GraphError> {
+    let url = continuation(Some(next.to_string()), folder, search)?.ok_or(InvalidData)?;
+    let page: Page<MailRow> = get(&client()?, token, url, Some(IMMUTABLE), 2 * MIB)?;
+    let after = continuation(page.next_link, folder, search)?;
+    if after.as_ref() == Some(next) || page.value.len() > INBOX_SIZE {
+        return Err(InvalidData);
+    }
+    let today = Local::now().date_naive();
+    Ok((
+        page.value
+            .into_iter()
+            .map(|r| r.message(today))
+            .collect::<Result<Vec<_>, _>>()?,
+        after,
+    ))
+}
 fn calendar_url(date: NaiveDate) -> Result<Url, GraphError> {
     let mut url = endpoint(
         &["calendar", "calendarView"],
@@ -535,6 +607,23 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn account_search_and_paging_stay_scoped() {
+        let url = list_url(Folder::Inbox, Some("škola & text")).unwrap();
+        assert_eq!(url.path(), "/v1.0/me/messages");
+        assert!(
+            url.query_pairs()
+                .any(|(k, v)| k == "$search" && v == r#""škola & text""#)
+        );
+        assert!(continuation(Some(url.to_string()), Folder::Inbox, Some("a")).is_ok());
+        for bad in [
+            "https://example.test/v1.0/me/messages?next=1",
+            "https://graph.microsoft.com/v1.0/users/other/messages?next=1",
+            "http://graph.microsoft.com/v1.0/me/messages?skip=1",
+        ] {
+            assert!(continuation(Some(bad.into()), Folder::Inbox, Some("a")).is_err());
+        }
+    }
     #[test]
     fn inbox_is_metadata_only_and_message_ids_stay_in_one_segment() {
         let url = folder_url(Folder::Inbox).unwrap();
