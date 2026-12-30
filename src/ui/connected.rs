@@ -9,6 +9,8 @@ pub(super) struct Connection {
     pub address: String,
     pub account: Option<Account>,
     pub task: Option<ComponentTask>,
+    pub body_task: Option<ComponentTask>,
+    body_request: u64,
     pub error: Option<Failure>,
     pub refreshed: bool,
     pub restoring: bool,
@@ -22,7 +24,7 @@ pub enum Request {
     Disconnect,
     Refresh,
     Connected(Result<Account, Failure>, bool),
-    Body(usize, Result<String, GraphError>),
+    Body(u64, u64, usize, Result<String, GraphError>),
 }
 
 pub(super) fn explain(error: Failure, l: Language) -> &'static str {
@@ -86,7 +88,8 @@ impl Client {
             ..Default::default()
         };
         self.calendar = false;
-        self.week = false;
+        self.week = true;
+        self.selected_event = None;
     }
 
     pub(super) fn handle_request(&mut self, req: Request, cx: &ComponentContext<Self>) {
@@ -117,14 +120,24 @@ impl Client {
                         link.account = Some(account);
                         link.refreshed = refreshed;
                         link.error = None;
-                        self.calendar = false;
-                        self.week = false;
+                        self.selected_event = None;
+                        if !refreshed {
+                            self.calendar = false;
+                            self.week = true;
+                        }
                     }
                     Err(error) => self.disconnect(Some(error)),
                 }
             }
-            Body(index, result) if link.task.is_some() => {
-                link.task = None;
+            Body(epoch, request, index, result)
+                if self.session.epoch == epoch
+                    && link.body_request == request
+                    && link.body_task.is_some() =>
+            {
+                link.body_task = None;
+                if self.session.active().selected != Some(index) {
+                    return;
+                }
                 match result {
                     Ok(body) => self.session.set_body(index, body),
                     Err(GraphError::Access) => {
@@ -154,6 +167,7 @@ impl Client {
             Refresh => {
                 if let Some(account) = link.account.clone() {
                     link.refreshed = false;
+                    link.body_task = None;
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(account.refresh(), true))
                     }));
@@ -175,8 +189,16 @@ impl Client {
         if let Some(account) = self.connection.account.clone() {
             self.connection.error = None;
             self.connection.refreshed = false;
-            self.connection.task = Some(cx.spawn_background(move |_| {
-                Command::Network(Request::Body(index, account.body(index)))
+            let epoch = self.session.epoch;
+            self.connection.body_request += 1;
+            let request = self.connection.body_request;
+            let offline = cx.input().offline_test;
+            self.connection.body_task = Some(cx.spawn_background(move |_| {
+                // Keep the in-flight state observable for the offline UI regression test.
+                if offline {
+                    std::thread::sleep(std::time::Duration::from_millis(900));
+                }
+                Command::Network(Request::Body(epoch, request, index, account.body(index)))
             }));
         }
     }
@@ -337,7 +359,9 @@ impl Client {
     pub(super) fn read_status(&self) -> View {
         let l = self.lang;
         let count = self.session.active().items.len();
-        let msg = if let Some(issue) = self.connection.error {
+        let msg = if self.connection.task.is_some() {
+            l.pick("Obnovuji…", "Refreshing…")
+        } else if let Some(issue) = self.connection.error {
             explain(issue, l)
         } else if self.connection.refreshed {
             l.pick("Obnoveno", "Refreshed")
@@ -366,7 +390,9 @@ impl Client {
             .grid_row(4)
             .margin(Thickness::xy(14., 6.))
             .font_size(12.)
-            .automation_id(if self.connection.refreshed {
+            .automation_id(if self.connection.task.is_some() {
+                "PilotBusy"
+            } else if self.connection.refreshed {
                 "PilotRefreshed"
             } else {
                 "PilotStatus"
@@ -385,24 +411,58 @@ impl Client {
             .margin(20.)
             .into();
         }
-        let (label, id) = if self.week {
-            (l.pick("Agenda", "Agenda"), "PilotAgenda")
-        } else {
-            (l.pick("Týden", "Week"), "PilotWeek")
-        };
+        let mut controls: Vec<View> = vec![
+            tool(Symbol::CalendarWeek, l.pick("Týden", "Week"), true)
+                .automation_id("PilotWeek")
+                .style(if self.week {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Subtle
+                })
+                .on_click(cx.message(Command::Week(true)))
+                .into(),
+            tool(Symbol::List, "Agenda", true)
+                .automation_id("PilotAgenda")
+                .style(if self.week {
+                    ButtonStyle::Subtle
+                } else {
+                    ButtonStyle::Accent
+                })
+                .on_click(cx.message(Command::Week(false)))
+                .into(),
+        ];
+        if self.width >= 580. {
+            let count = account.data.events.len();
+            let summary = if count == 0 {
+                l.pick(
+                    "Žádné události v příštích 7 dnech",
+                    "No events in the next 7 days",
+                )
+                .to_owned()
+            } else {
+                format!(
+                    "{} · {count}",
+                    l.pick("Události na 7 dní", "Events over 7 days")
+                )
+            };
+            controls.push(
+                inline(summary)
+                    .margin(Thickness::xy(12., 0.))
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .into(),
+            );
+        }
         Grid::new()
             .rows([G::Auto, G::STAR])
             .children((
-                Button::new()
-                    .margin(8.)
-                    .automation_id(id)
-                    .content(label)
-                    .on_click(cx.message(Command::Week(!self.week))),
+                hbox(6.).margin(8.).children(controls),
                 Border::new().grid_row(1).content(calendar::view(
                     &account.data.events,
                     l,
                     self.week,
                     self.width as f32,
+                    self.selected_event.as_deref(),
+                    &|id| cx.message(Command::SelectEvent(id)),
                 )),
             ))
             .into()

@@ -88,7 +88,7 @@ mod layout {
         }
         let mut y = vec![0.0_f64; DAY + 1];
         for minute in 1..=DAY {
-            y[minute] = y[minute - 1] + 1.4;
+            y[minute] = y[minute - 1] + 0.9;
             if let Some(start) = starts[minute] {
                 y[minute] = y[minute].max(y[start] + 48.0);
             }
@@ -133,7 +133,19 @@ mod ui {
         format!("{name} {}", day.format(lang.pick("%-d. %-m.", "%b %-d")))
     }
 
-    pub fn view(events: &[Event], lang: Language, week: bool, width: f32) -> View {
+    type SelectEvent<'a> = &'a dyn Fn(Option<String>) -> Callback<()>;
+
+    pub fn view(
+        events: &[Event],
+        lang: Language,
+        week: bool,
+        width: f32,
+        selected: Option<&str>,
+        select: SelectEvent<'_>,
+    ) -> View {
+        if let Some(event) = events.iter().find(|e| Some(e.id.as_str()) == selected) {
+            return detail(event, lang, select(None));
+        }
         let first = Local::now().date_naive();
         let days: Vec<_> = (0..7)
             .map(|offset| {
@@ -163,9 +175,9 @@ mod ui {
             .collect();
 
         if week {
-            timeline(&days, lang, width)
+            timeline(&days, lang, width, select)
         } else {
-            agenda(&days, lang, width)
+            agenda(&days, lang, width, select)
         }
     }
 
@@ -212,8 +224,7 @@ mod ui {
         }
     }
 
-    fn detail(item: &Item<'_>, lang: Language) -> (String, Flyout) {
-        let event = item.event;
+    fn description(event: &Event, lang: Language) -> String {
         let date_fmt = lang.pick("%-d. %-m. %Y", "%b %-d, %Y");
         let period = if event.all_day {
             let first = event.start.date_naive();
@@ -237,9 +248,21 @@ mod ui {
             }
         }
         // Everything from the event is inert text, including Teams URLs and locations.
-        let text = lines.join("\n");
+        lines.join("\n")
+    }
+
+    fn event_name(event: &Event, lang: Language) -> String {
+        format!("{}, {}", title(event, lang), description(event, lang))
+    }
+
+    fn detail(event: &Event, lang: Language, back: Callback<()>) -> View {
+        let text = description(event, lang);
         let name = title(event, lang);
-        let body = StackPanel::new().max_width(340.0).spacing(10.0).children((
+        let body = StackPanel::new().margin(16.).spacing(10.).children((
+            Button::new()
+                .content(lang.pick("Zpět do kalendáře", "Back to calendar"))
+                .automation_id("PilotEventBack")
+                .on_click(back),
             TextBlock::new()
                 .text(name)
                 .font_weight(FontWeight::SEMI_BOLD)
@@ -250,17 +273,17 @@ mod ui {
                 .text_wrapping(TextWrapping::Wrap)
                 .is_text_selection_enabled(true),
         ));
-        let flyout = Flyout::rich(ScrollViewer::new().max_height(380.0).content(body))
-            .placement(FlyoutPlacement::Auto);
-        (format!("{name}, {text}"), flyout)
+        ScrollViewer::new().content(body).into()
     }
 
-    fn agenda(days: &[Day<'_>], lang: Language, width: f32) -> View {
+    fn agenda(days: &[Day<'_>], lang: Language, width: f32, select: SelectEvent<'_>) -> View {
         let mut blocks = Vec::new();
         for (index, day) in days.iter().enumerate() {
             blocks.push(keyed(
                 day.date.to_string(),
-                heading(day, index == 0, lang).font_size(16.0),
+                heading(day, index == 0, lang)
+                    .automation_id(format!("PilotAgendaDay{index}"))
+                    .font_size(16.0),
             ));
             if day.items.is_empty() {
                 blocks.push(keyed(
@@ -272,7 +295,7 @@ mod ui {
             }
             for item in &day.items {
                 let event = item.event;
-                let (name, flyout) = detail(item, lang);
+                let name = event_name(item.event, lang);
                 let time = TextBlock::new()
                     .text(time_label(item, lang))
                     .foreground(ThemeBrush::AccentText)
@@ -311,7 +334,8 @@ mod ui {
                     .horizontal_content_alignment(HorizontalAlignment::Stretch)
                     .padding(Thickness::xy(12.0, 9.0))
                     .content(content)
-                    .flyout_with(flyout);
+                    .automation_id("PilotEvent")
+                    .on_click(select(Some(item.event.id.clone())));
                 blocks.push(keyed(format!("{}-{}", day.date, event.id), button));
             }
         }
@@ -325,7 +349,7 @@ mod ui {
             .into()
     }
 
-    fn timeline(days: &[Day<'_>], lang: Language, width: f32) -> View {
+    fn timeline(days: &[Day<'_>], lang: Language, width: f32, select: SelectEvent<'_>) -> View {
         let times: Vec<_> = days
             .iter()
             .flat_map(|day| &day.items)
@@ -377,13 +401,18 @@ mod ui {
             let max_count = positions.iter().map(|p| p.count).max().unwrap_or(1);
             let day_width = ((f64::from(width) - 96.0) / 7.0)
                 .floor()
-                .max(144.0)
+                .max(112.0)
                 .max(92.0 * max_count as f64);
             columns.push(GridLength::Pixel(day_width));
-            headers.push(heading(day, index == 0, lang).grid_column(column).into());
+            headers.push(
+                heading(day, index == 0, lang)
+                    .automation_id(format!("PilotWeekDay{index}"))
+                    .grid_column(column)
+                    .into(),
+            );
             if !all_day.is_empty() {
                 let buttons = all_day.iter().map(|item| {
-                    let (name, flyout) = detail(item, lang);
+                    let name = event_name(item.event, lang);
                     keyed(
                         item.event.id.as_str(),
                         Button::new()
@@ -394,7 +423,8 @@ mod ui {
                                     .text(title(item.event, lang))
                                     .text_wrapping(TextWrapping::Wrap),
                             )
-                            .flyout_with(flyout),
+                            .automation_id("PilotEvent")
+                            .on_click(select(Some(item.event.id.clone()))),
                     )
                 });
                 cells.push(
@@ -417,7 +447,7 @@ mod ui {
                 tracks.push(keyed(hour as u32, line));
             }
             for (item, lane) in timed.iter().zip(positions) {
-                let (name, flyout) = detail(item, lang);
+                let name = event_name(item.event, lang);
                 let w = day_width / lane.count as f64;
                 let h = top(item.period.end) - top(item.period.start);
                 let label = TextBlock::new()
@@ -446,7 +476,8 @@ mod ui {
                     .padding(Thickness::xy(5.0, 2.0))
                     .automation_name(name)
                     .content(label)
-                    .flyout_with(flyout);
+                    .automation_id("PilotEvent")
+                    .on_click(select(Some(item.event.id.clone())));
                 tracks.push(keyed(item.event.id.as_str(), button));
             }
             cells.push(
