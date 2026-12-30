@@ -1,4 +1,4 @@
-//! Interactive, single-session Microsoft Graph authorization. Call on a worker thread.
+//! Interactive and silent Microsoft Graph authorization. Call on a worker thread.
 //! Only the browser sees sign-in UI. No token, code, redirect URL or provider error is logged.
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 const AUTHORIZE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const TOKEN: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const SCOPES: [&str; 3] = ["User.Read", "Mail.Read", "Calendars.Read"];
+const PERSISTENT: &str = "User.Read Mail.Read Calendars.Read offline_access";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
 const HEADER_LIMIT: usize = 32 * 1024;
@@ -41,32 +42,71 @@ pub fn valid_client_id(id: &str) -> bool {
         })
 }
 
-pub fn sign_in(client_id: &str) -> Result<Zeroizing<String>, AuthError> {
-    if !valid_client_id(client_id) {
-        return Err(AuthError::InvalidClientId);
-    }
-    let http = reqwest::blocking::Client::builder()
+pub struct Grant {
+    pub access: Zeroizing<String>,
+    pub refresh: Option<Zeroizing<String>>,
+}
+
+fn transport() -> Result<reqwest::blocking::Client, AuthError> {
+    reqwest::blocking::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(25))
         .build()
-        .map_err(|_| AuthError::Local)?;
+        .map_err(|_| AuthError::Local)
+}
+
+pub fn sign_in(client_id: &str, remember: bool) -> Result<Grant, AuthError> {
+    if !valid_client_id(client_id) {
+        return Err(AuthError::InvalidClientId);
+    }
+    let http = transport()?;
     // The shellexecute-on-windows feature uses ShellExecuteExW, without a command shell.
     run_flow(
         client_id,
+        remember,
         |url| open::that_detached(url.as_str()).map_err(|_| AuthError::Browser),
         &http,
     )
 }
 
+#[cfg(windows)]
+pub(crate) fn renew(saved: &str) -> Result<Grant, AuthError> {
+    exchange(saved, &transport()?)
+}
+
+#[cfg(any(windows, test))]
+fn exchange(
+    saved: &str,
+    http: &impl SyncHttpClient<Error = HttpClientError<reqwest::Error>>,
+) -> Result<Grant, AuthError> {
+    let client = BasicClient::new(ClientId::new(crate::connection::CLIENT_ID.to_owned()))
+        .set_token_uri(TokenUrl::new(TOKEN.into()).map_err(|_| AuthError::Local)?);
+    let response = client
+        .exchange_refresh_token(&oauth2::RefreshToken::new(saved.to_owned()))
+        .add_scopes(SCOPES.map(|s| Scope::new(s.to_owned())))
+        .request(http)
+        .map_err(|err| match err {
+            RequestTokenError::Request(_) => AuthError::Network,
+            _ => AuthError::Rejected,
+        })?;
+    read_only_token(response, true)
+}
+
 // Inject the two external operations so tests need neither accounts nor a browser.
 fn run_flow(
     client_id: &str,
+    remember: bool,
     launch: impl FnOnce(&Url) -> Result<(), AuthError>,
     http: &impl SyncHttpClient<Error = HttpClientError<reqwest::Error>>,
-) -> Result<Zeroizing<String>, AuthError> {
+) -> Result<Grant, AuthError> {
+    let scope = if remember {
+        PERSISTENT.to_owned()
+    } else {
+        SCOPES.join(" ")
+    };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| AuthError::Local)?;
     let port = listener.local_addr().map_err(|_| AuthError::Local)?.port();
     let redirect =
@@ -78,7 +118,7 @@ fn run_flow(
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let (url, state) = client
         .authorize_url(CsrfToken::new_random)
-        .add_scopes(SCOPES.map(|s| Scope::new(s.to_owned())))
+        .add_scopes(scope.split_whitespace().map(|s| Scope::new(s.to_owned())))
         .set_pkce_challenge(challenge)
         .add_extra_param("prompt", "select_account")
         .add_extra_param("response_mode", "query")
@@ -88,7 +128,7 @@ fn run_flow(
     let result = client
         .exchange_code(code)
         .set_pkce_verifier(verifier)
-        .add_extra_param("scope", SCOPES.join(" "))
+        .add_extra_param("scope", scope)
         .request(http)
         .map_err(|err| match err {
             RequestTokenError::Request(HttpClientError::Reqwest(e)) if e.is_timeout() => {
@@ -97,16 +137,16 @@ fn run_flow(
             RequestTokenError::Request(_) => AuthError::Network,
             _ => AuthError::Rejected,
         })
-        .and_then(read_only_token);
+        .and_then(|response| read_only_token(response, remember));
     reply(browser, result.is_ok());
     result
 }
 
-fn read_only_token(response: BasicTokenResponse) -> Result<Zeroizing<String>, AuthError> {
+fn read_only_token(response: BasicTokenResponse, remember: bool) -> Result<Grant, AuthError> {
     // Reusing a registration with wider existing consent may grant more than we requested.
     // Check reported scopes, never parse the opaque Graph access token.
     if response.token_type() != &BasicTokenType::Bearer
-        || response.refresh_token().is_some()
+        || (!remember && response.refresh_token().is_some())
         || response.access_token().secret().is_empty()
         || response.scopes().is_some_and(|granted| {
             granted.iter().any(|scope| {
@@ -114,6 +154,9 @@ fn read_only_token(response: BasicTokenResponse) -> Result<Zeroizing<String>, Au
                     .strip_prefix("https://graph.microsoft.com/")
                     .or_else(|| scope.strip_prefix("https%3A%2F%2Fgraph.microsoft.com%2F"))
                     .unwrap_or(scope);
+                if remember && name.eq_ignore_ascii_case("offline_access") {
+                    return false;
+                }
                 !SCOPES
                     .iter()
                     .any(|allowed| name.eq_ignore_ascii_case(allowed))
@@ -122,7 +165,13 @@ fn read_only_token(response: BasicTokenResponse) -> Result<Zeroizing<String>, Au
     {
         return Err(AuthError::Rejected);
     }
-    Ok(Zeroizing::new(response.access_token().secret().clone()))
+    Ok(Grant {
+        access: Zeroizing::new(response.access_token().secret().clone()),
+        refresh: response
+            .refresh_token()
+            .filter(|t| !t.secret().is_empty())
+            .map(|t| Zeroizing::new(t.secret().clone())),
+    })
 }
 
 fn wait_for_code(
@@ -298,7 +347,7 @@ mod tests {
             "12345678-9abc-4def-8123-456789abcdeg",
             "12345678-9abc-4def-8123-456789abcdef&scope=Mail.Send",
         ] {
-            assert_eq!(sign_in(id).err(), Some(AuthError::InvalidClientId));
+            assert_eq!(sign_in(id, false).err(), Some(AuthError::InvalidClientId));
         }
     }
 
@@ -373,17 +422,36 @@ mod tests {
         );
         let prefix = "https%3A%2F%2Fgraph.microsoft.com%2F";
         response.set_scopes(Some(vec![Scope::new(format!("{prefix}Mail.Read"))]));
-        assert!(read_only_token(response.clone()).is_ok());
+        assert!(read_only_token(response.clone(), false).is_ok());
         response.set_scopes(Some(vec![Scope::new(format!("{prefix}Mail.Send"))]));
-        assert!(read_only_token(response.clone()).is_err());
+        assert!(read_only_token(response.clone(), false).is_err());
         response.set_scopes(Some(vec![Scope::new("Mail.Send".into())]));
         assert_eq!(
-            read_only_token(response.clone()).err(),
+            read_only_token(response.clone(), false).err(),
             Some(AuthError::Rejected)
         );
         response.set_scopes(None);
         response.set_refresh_token(Some(RefreshToken::new("fixture".into())));
-        assert_eq!(read_only_token(response).err(), Some(AuthError::Rejected));
+        assert_eq!(
+            read_only_token(response, false).err(),
+            Some(AuthError::Rejected)
+        );
+    }
+
+    #[test]
+    fn silent_exchange_is_read_only_and_accepts_rotation() {
+        let http = |request: HttpRequest| {
+            assert_eq!(request.uri().to_string(), TOKEN);
+            let form = form_urlencoded::parse(request.body()).collect::<HashMap<_, _>>();
+            assert_eq!(form["grant_type"], "refresh_token");
+            assert_eq!(form["scope"], SCOPES.join(" "));
+            assert!(!form.contains_key("client_secret"));
+            Ok(oauth2::http::Response::builder()
+                .header("Content-Type", "application/json")
+                .body(br#"{"access_token":"sample","refresh_token":"rotated","token_type":"Bearer","scope":"Mail.Read"}"#.to_vec()).unwrap())
+        };
+        let grant = exchange("sample", &http).unwrap();
+        assert!(grant.refresh.is_some_and(|s| s.as_str() == "rotated"));
     }
 
     #[test]
@@ -431,8 +499,8 @@ mod tests {
                 .header("Content-Type", "application/json")
                 .body(br#"{"access_token":"fixture-token","token_type":"Bearer","scope":"User.Read Mail.Read Calendars.Read"}"#.to_vec()).unwrap())
         };
-        let token = run_flow(TEST_ID, launch, &exchange).unwrap();
-        assert_eq!(token.as_str(), "fixture-token");
+        let token = run_flow(TEST_ID, false, launch, &exchange).unwrap();
+        assert_eq!(token.access.as_str(), "fixture-token");
         let mut reply = String::new();
         browser.unwrap().read_to_string(&mut reply).unwrap();
         assert!(reply.starts_with("HTTP/1.1 200 OK"));
