@@ -1,20 +1,20 @@
-# Ověření lokálního prototypu
+# Ověření na místních vzorech
 
-Používejte pouze smyšlená data. Ukázka běží bez účtu Microsoft. Sestavení a kontrola binárního formátu v CI nenahrazují vyzkoušení skutečného okna.
+Pro tento postup používejte jen smyšlená data. Pokyny pro [ověření s přihlášením](WINDOWS-TEST.md) jsou samostatně.
 
 ## Automatické kontroly
 
 - `cargo fmt --all -- --check`
 - `cargo test --locked --all-features` pro přenosnou logiku, včetně lokální simulace OAuth a vstupů Graphu
 - `cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets --all-features -- -D warnings` pro rozhraní i knihovní moduly
-- Sestavení jen s `--features demo`, kontrola stromu závislostí a záhlaví PE pro x64 GUI ve workflow Windows
+- Jediné sestavení `petr-mail.exe`, kontrola záhlaví PE pro x64 GUI, `Test-Mail.ps1` pro oba jazyky a snímky všech HTML vzorů ve dvou šířkách.
 
 ## Ruční přejímka na Windows 11 x64
 
-Zaznamenejte commit, build Windows, nainstalovaný Windows App Runtime, měřítko, použitý jazyk a výsledek každého bodu. Políčka nechte prázdná do ověření na počítači s Windows.
+Spusťte `petr-mail.exe --fixture 1`, vraťte se ze zprávy do seznamu a pracujte jen s těmito vzory. Zaznamenejte commit, build Windows, nainstalovaný Windows App Runtime, měřítko, použitý jazyk a výsledek každého bodu. Políčka nechte prázdná do ověření na počítači s Windows.
 
-- [ ] Spusťte bez parametrů s primárním jazykem cs-CZ, sk-SK a en-US. Zkuste oba parametry a neplatnou volbu. Zkontrolujte menu, upozornění a kalendář.
-- [ ] Na 1280 × 800 DIP se otevře Doručená, žádná zpráva není vybraná. Přejděte na druhou zprávu jen klávesnicí. Zaměření nesmí zprávu otevřít.
+- [ ] Spusťte bez parametru jazyka s primárním jazykem cs-CZ, sk-SK a en-US. Zkuste oba parametry a neplatnou volbu. Zkontrolujte menu, upozornění a kalendář.
+- [ ] Na 1280 × 800 DIP po zavření vzoru zůstane Doručená bez aktivní zprávy. Přejděte na druhou zprávu jen klávesnicí. Zaměření nesmí zprávu otevřít.
 - [ ] V seznamu 10 000 zpráv vyzkoušejte posun a řazení. Ve správci úloh sledujte spotřebu paměti. V nástrojích pro přístupnost ověřte, že se nevytvořilo 10 000 řádků najednou.
 - [ ] Otevřete první zprávu. Zkopírujte dva odstavce s diakritikou. Odpovězte přes Ctrl+R a zkontrolujte fokus editoru.
 - [ ] Přepněte schránku během psaní. Otevřete první soukromou zprávu a vraťte se zpět. Zkontrolujte odesílatele, příjemce i rozepsaný text. Zkuste simulované odeslání a složku Odeslaná.
@@ -26,7 +26,7 @@ Zaznamenejte commit, build Windows, nainstalovaný Windows App Runtime, měřít
 
 ## Regrese HTML čtečky
 
-Sedm souborů v `fixtures/html` se kompiluje do pracovní schránky na pozice 4–10. Vyhledáním `HTML` je najdete pohromadě. Přímé otevření ukázkové faktury v užším okně zajistí `petr-mail-demo.exe --lang cs --fixture 2 --width 465`. Parametr přijímá jen čísla 1–7. Nepřijímá soubor nebo URL. Prototyp používá vlastní převod do nativních prvků jen pro tyto vzorky. Nezpracovávat takto cizí HTML bez izolace dle B06.
+Sedm souborů v `fixtures/html` se kompiluje do pracovní schránky na pozice 4–10. Vyhledáním `HTML` je najdete pohromadě. Přímé otevření ukázkové faktury v užším okně zajistí `petr-mail.exe --lang cs --fixture 2 --width 465`. Parametr přijímá jen čísla 1–7. Nepřijímá soubor nebo URL. Prototyp používá vlastní převod do nativních prvků jen pro tyto vzorky. Nezpracovávat takto cizí HTML bez izolace dle B06.
 
 | Číslo | Vzor | Co zkontrolovat ve snímcích |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ Virtuální plocha hostovaného runneru omezila původní pokus o 1280 DIP na 10
 Na interaktivní stanici s Windows 11 spusťte v 64bitovém Windows PowerShellu 5.1 z kořene repozitáře následující příkazy. Vyžadují prázdnou cílovou složku pro každou sadu.
 
 ```powershell
-cargo build --locked --target x86_64-pc-windows-msvc --release --features demo
+cargo build --locked --target x86_64-pc-windows-msvc --release
 .\scripts\Capture-Html.ps1 -Lang cs -FullScroll -OutputDir .\captures\cs
 .\scripts\Capture-Html.ps1 -Lang en -FullScroll -OutputDir .\captures\en
 ```

@@ -1,10 +1,10 @@
 # Připojení účtu Microsoft pro čtení
 
-> Podklad pro budoucí pilot. Lokální demo nemá přihlašovací obrazovku ani klienta Graph a nepotřebuje žádnou registraci. Při testech se používají pouze simulované odpovědi.
+> Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro stávající test není nutné vytvářet novou registraci. Při přihlášení se nejdříve ověří adresa z profilu Microsoft Graph. Při neshodě se Doručená ani kalendář nevyžádají. Používejte primární adresu vyhrazeného účtu Outlook.com.
 
-## Registrace aplikace pro budoucí pilot
+## Kontrola registrace
 
-Jednu registraci mohou používat osobní účty se schránkou Outlook.com i pracovní a školní účty s Exchange Online ve veřejném cloudu. Registraci připravuje vlastník aplikace nebo správce. Používejte pouze veřejné **Application (client) ID** schválené registrace.
+Registrace je navržená pro osobní a organizační účty. Tento první test v klientu přijímá adresy @outlook.com. Hesla, klientské tajemství ani přístupové tokeny se nepředávají vývojáři.
 
 1. V [Microsoft Entra admin center](https://entra.microsoft.com/) vyberte správný tenant. Otevřete **Entra ID → App registrations → New registration**. Použijte samostatnou registraci pro pilot, aby se dříve udělená oprávnění jiné aplikace nepřenesla do testu.
 2. Zvolte srozumitelný název a v **Supported account types** vyberte **Any Entra ID Tenant + Personal Microsoft accounts** (`AzureADandPersonalMicrosoftAccount`). Potvrďte **Register**.

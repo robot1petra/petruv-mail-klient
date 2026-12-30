@@ -122,7 +122,9 @@ impl Mailbox {
             .map(|(index, mut mail)| {
                 let html = index
                     .checked_sub(3)
-                    .filter(|n| !read_only && snapshot.id == "work" && *n < crate::html::FIXTURES.len())
+                    .filter(|n| {
+                        !read_only && snapshot.id == "work" && *n < crate::html::FIXTURES.len()
+                    })
                     .map(|n| {
                         mail.subject = format!("HTML {} · {}", n + 1, crate::html::FIXTURES[n].0);
                         mail.name = "Ateliér HTML".into();
@@ -265,9 +267,7 @@ impl Mailbox {
     fn apply(&mut self, action: Action) {
         use crate::mailbox::Folder as F;
         use Action::*;
-        if self.read_only
-            && !matches!(action, Search(_) | Unread | Reverse | Open(_) | Close)
-        {
+        if self.read_only && !matches!(action, Search(_) | Unread | Reverse | Open(_) | Close) {
             return;
         }
         let active = |i| self.selected == Some(i);

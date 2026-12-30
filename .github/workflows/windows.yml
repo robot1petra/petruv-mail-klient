@@ -9,9 +9,11 @@ permissions:
   contents: read
 
 jobs:
-  format:
+  quality:
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 18
+    env:
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -21,6 +23,10 @@ jobs:
           cargo fmt --all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -c core.autocrlf=true diff --no-color --exit-code -- src/
+      - name: Check Windows code and tests
+        run: cargo clippy --locked --all-features --all-targets -- -D warnings
+      - name: Run local tests with synthetic data
+        run: cargo test --locked --all-features
   build:
     runs-on: windows-2025
     timeout-minutes: 25
@@ -35,10 +41,6 @@ jobs:
         run: |
           rustup show active-toolchain
           rustc --version --verbose
-      - name: Lint both adapters
-        run: cargo clippy --locked --all-features --all-targets -- -D warnings
-      - name: Run local tests with synthetic data
-        run: cargo test --locked --all-features
       - name: Build Windows x64 client
         run: cargo build --locked --release --bin petr-mail
       - name: Verify executable and prepare files
@@ -50,10 +52,13 @@ jobs:
           if ([BitConverter]::ToUInt16($pe, $offset+4) -ne 0x8664) { throw "Not AMD64" }
           if ([BitConverter]::ToUInt16($pe, $offset+92) -ne 2) { throw "Not a GUI program" }
           New-Item -ItemType Directory -Path dist
-          Copy-Item $binary, README.md, docs\SIGNIN.md, scripts\Test-Mail.ps1 -Destination dist
+          Copy-Item $binary, README.md, docs\SIGNIN.md, docs\WINDOWS-TEST.md, scripts\Test-Mail.ps1 -Destination dist
           $hash = (Get-FileHash $binary -Algorithm SHA256).Hash
           "$hash  petr-mail.exe" | Set-Content -Encoding ascii dist\SHA256SUMS.txt
           Write-Host "Client SHA-256 $hash"
+          $check = (Get-FileHash dist\Test-Mail.ps1 -Algorithm SHA256).Hash
+          "$check  Test-Mail.ps1" | Add-Content -Encoding ascii dist\SHA256SUMS.txt
+          Write-Host "Test-Mail.ps1 SHA-256 $check"
       - name: Check Windows App Runtime on the temporary runner
         shell: powershell
         run: |

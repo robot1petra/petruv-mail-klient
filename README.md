@@ -1,42 +1,46 @@
 # Pošta a kalendář pro Windows 11
 
-Vývojový prototyp pro Windows 11 x64 (AMD64). Rust, Windows Reactor 0.101.0 a WinUI 3. Základem je [návrh Fluent](DESIGN.md), [produktové zadání](PRD-Posta-a-kalendar-M365.md) a [požadavky na GUI](PRD-navrh-GUI-Windows.md).
+Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101.0 a WinUI 3. Při běžném spuštění se přihlašuje přes Microsoft. Testy rozhraní a sedm HTML vzorů používají stejný program bez účtu.
 
-## Spuštění ukázky
-
-Artefakt **petr-mail-demo-win11-x64** z [GitHub Actions](https://github.com/robot1petra/petruv-mail-klient/actions/workflows/windows.yml) rozbalte do samostatné složky. Prototyp je nepodepsaný a vyžaduje nainstalovaný sdílený [Windows App Runtime](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) pro x64. Použitá verze [Reactoru](https://docs.rs/windows-reactor/0.101.0/windows_reactor/) cílí na 2.6.4. Runtime není přibalený. Na spravovaném počítači dodržujte pravidla organizace pro spouštění aplikací.
-
-Spusťte `petr-mail-demo.exe` nebo zvolte jazyk v PowerShellu.
-
-```powershell
-.\petr-mail-demo.exe --lang cs
-.\petr-mail-demo.exe --lang en
-.\petr-mail-demo.exe --lang=auto
-```
-
-Bez parametru rozhoduje první preferovaný jazyk rozhraní Windows. Čeština včetně `cs-CZ` nastaví české rozhraní. Všechny ostatní jazyky i nedostupná předvolba vedou k angličtině. Parametr platí pouze pro jedno spuštění. Zprávy a názvy schůzek se nepřekládají.
+[Spuštění a ověření na PC](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/WINDOWS-TEST.md) · [Přihlášení](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/SIGNIN.md) · [Testy čtečky](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/TESTING.md)
 
 ## Co lze vyzkoušet
 
-- Pracovní a osobní schránku přepnete vedle titulku. První má 10 000 zpráv a druhá tři. Zpráva se otevře teprve výběrem.
-- Vyhledejte `HTML` nebo použijte `--fixture 1` až `--fixture 7`. Návod a očekávané chování najdete v [testech čtečky](docs/TESTING.md).
-- Zkuste hledání, řazení, filtr nepřečtených, složky, adresy odesílatelů a motiv. Po zúžení okna na 680 DIP se seznam a otevřená zpráva střídají.
-- Otevřete „Porada ve čtvrtek“, odpovězte a přepněte účet. Vraťte se k rozepsané odpovědi. Druhá pracovní zpráva má odlišné Reply-To.
-- Tlačítka pro odeslání a hlášení spamu pracují pouze v paměti. Po ukončení zmizí koncepty i ostatní změny. Do ukázky nevkládejte skutečnou poštu ani důvěrné údaje.
-- Kalendář ukazuje sedm dní včetně dneška v Agendě nebo týdenní mřížce. Kliknutím otevřete podrobnosti.
+- Připojte vyhrazený testovací účet Outlook.com. Po ověření primární adresy se načte nejvýše 50 nejnovějších zpráv v Doručené poště a sedm místních dní hlavního kalendáře včetně dneška.
+- V seznamu lze řadit, filtrovat nepřečtené a vyhledávat v načtených hlavičkách. Tělo se vyžádá až po otevření zprávy. Otevření ponechá stav přečtení beze změny. Tlačítko Obnovit načte data znovu.
+- Kalendář má agendu, týdenní zobrazení a detail události. Žádné pozvánky se nepřijímají ani nevytvářejí.
+- Odpojit odstraní data z rozhraní a ukončí relaci klienta. Při dalším spuštění se vybírá účet znovu. Přihlášení v prohlížeči a souhlas udělený v Microsoftu mohou zůstat platné.
+
+## Omezení testovacího sestavení
+
+Používejte pouze testovací schránku s umělými daty. Balíček je nepodepsaný. Podporuje jednu relaci pro čtení a ukládá data pouze do paměti. Chybí zápis, odesílání, skutečné hlášení spamu, práce s přílohami, ukládání offline a správa schůzek. Přepnutí účtu a simulované změny lze zkoušet jen na vzorech.
+
+Graph poskytuje klientu prostý text. Živý přenos proto neověřuje vzhled HTML ani úplnou detekci skrytého obsahu B12–B15. Původní styly, přílohy ani vzdálené obrázky se neotevírají. Vstupy z pošty a kalendáře vždy považujte za nedůvěryhodné. Velké či nepodporované odpovědi klient odmítne. Při chybě kalendáře se zobrazí důvod místo prázdného týdne.
+
+## Spuštění
+
+Rozbalte artefakt **petr-mail-win11-x64** z [GitHub Actions](https://github.com/robot1petra/petruv-mail-klient/actions/workflows/windows.yml). Součástí je návod WINDOWS-TEST.md. Je potřeba [Windows App Runtime x64 řady 2](https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads) alespoň 2.6.4. Na testovacím počítači pro spuštění nepotřebujete Rust.
+
+```powershell
+.\petr-mail.exe
+.\petr-mail.exe --lang cs
+.\petr-mail.exe --lang en
+.\petr-mail.exe --self-test
+.\petr-mail.exe --fixture 2 --width 465
+```
+
+Bez parametru nebo při `--lang auto` se použije čeština, pokud je první jazyk rozhraní Windows čeština. V ostatních případech se použije angličtina. Jazyk zpráv zůstane beze změny. Parametry `--fixture 1` až `--fixture 7` a `--self-test` vylučují síťové přihlášení a nelze je kombinovat.
 
 ## Sestavení ze zdrojů
 
-Předpokladem je rustup pro x64 MSVC, sestavovací nástroje Visual Studio pro C++ a Windows SDK. Rust a přímé závislosti mají pevné verze, celý strom je v `Cargo.lock`. Cílem je výhradně `x86_64-pc-windows-msvc`.
+Předpokladem je rustup pro x64 MSVC, sestavovací nástroje Visual Studio pro C++ a Windows SDK. Rust a přímé závislosti mají pevné verze, celý strom je v `Cargo.lock`.
 
 ```powershell
-cargo test --locked --all-features
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo run --locked --release --features demo --bin petr-mail-demo -- --lang cs
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --target x86_64-pc-windows-msvc --release
+.\scripts\Test-Mail.ps1 -Exe .\target\x86_64-pc-windows-msvc\release\petr-mail.exe
 ```
 
-Volba `demo` sestaví pouze ukázku. Volba `graph` zpřístupní oddělené knihovní moduly pro budoucí přihlášení a čtení. Testy používají fiktivní data, simulovanou odpověď tokenové služby a lokální loopback. Do rozhraní není připojená žádná živá služba. Podrobnosti jsou v [plánu ověření](docs/TESTING.md) a [poznámkách k budoucímu pilotu](docs/SIGNIN.md).
-
-## Hranice první iterace
-
-Ukázka neumí synchronizovat účty, skutečně odesílat, hlásit spam Microsoftu, číst soubory příloh, přijímat živé HTML, používat šifrovanou offline kopii ani měnit schůzky. Běžná ukázková pošta používá prostý text. Sedm zabudovaných HTML zpráv má nativní čtečku s omezeným formátováním. Příloha je v testovací zprávě pouze popsaná. Režim týdne zatím neobsahuje úpravy, RSVP, Teams ani opakování. Přístupnost, vzhled a chování v reálném okně je nutné ověřit na Windows 11 před přijetím grafické knihovny pro distribuci.
+[Design](DESIGN.md) · [PRD](PRD-Posta-a-kalendar-M365.md) · [Požadavky na GUI](PRD-navrh-GUI-Windows.md)

@@ -75,11 +75,7 @@ pub fn fetch_for(
     Ok((snapshot, issue))
 }
 
-fn calendar_page(
-    client: &Client,
-    token: &str,
-    today: NaiveDate,
-) -> Result<Vec<Event>, GraphError> {
+fn calendar_page(client: &Client, token: &str, today: NaiveDate) -> Result<Vec<Event>, GraphError> {
     let page: Page<EventRow> = get(
         client,
         token,
@@ -544,13 +540,22 @@ mod tests {
             "id": "123", "mail": null, "userPrincipalName": "box@example.test"
         }))
         .unwrap();
-        assert_eq!(profile.verify("BOX@example.test").unwrap(), "box@example.test");
-        assert_eq!(profile.verify("other@example.test"), Err(GraphError::WrongAccount));
+        assert_eq!(
+            profile.verify("BOX@example.test").unwrap(),
+            "box@example.test"
+        );
+        assert_eq!(
+            profile.verify("other@example.test"),
+            Err(GraphError::WrongAccount)
+        );
         let other = Profile {
             mail: Some("other@example.test".into()),
             ..profile
         };
-        assert_eq!(other.verify("box@example.test"), Err(GraphError::WrongAccount));
+        assert_eq!(
+            other.verify("box@example.test"),
+            Err(GraphError::WrongAccount)
+        );
     }
 
     #[test]

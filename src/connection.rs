@@ -1,8 +1,8 @@
 //! Single-session read access. Only the explicit self-test uses local data.
-use chrono::{Duration, Local};
 use crate::auth::{self, AuthError};
 use crate::graph::{self, Event, GraphError, Message, Snapshot};
 use crate::options::Options;
+use chrono::{Duration, Local};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -15,7 +15,9 @@ pub fn valid_address(value: &str) -> bool {
     };
     !name.is_empty()
         && name.len() <= 64
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
         && domain.eq_ignore_ascii_case("outlook.com")
 }
 
@@ -64,7 +66,8 @@ impl Account {
         match &self.source {
             Source::Local => Ok(Self::fixture()),
             Source::Graph(token) => {
-                let updated = Self::read(token.clone(), &self.data.address).map_err(Failure::Read)?;
+                let updated =
+                    Self::read(token.clone(), &self.data.address).map_err(Failure::Read)?;
                 if updated.data.id != self.data.id {
                     return Err(Failure::Read(GraphError::WrongAccount));
                 }
@@ -74,7 +77,11 @@ impl Account {
     }
 
     pub fn body(&self, index: usize) -> Result<String, GraphError> {
-        let row = self.data.messages.get(index).ok_or(GraphError::InvalidData)?;
+        let row = self
+            .data
+            .messages
+            .get(index)
+            .ok_or(GraphError::InvalidData)?;
         match &self.source {
             Source::Local => Ok("Pilot · 123\nPlain text only. <b>Test</b>".into()),
             Source::Graph(token) => graph::body(token, &row.id),

@@ -191,7 +191,11 @@ impl Client {
             } else {
                 l.pick("Žádné výsledky.", "No results.")
             })
-            .automation_id(if a.items.is_empty() { "PilotEmpty" } else { "NoMatches" })
+            .automation_id(if a.items.is_empty() {
+                "PilotEmpty"
+            } else {
+                "NoMatches"
+            })
             .margin(16.)
             .into()
         } else {
@@ -257,9 +261,15 @@ impl Client {
                         .horizontal_alignment(HorizontalAlignment::Center),
                     TextBlock::new()
                         .text(if a.read_only {
-                            l.pick("Otevření nezmění stav přečtení.", "Opening a message keeps its read status.")
+                            l.pick(
+                                "Otevření nezmění stav přečtení.",
+                                "Opening a message keeps its read status.",
+                            )
                         } else {
-                            l.pick("Zde si ji můžete přečíst a odpovědět na ni.", "Read and reply to it here.")
+                            l.pick(
+                                "Zde si ji můžete přečíst a odpovědět na ni.",
+                                "Read and reply to it here.",
+                            )
                         })
                         .text_wrapping(TextWrapping::Wrap)
                         .horizontal_alignment(HorizontalAlignment::Center),
@@ -293,64 +303,66 @@ impl Client {
         );
         let read_only = self.session.active().read_only;
         let bar = if read_only {
-            hbox(8.).children((back, inline(l.pick("Prostý text", "Plain text")))).into()
-        } else {
-        let mut tools = vec![
-            tool(Symbol::MailReply, reply, width >= 357.)
-                .on_click(self.act(cx, Action::Reply(i)))
-                .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
-                    AcceleratorKey::R,
-                    AcceleratorModifiers::Control,
-                    self.act(cx, Action::Reply(i)),
-                )]))
-                .tooltip(reply),
-        ];
-        if matches!(
-            item.folder,
-            Folder::Junk | Folder::Archive | Folder::Deleted
-        ) {
-            tools.push(labeled(
-                Symbol::MoveToFolder,
-                l.pick("Do Doručené", "Move to Inbox"),
-                false,
-                self.act(cx, Action::Move(i, Folder::Inbox)),
-            ));
-        } else {
-            tools.push(labeled(
-                Symbol::Folder,
-                l.pick("Archivovat", "Archive"),
-                false,
-                self.act(cx, Action::Move(i, Folder::Archive)),
-            ));
-        }
-        if item.folder != Folder::Deleted {
-            tools.push(labeled(
-                Symbol::Delete,
-                l.pick("Odstranit", "Delete"),
-                false,
-                self.act(cx, Action::Move(i, Folder::Deleted)),
-            ));
-        }
-        if matches!(item.folder, Folder::Inbox | Folder::Archive) {
-            tools.push(labeled(
-                Symbol::ReportHacked,
-                l.pick("Nahlásit spam", "Report spam"),
-                width >= 495.,
-                self.act(cx, Action::Report(i)),
-            ));
-        }
-        if single {
-            tools.insert(0, back);
-            hbox(6.).children(tools).into()
-        } else {
-            Grid::new()
-                .columns([G::STAR, G::Auto])
-                .children((
-                    hbox(6.).children(tools),
-                    Border::new().grid_column(1).content(back),
-                ))
+            hbox(8.)
+                .children((back, inline(l.pick("Prostý text", "Plain text"))))
                 .into()
-        }
+        } else {
+            let mut tools = vec![
+                tool(Symbol::MailReply, reply, width >= 357.)
+                    .on_click(self.act(cx, Action::Reply(i)))
+                    .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
+                        AcceleratorKey::R,
+                        AcceleratorModifiers::Control,
+                        self.act(cx, Action::Reply(i)),
+                    )]))
+                    .tooltip(reply),
+            ];
+            if matches!(
+                item.folder,
+                Folder::Junk | Folder::Archive | Folder::Deleted
+            ) {
+                tools.push(labeled(
+                    Symbol::MoveToFolder,
+                    l.pick("Do Doručené", "Move to Inbox"),
+                    false,
+                    self.act(cx, Action::Move(i, Folder::Inbox)),
+                ));
+            } else {
+                tools.push(labeled(
+                    Symbol::Folder,
+                    l.pick("Archivovat", "Archive"),
+                    false,
+                    self.act(cx, Action::Move(i, Folder::Archive)),
+                ));
+            }
+            if item.folder != Folder::Deleted {
+                tools.push(labeled(
+                    Symbol::Delete,
+                    l.pick("Odstranit", "Delete"),
+                    false,
+                    self.act(cx, Action::Move(i, Folder::Deleted)),
+                ));
+            }
+            if matches!(item.folder, Folder::Inbox | Folder::Archive) {
+                tools.push(labeled(
+                    Symbol::ReportHacked,
+                    l.pick("Nahlásit spam", "Report spam"),
+                    width >= 495.,
+                    self.act(cx, Action::Report(i)),
+                ));
+            }
+            if single {
+                tools.insert(0, back);
+                hbox(6.).children(tools).into()
+            } else {
+                Grid::new()
+                    .columns([G::STAR, G::Auto])
+                    .children((
+                        hbox(6.).children(tools),
+                        Border::new().grid_column(1).content(back),
+                    ))
+                    .into()
+            }
         };
         let mut pieces: Vec<View> = vec![
             text(subject(item, l))
@@ -378,7 +390,11 @@ impl Client {
                 "{}  {}\n{}  {}",
                 l.pick("Od", "From"),
                 m.from,
-                if read_only { l.pick("Schránka", "Mailbox") } else { l.pick("Komu", "To") },
+                if read_only {
+                    l.pick("Schránka", "Mailbox")
+                } else {
+                    l.pick("Komu", "To")
+                },
                 item.to
             ))
             .into(),
@@ -410,7 +426,13 @@ impl Client {
                 } else {
                     &item.body
                 };
-                pieces.push(text(body).automation_id("PilotBody").font_size(14.).line_height(22.).into());
+                pieces.push(
+                    text(body)
+                        .automation_id("PilotBody")
+                        .font_size(14.)
+                        .line_height(22.)
+                        .into(),
+                );
             }
         } else {
             pieces.push(text(&item.body).font_size(14.).line_height(22.).into());
@@ -419,18 +441,18 @@ impl Client {
             pieces.push(text(&item.quote).font_size(13.).into());
         }
         if !read_only {
-        pieces.push(
-            hbox(8.)
-                .children((
-                    Button::new()
-                        .content(reply)
-                        .on_click(self.act(cx, Action::Reply(i))),
-                    Button::new()
-                        .content(l.pick("Přeposlat", "Forward"))
-                        .on_click(self.act(cx, Action::Forward(i))),
-                ))
-                .into(),
-        );
+            pieces.push(
+                hbox(8.)
+                    .children((
+                        Button::new()
+                            .content(reply)
+                            .on_click(self.act(cx, Action::Reply(i))),
+                        Button::new()
+                            .content(l.pick("Přeposlat", "Forward"))
+                            .on_click(self.act(cx, Action::Forward(i))),
+                    ))
+                    .into(),
+            );
         }
         let content = StackPanel::new()
             .spacing(16.)

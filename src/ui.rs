@@ -220,7 +220,11 @@ impl Component for Client {
             .map(|n| format!(" · HTML {}", n + 1))
             .unwrap_or_default();
         if options.fixture.is_some() {
-            cx.window_title(format!("{} · {} · Demo{suffix}", name, self.session.active().address));
+            cx.window_title(format!(
+                "{} · {} · Demo{suffix}",
+                name,
+                self.session.active().address
+            ));
         } else {
             cx.window_title(name);
         }
@@ -260,11 +264,17 @@ impl Component for Client {
             None
         });
         let mut rows = if a.read_only {
-            vec![self.read_header(cx, options.offline_test), self.read_commands(cx)]
+            vec![
+                self.read_header(cx, options.offline_test),
+                self.read_commands(cx),
+            ]
         } else {
             vec![self.header(cx), self.commands(cx)]
         };
-        if !self.calendar && a.selected.is_none() && (layout.nav == 0. || (a.read_only && self.width <= 840.)) {
+        if !self.calendar
+            && a.selected.is_none()
+            && (layout.nav == 0. || (a.read_only && self.width <= 840.))
+        {
             rows.push(
                 Border::new()
                     .grid_row(2)
@@ -301,20 +311,20 @@ impl Component for Client {
             if a.read_only {
                 panel.into()
             } else {
-            Grid::new()
-                .columns([G::Pixel(layout.nav), G::STAR])
-                .children((
-                    self.folders(cx, layout.nav),
-                    Border::new()
-                        .grid_column(1)
-                        .margin(Thickness::new(0., 0., 8., 0.))
-                        .corner_radius(8.)
-                        .border_brush(ThemeBrush::CardStroke)
-                        .border_thickness(1.)
-                        .background(ThemeBrush::CardBackground)
-                        .content(panel),
-                ))
-                .into()
+                Grid::new()
+                    .columns([G::Pixel(layout.nav), G::STAR])
+                    .children((
+                        self.folders(cx, layout.nav),
+                        Border::new()
+                            .grid_column(1)
+                            .margin(Thickness::new(0., 0., 8., 0.))
+                            .corner_radius(8.)
+                            .border_brush(ThemeBrush::CardStroke)
+                            .border_thickness(1.)
+                            .background(ThemeBrush::CardBackground)
+                            .content(panel),
+                    ))
+                    .into()
             }
         };
         rows.push(
@@ -323,7 +333,11 @@ impl Component for Client {
                 .keyed_children([keyed(self.session.epoch, work)])
                 .into(),
         );
-        rows.push(if a.read_only { self.read_status() } else { self.status(cx) });
+        rows.push(if a.read_only {
+            self.read_status()
+        } else {
+            self.status(cx)
+        });
         let root = Grid::new()
             .rows([G::Auto, G::Auto, G::Auto, G::STAR, G::Auto])
             .children(rows);
@@ -371,7 +385,8 @@ impl Client {
 
     fn search(&self, cx: &Ctx) -> TextBox {
         let label = if self.session.active().read_only {
-            self.lang.pick("Hledat v načtených hlavičkách", "Search loaded headers")
+            self.lang
+                .pick("Hledat v načtených hlavičkách", "Search loaded headers")
         } else {
             self.lang.pick("Hledat v účtu", "Search this account")
         };
