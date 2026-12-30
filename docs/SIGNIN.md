@@ -14,6 +14,7 @@ Registrace je navržená pro osobní a organizační účty. Tento první test v
 
 | Delegované oprávnění | Co může aplikace číst |
 | --- | --- |
+| `offline_access` | Obnova relace při dalším spuštění, pouze při volbě zapamatovat. |
 | `User.Read` | Profil přihlášeného uživatele |
 | `Mail.Read` | Poštu v jeho schránce včetně obsahu zpráv a příloh |
 | `Calendars.Read` | Události v jeho kalendářích |
@@ -24,7 +25,11 @@ Registrace je navržená pro osobní a organizační účty. Tento první test v
 
 Klient vyžaduje autorizační kód přes Microsoft identity platform v2 (`common`), kontroluje jednorázový `state` a používá PKCE S256. Po dobu nejvýše tří minut čeká na návrat prohlížeče na náhodném portu rozhraní `127.0.0.1`. Následující výměna kódu za token má limit 25 sekund. Při zavření karty bez návratu se čekání ukončí po vypršení limitu.
 
-Tato verze získává přístupový token pouze pro aktuální relaci v paměti. Nežádá o `offline_access` ani o ID token. Po skončení platnosti přístupu se znovu přihlaste. Zavření aplikace neodhlašuje účet v prohlížeči ani neruší dříve udělený souhlas. Pilot nepoužívá WAM. Organizace, která vyžaduje konkrétního zprostředkovatele přihlášení, může přístup zamítnout.
+**Přihlásit a zapamatovat** žádá také o `offline_access`. Adresu a obnovovací token po ověření účtu uchovává Správce pověření Windows v místním profilu pod názvem PetrMail s ID aplikace. Používejte jen na vlastním profilu. Programy spuštěné pod týmž uživatelem mohou mít k pověření přístup. Heslo zůstává u Microsoftu. Přístupový token a obsah pošty zůstávají v paměti.
+
+Zavřete okno křížkem. Při dalším spuštění klient zkusí obnovu bez prohlížeče, ověří adresu a uloží případný nový obnovovací token. Při chybě připojení zkuste aplikaci spustit znovu. Pokud Microsoft souhlas odvolá nebo vyžádá další ověření, přihlaste se znovu. Při chybě obnovy lze zvolit **Zapomenout přihlášení**.
+
+**Přihlásit jen jednou** nežádá o dlouhodobý přístup. **Odpojit** odstraní místní pověření. Při selhání odstranění zkontrolujte položku PetrMail ve Správci pověření Windows. Odpojení neruší souhlas u Microsoftu ani přihlášení v prohlížeči. Testy `--self-test` a `--fixture` uložený účet nepoužívají.
 
 ## Při potížích
 

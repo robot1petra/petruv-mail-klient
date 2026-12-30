@@ -11,12 +11,14 @@ pub(super) struct Connection {
     pub task: Option<ComponentTask>,
     pub error: Option<Failure>,
     pub refreshed: bool,
+    pub restoring: bool,
 }
 
 #[derive(Clone)]
 pub enum Request {
     Address(String),
-    Connect,
+    Connect(bool),
+    Restored(Result<Option<Account>, Failure>),
     Disconnect,
     Refresh,
     Connected(Result<Account, Failure>, bool),
@@ -26,6 +28,10 @@ pub enum Request {
 pub(super) fn explain(error: Failure, l: Language) -> &'static str {
     use Failure::{Address, Login, Read};
     match error {
+        Failure::Storage => l.pick(
+            "Správce pověření Windows není dostupný nebo nelze uložit přihlášení. Zkuste jednorázový přístup.",
+            "Could not access saved sign-in in Windows Credential Manager. Try signing in just once.",
+        ),
         Address => l.pick(
             "Zadejte testovací adresu @outlook.com.",
             "Enter the test @outlook.com address.",
@@ -87,6 +93,20 @@ impl Client {
         use Request::*;
         let options = *cx.input();
         let link = &mut self.connection;
+        let req = match req {
+            Restored(result) if link.restoring => {
+                link.restoring = false;
+                match result {
+                    Ok(None) => {
+                        link.task = None;
+                        return;
+                    }
+                    Ok(Some(account)) => Connected(Ok(account), false),
+                    Err(error) => Connected(Err(error), false),
+                }
+            }
+            other => other,
+        };
         match req {
             Connected(result, refreshed) if link.task.is_some() => {
                 link.task = None;
@@ -118,14 +138,17 @@ impl Client {
                 link.address = address;
                 link.error = None;
             }
-            Connect if link.account.is_none() => {
+            Connect(remember) if link.account.is_none() => {
                 let address = link.address.trim().to_owned();
                 if !options.offline_test && !crate::connection::valid_address(&address) {
                     link.error = Some(Failure::Address);
                     return;
                 }
                 link.task = Some(cx.spawn_background(move |_| {
-                    Command::Network(Connected(Account::connect(options, &address), false))
+                    Command::Network(Connected(
+                        Account::connect(options, &address, remember),
+                        false,
+                    ))
                 }));
             }
             Refresh => {
@@ -136,7 +159,14 @@ impl Client {
                     }));
                 }
             }
-            Disconnect => self.disconnect(None),
+            Disconnect => {
+                let error = if options.offline_test {
+                    None
+                } else {
+                    crate::credentials::forget().err()
+                };
+                self.disconnect(error);
+            }
             _ => {}
         }
     }
@@ -160,7 +190,9 @@ impl Client {
                 .into(),
         ];
         if self.connection.task.is_some() {
-            let status = if self.connection.account.is_some() || offline {
+            let status = if self.connection.restoring {
+                l.pick("Obnovuji přihlášení…", "Restoring sign-in…")
+            } else if self.connection.account.is_some() || offline {
                 l.pick("Načítám…", "Loading…")
             } else {
                 l.pick(
@@ -189,7 +221,14 @@ impl Client {
                         }))
                         .into(),
                 );
-                l.pick("Přihlásit přes Microsoft", "Sign in with Microsoft")
+                items.push(
+                    text(l.pick(
+                        "Uložené přihlášení platí pro tento účet Windows. Odpojit ho odstraní.",
+                        "Saved sign-in applies to this Windows user. Disconnect removes it.",
+                    ))
+                    .into(),
+                );
+                l.pick("Přihlásit a zapamatovat", "Sign in and remember me")
             };
             if let Some(error) = self.connection.error {
                 items.push(text(explain(error, l)).automation_id("PilotError").into());
@@ -199,9 +238,25 @@ impl Client {
                     .content(label)
                     .automation_id("PilotSignIn")
                     .style(ButtonStyle::Accent)
-                    .on_click(cx.message(Command::Network(Request::Connect)))
+                    .on_click(cx.message(Command::Network(Request::Connect(!offline))))
                     .into(),
             );
+            if !offline {
+                items.push(
+                    Button::new()
+                        .content(l.pick("Přihlásit jen jednou", "Sign in just once"))
+                        .on_click(cx.message(Command::Network(Request::Connect(false))))
+                        .into(),
+                );
+                if self.connection.error.is_some() {
+                    items.push(
+                        Button::new()
+                            .content(l.pick("Zapomenout přihlášení", "Forget saved sign-in"))
+                            .on_click(cx.message(Command::Network(Request::Disconnect)))
+                            .into(),
+                    );
+                }
+            }
         }
         let card = Border::new()
             .max_width(500.)

@@ -26,8 +26,8 @@ $app = Start-Process -FilePath .\petr-mail.exe -PassThru
 $app.Id
 ```
 
-1. V klientu zadejte primární adresu vyhrazené testovací schránky Outlook.com. Stiskněte **Přihlásit přes Microsoft**.
-2. V systémovém prohlížeči na stejném počítači vyberte odpovídající účet. Přihlášení, MFA a souhlas proveďte osobně. Očekávejte pouze čtení profilu, pošty a kalendáře. Při neočekávaném požadavku na zápis nebo odesílání nepokračujte. Nikomu nepředávejte kód, token ani adresu po návratu z přihlášení.
+1. V klientu zadejte primární adresu vyhrazené testovací schránky Outlook.com. Stiskněte **Přihlásit a zapamatovat**. Pro test bez uložení použijte **Přihlásit jen jednou**.
+2. V systémovém prohlížeči na stejném počítači vyberte odpovídající účet. Přihlášení, MFA a souhlas proveďte osobně. Očekávejte pouze čtení profilu, pošty a kalendáře. Při zapamatování očekávejte také zachování přístupu (`offline_access`). Při neočekávaném požadavku na zápis nebo odesílání nepokračujte. Nikomu nepředávejte kód, token ani adresu po návratu z přihlášení.
 3. Po návratu na localhost zavřete kartu a ověřte zobrazený účet v klientu. Ponechte Doručenou bez hledání a filtrů. Okno ponechte aktivní a viditelné, nejlépe maximalizované. Přihlášení má limit tři minuty.
 4. Ve stejném PowerShellu spusťte test přihlášeného procesu.
 
@@ -35,7 +35,7 @@ $app.Id
 .\Test-Mail.ps1 -Live -ProcessId $app.Id
 ```
 
-Test pracuje přes Windows UI Automation jen s ověřeným procesem. Otevře první zprávu, přepne do kalendáře, přepne týden a agendu, poté se vrátí do pošty a obnoví seznam. Při prázdné schránce označí kontrolu těla jako SKIP. Zobrazení prvků samo neprokazuje správnost skutečného obsahu. Ručně porovnejte očekávaný text, časy schůzek a stav nepřečtené zprávy s Outlookem. Nakonec zvolte **Odpojit**. Přihlášení v prohlížeči zůstává samostatné.
+Test pracuje přes Windows UI Automation jen s ověřeným procesem. Otevře první zprávu, přepne do kalendáře, přepne týden a agendu, poté se vrátí do pošty a obnoví seznam. Při prázdné schránce označí kontrolu těla jako SKIP. Zobrazení prvků samo neprokazuje správnost skutečného obsahu. Ručně porovnejte očekávaný text, časy schůzek a stav nepřečtené zprávy s Outlookem. Při testu zapamatování zavřete okno křížkem, spusťte klienta znovu a ověřte návrat do správné schránky bez prohlížeče. Zjistěte nové PID. Nakonec zvolte **Odpojit** a ověřte, že při dalším spuštění se zobrazí přihlášení. Přihlášení v prohlížeči zůstává samostatné.
 
 ## Zadání pro místní Codex
 

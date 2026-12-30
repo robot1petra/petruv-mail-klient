@@ -121,14 +121,23 @@ type Ctx = ViewContext<Client>;
 impl Component for Client {
     type Input = Options;
     type Message = Command;
-    fn create(options: &Options, _: &ComponentContext<Self>) -> Self {
+    fn create(options: &Options, cx: &ComponentContext<Self>) -> Self {
         let mut session = Session::default();
         if let Some(n) = options.fixture {
             session = Session::localized(options.lang);
             session.dispatch(0, Action::Open(n + 3));
         }
+        let mut connection = connected::Connection::default();
+        if options.fixture.is_none() && !options.offline_test {
+            connection.restoring = true;
+            connection.task = Some(cx.spawn_background(|_| {
+                Command::Network(connected::Request::Restored(
+                    crate::connection::Account::restore(),
+                ))
+            }));
+        }
         Self {
-            connection: connected::Connection::default(),
+            connection,
             lang: options.lang,
             logo: false,
             session,

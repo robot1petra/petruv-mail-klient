@@ -1,4 +1,4 @@
-//! Single-session read access. Only the explicit self-test uses local data.
+//! Read-only read access. Only the explicit self-test uses local data.
 use crate::auth::{self, AuthError};
 use crate::graph::{self, Event, GraphError, Message, Snapshot};
 use crate::options::Options;
@@ -26,6 +26,7 @@ pub enum Failure {
     Login(AuthError),
     Read(GraphError),
     Address,
+    Storage,
 }
 
 #[derive(Clone)]
@@ -42,15 +43,35 @@ pub struct Account {
 }
 
 impl Account {
-    pub fn connect(options: Options, address: &str) -> Result<Self, Failure> {
+    pub fn connect(options: Options, address: &str, remember: bool) -> Result<Self, Failure> {
         if options.offline_test {
             return Ok(Self::fixture());
         }
         if !valid_address(address) {
             return Err(Failure::Address);
         }
-        let token = auth::sign_in(CLIENT_ID).map_err(Failure::Login)?;
-        Self::read(Arc::new(token), address).map_err(Failure::Read)
+        let grant = auth::sign_in(CLIENT_ID, remember).map_err(Failure::Login)?;
+        let account = Self::read(Arc::new(grant.access), address).map_err(Failure::Read)?;
+        #[cfg(windows)]
+        if remember {
+            let refresh = grant.refresh.ok_or(Failure::Storage)?;
+            crate::credentials::save(address, &refresh)?;
+        }
+        Ok(account)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn restore() -> Result<Option<Self>, Failure> {
+        let Some((address, saved)) = crate::credentials::load()? else {
+            return Ok(None);
+        };
+        let grant = auth::renew(&saved).map_err(Failure::Login)?;
+        // Graph verifies the stored address before fetching mail or calendar data.
+        let account = Self::read(Arc::new(grant.access), &address).map_err(Failure::Read)?;
+        if let Some(rotated) = grant.refresh {
+            crate::credentials::save(&address, &rotated)?;
+        }
+        Ok(Some(account))
     }
 
     fn read(token: Arc<Zeroizing<String>>, expected: &str) -> Result<Self, GraphError> {
@@ -134,7 +155,7 @@ mod tests {
         let args = ["--self-test".into(), "--lang=cs".into()];
         let options = Options::parse(&args, Language::En).unwrap();
         assert_eq!(options.lang, Language::Cs);
-        let account = Account::connect(options, "").unwrap();
+        let account = Account::connect(options, "", true).unwrap();
         let refreshed = account.refresh().unwrap();
         assert!(refreshed.calendar_issue.is_none());
         assert_eq!(refreshed.data.events.len(), 1);
@@ -150,7 +171,10 @@ mod tests {
         assert!(valid_address("EXAMPLE@Outlook.com"));
         let options = Options::parse(&[], Language::En).unwrap();
         for a in ["", "a@b", "a@b@outlook.com", "a@outlook.com.invalid"] {
-            assert_eq!(Account::connect(options, a).err(), Some(Failure::Address));
+            assert_eq!(
+                Account::connect(options, a, false).err(),
+                Some(Failure::Address)
+            );
         }
     }
 }
