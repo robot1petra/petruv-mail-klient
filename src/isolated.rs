@@ -16,7 +16,12 @@ use windows_sys::Win32::{
         FreeSid, GetTokenInformation, Isolation::DeriveAppContainerSidFromAppContainerName,
         SECURITY_CAPABILITIES, TOKEN_QUERY, TokenIsAppContainer,
     },
-    System::{JobObjects::*, Pipes::CreatePipe, Threading::*},
+    System::{
+        Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+        JobObjects::*,
+        Pipes::CreatePipe,
+        Threading::*,
+    },
 };
 
 const LIMIT: usize = 5 * 1024 * 1024;
@@ -77,8 +82,22 @@ pub fn worker() -> bool {
         return false;
     }
     std::panic::set_hook(Box::new(|_| {}));
+    // Windows GUI applications may not have Rust console streams. Use only the inherited pipes.
+    // SAFETY: this dedicated worker owns these distinct handles until it exits.
+    let (reader, mut writer) = unsafe {
+        let r = GetStdHandle(STD_INPUT_HANDLE);
+        let w = GetStdHandle(STD_OUTPUT_HANDLE);
+        if r == w
+            || [r, w]
+                .iter()
+                .any(|h| h.is_null() || *h == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE)
+        {
+            return false;
+        }
+        (File::from_raw_handle(r), File::from_raw_handle(w))
+    };
     let mut data = Vec::new();
-    if std::io::stdin()
+    if reader
         .take((LIMIT + 2) as u64)
         .read_to_end(&mut data)
         .is_err()
@@ -103,10 +122,21 @@ pub fn worker() -> bool {
     let Ok(output) = serde_json::to_vec(&blocks) else {
         return false;
     };
-    output.len() <= LIMIT && std::io::stdout().write_all(&output).is_ok()
+    output.len() <= LIMIT && writer.write_all(&output).is_ok()
 }
 
 pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
+    project(input, lang, &mut 0)
+}
+pub fn probe() -> i32 {
+    let mut stage = 10;
+    if project("<h1>Reader</h1>".to_owned(), Language::En, &mut stage).is_some() {
+        0
+    } else {
+        stage
+    }
+}
+fn project(input: String, lang: Language, stage: &mut i32) -> Option<Vec<Block>> {
     if input.is_empty() || input.len() > LIMIT {
         return None;
     }
@@ -154,6 +184,7 @@ pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
         {
             return None;
         }
+        *stage = 11;
         let mut sid = null_mut();
         if DeriveAppContainerSidFromAppContainerName(
             windows_sys::w!("PetrMail.IsolatedReader.v1"),
@@ -167,6 +198,7 @@ pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
             AppContainerSid: sid.0,
             ..Default::default()
         };
+        *stage = 12;
         let mut bytes = 0;
         InitializeProcThreadAttributeList(null_mut(), 3, 0, &mut bytes);
         if bytes == 0 {
@@ -195,6 +227,7 @@ pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
                 size_of::<HANDLE>(),
             ),
         ] {
+            *stage += 1;
             if UpdateProcThreadAttribute(ptr, 0, attr as usize, value, size, null_mut(), null())
                 == 0
             {
@@ -226,11 +259,13 @@ pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
             &mut info,
         ) == 0
         {
+            *stage = 1000 + std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
             return None;
         }
         drop(OwnedHandle::from_raw_handle(info.hThread));
         (job, OwnedHandle::from_raw_handle(info.hProcess))
     };
+    *stage = 16;
     drop((child_in, child_out));
     let io = std::thread::Builder::new()
         .spawn(move || {
@@ -254,8 +289,11 @@ pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
     };
     drop(job);
     if !ok {
+        *stage = if code == 1 { 17 } else { code as i32 };
         return None;
     }
+    *stage = 18;
     let mut blocks: Vec<Block> = serde_json::from_slice(&io.join().ok()??).ok()?;
+    *stage = 19;
     html::validate(&mut blocks).then_some(blocks)
 }

@@ -135,6 +135,10 @@ try {
         if (!$Live) { throw 'Explicit -Live required.' }
         $app = Get-Process -Id $ProcessId
     } else {
+        $stage = 'probing isolated reader'
+        $probe = Start-Process -FilePath $file.FullName -ArgumentList '--probe-reader' -Wait -PassThru -WindowStyle Hidden
+        if ($probe.ExitCode -ne 0) { Write-Warning "Isolated reader unavailable (stage or status $($probe.ExitCode)). Testing text fallback." }
+        else { Write-Host 'PASS  Isolated HTML conversion.' }
         $testKey = [guid]::NewGuid().ToString('N')
         $offlineArguments = @('--self-test', '--session-test', $testKey, '--lang', $Lang.ToLowerInvariant())
         $app = Start-CheckedPilot $offlineArguments

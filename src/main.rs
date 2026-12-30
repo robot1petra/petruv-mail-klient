@@ -12,6 +12,9 @@ fn main() -> std::process::ExitCode {
             ExitCode::FAILURE
         };
     }
+    if args == ["--probe-reader"] {
+        std::process::exit(petr_mail::isolated::probe())
+    }
     let system = Language::system();
     let Some(options) = Options::parse(&args, system) else {
         alert(system.pick(

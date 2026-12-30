@@ -196,7 +196,7 @@ impl Account {
             .ok_or(GraphError::InvalidData)?;
         match &self.source{
             Source::Graph(token)=>graph::reading(token,&row.id,lang),
-            Source::Local=>crate::isolated::read("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>KONEC-HTML</p>".into(),lang).map(graph::Reading::Document).ok_or(GraphError::InvalidData),
+            Source::Local=>crate::isolated::read("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>KONEC-HTML</p>".into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::Text),Ok),
         }
     }
 

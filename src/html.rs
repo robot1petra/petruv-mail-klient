@@ -787,7 +787,19 @@ mod tests {
                 .count(),
             1
         );
-        assert!(!doc.iter().any(|b| matches!(b, Block::Table { .. })));
+        assert_eq!(
+            doc.iter()
+                .filter(|b| matches!(
+                    b,
+                    Block::Table {
+                        rows: 1,
+                        cols: 2,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
         let body = plain(&doc);
         assert!(body.contains("External image blocked · Dřevěný lis u okna"));
         assert!(body.contains("Logo studia Lípa"));
@@ -857,6 +869,6 @@ mod tests {
         let input = "<table><tr><th>Title</th><td colspan='999999999'>Keep this</td></tr></table>";
         assert!(plain(&convert(input, En)).contains("Keep this"));
         assert!(plain(&convert(&"<div>".repeat(90), En)).contains("Nesting limit reached"));
-        assert!(plain(&convert(&"x".repeat(131073), En)).contains("too large"));
+        assert!(plain(&convert(&"x".repeat(5 * 1024 * 1024 + 1), En)).contains("too large"));
     }
 }
