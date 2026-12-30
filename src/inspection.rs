@@ -149,7 +149,7 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
     let fg = colour(v("color"));
     let bg = colour(v("background-color"));
     Some(if el.attr("hidden").is_some() {
-        lang.pick("Obsah je označen jako skrytý", "Content marked as hidden")
+        lang.pick("Prvek má nastavené skrytí", "Element marked as hidden")
     } else if v("display") == "none" {
         lang.pick(
             "Styl vypíná zobrazení prvku",

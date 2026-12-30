@@ -471,16 +471,39 @@ impl Client {
                             .to_owned(),
                         ));
                     }
-                    if let Some(first) = entries.iter().find(|e| !e.preview) {
+                    let mut reasons = Vec::new();
+                    for entry in entries.iter().filter(|e| !e.preview) {
+                        if !reasons.contains(&entry.reason.as_str()) {
+                            reasons.push(entry.reason.as_str());
+                        }
+                    }
+                    if !reasons.is_empty() {
+                        let summary = if reasons.len() <= 2 {
+                            reasons.join(" · ")
+                        } else {
+                            format!(
+                                "{} · {} (+{})",
+                                reasons[0],
+                                reasons[reasons.len() - 1],
+                                reasons.len() - 2
+                            )
+                        };
                         pieces.push(warning(format!(
-                            "{} · {}",
-                            l.pick("Skrytý nebo maskovaný obsah", "Hidden or disguised content"),
-                            first.reason
+                            "{} · {summary}",
+                            l.pick("Skrytý obsah", "Hidden content")
                         )));
                     }
                     if !entries.is_empty() {
                         if entries.iter().all(|e| e.preview) {
-                            pieces.push(text(l.pick("Zpráva obsahuje skrytý náhled. Můžete si ho prohlédnout níže.","This message includes hidden preview text. You can review it below.")).automation_id("InspectionPreview").font_size(14.).into());
+                            pieces.push(
+                                text(l.pick(
+                                    "Zpráva může obsahovat skrytý náhled.",
+                                    "This message may include hidden preview text.",
+                                ))
+                                .automation_id("InspectionPreview")
+                                .font_size(14.)
+                                .into(),
+                            );
                         }
                         let label = format!(
                             "{} ({})",

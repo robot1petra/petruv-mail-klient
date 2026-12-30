@@ -9,7 +9,16 @@ pub(super) fn render(
     reveal: Callback<()>,
 ) -> View {
     let mut result = Vec::new();
+    let hidden = lang.pick("Skrytý obsah", "Hidden content");
+    let mut previous_hidden = false;
     for b in blocks {
+        // Collapse adjacent placeholders in the layout only. The details
+        // panel keeps a separate entry and position for every finding.
+        let is_hidden = matches!(b, Block::Placeholder{label,logo:false} if label==hidden);
+        if is_hidden && previous_hidden {
+            continue;
+        }
+        previous_hidden = is_hidden;
         let v: View = match b {
             Block::Inspection { .. } => continue,
             Block::Paragraph {
