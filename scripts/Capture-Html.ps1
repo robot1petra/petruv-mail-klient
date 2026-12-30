@@ -177,6 +177,9 @@ function Get-Sentinel($Root, [string] $Id, [int] $Owner) {
 
 function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
     $arguments = "--lang $Lang --fixture $Number --width $Size"
+    if ($Number -eq 7) { $arguments += ' --dark' }
+    $markers = $checks.PSObject.Properties["$Number"].Value
+    $seen = @{}
     $info = [Diagnostics.ProcessStartInfo]::new($binary, $arguments)
     $info.UseShellExecute = $false
     $info.WorkingDirectory = [IO.Path]::GetDirectoryName($binary)
@@ -211,7 +214,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
         $scale = $Case.dpi / 96.0
         $scroll = $null
         if ($FullScroll) {
-            $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+            [void]$body.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll)
         }
         $page = 1
         $lastPosition = -1.0
@@ -228,6 +231,21 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 if ($position -le $lastPosition) { throw 'Scrolling did not advance.' }
             }
             $rect = $body.Current.BoundingRectangle
+            # Verify actual rendered paragraphs, excluding subject, preview and message list.
+            $cond = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'HtmlParagraph')
+            $paragraphs = $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            foreach ($paragraph in $paragraphs) {
+                $meta = $paragraph.Current
+                $box = $meta.BoundingRectangle
+                if ($meta.IsOffscreen -or $box.IsEmpty -or $box.Width -le 0 -or $box.Height -le 0 -or
+                    !$box.IntersectsWith($rect) -or $meta.ProcessId -ne $app.Id) { continue }
+                foreach ($marker in $markers) {
+                    if ($meta.Name.Contains($marker)) { $seen[$marker] = $true }
+                }
+            }
+            $Case.observed = @($seen.Keys | Sort-Object)
+            $Case.missing = @($markers | Where-Object { !$seen.ContainsKey($_) })
             $region = [Drawing.Rectangle]::FromLTRB([int]$rect.Left,[int]$rect.Top,[int]$rect.Right,[int]$rect.Bottom)
             $name = "html-$Number-$Size"
             if ($page -gt 1) { $name += "-p$page" }
@@ -265,6 +283,9 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $next)
             $page++
         } while ($true)
+        if ($FullScroll -and $Case.missing.Count) {
+            throw "Visible paragraphs missing in UI Automation: $($Case.missing -join ', ')"
+        }
     } finally {
         try {
             if (!$app.HasExited) {
@@ -278,6 +299,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
 $previousDpi = [IntPtr]::Zero
 try {
     Initialize-Capture
+    $checks = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'html-checkpoints.json') | ConvertFrom-Json
     if (![DemoCapture]::Interactive()) { throw 'No accessible input desktop. Unlock the session before capture.' }
     $binary = (Get-Item -LiteralPath $Exe -ErrorAction Stop).FullName
     if ([IO.Path]::GetFileName($binary) -ne 'petr-mail-demo.exe') { throw 'Only the offline petr-mail-demo.exe is accepted.' }
@@ -288,7 +310,7 @@ try {
             $case = [ordered]@{
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 titleMatched = $false; htmlReady = $false; htmlBody = $false
-                blank = $false; pages = @(); error = $null
+                blank = $false; pages = @(); error = $null; observed = @(); missing = @()
             }
             try {
                 Invoke-CaptureCase $number $size $case

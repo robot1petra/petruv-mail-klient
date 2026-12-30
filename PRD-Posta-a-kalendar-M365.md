@@ -161,6 +161,10 @@ Při souběžné úpravě zastavit zápis a ukázat aktuální data. Při změn�
 
 Zprávy a popisy událostí zobrazit v nativních prvcích. Převodník v Rustu z HTML převezme jen text, odstavce, důraz, seznamy, citace, jednoduché tabulky, odkazy a zástupná místa obrázků. Nepoužívá prohlížeč, původní styly, skripty, formuláře, SVG ani vzdálené fonty. Hlavičku s adresami, tlačítka a varování vždy kreslí samotná aplikace mimo zprávu. [4, 5]
 
+U formulářů, videí a vložených rámců musí zůstat čitelný text a popisky. Na místě původního prvku klient zobrazí neaktivní náhradu s vysvětlením, proč nelze prvek použít. Pole, tlačítka, přehrávače ani cizí stránky se nezaktivují. Úplné vynechání viditelného prvku vyžaduje předchozí konzultaci s vlastníkem produktu. Drobné rozdíly v sazbě jsou přijatelné při zachování čitelnosti a významu.
+
+**T20 · HTML ve čtečce.** Pro každou změnu převodníku nebo čtečky projít [sadu vzorů](docs/TESTING.md). Uchovat snímky nativního zobrazení včetně spodních částí a stav obsahových kontrol. Výpadek prvku nesmí být schválen pouhým přepsáním očekávaného snímku.
+
 Při chybě převodu použít uložený text nebo požádat Graph o prostý text. Pokud není dostupný, zobrazit hlavičku a důvod. Online ponechat možnost archivace a hlášení. U obrázkové zprávy oznámit, že text může chybět. Nenabízet vypnutí ochran.
 
 ### B02  ·  Obrázky pouze na vyžádání

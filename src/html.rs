@@ -337,9 +337,15 @@ impl Builder {
                     return;
                 }
                 let label = if tag == "form" {
-                    l.pick("Formulář je neaktivní", "Form disabled")
+                    l.pick(
+                        "Formulář je neaktivní, aby nemohl odeslat vaše údaje.",
+                        "Form disabled to prevent sending your data.",
+                    )
                 } else {
-                    l.pick("Neaktivní ovládací prvek", "Disabled control")
+                    l.pick(
+                        "Pole i tlačítka se zobrazují pouze jako text.",
+                        "Fields and buttons are shown as text only.",
+                    )
                 };
                 self.note(label, &alt, false);
                 self.children(el, s);
@@ -353,12 +359,23 @@ impl Builder {
                 } else {
                     alt
                 };
-                self.note(
-                    l.pick("Zablokovaný prvek", "Blocked element"),
-                    &format!("{tag} {title}"),
-                    false,
-                );
-                if matches!(tag, "video" | "audio" | "object" | "canvas") {
+                let reason = match tag {
+                    "iframe" => l.pick("Vložený rámec je neaktivní. Cizí stránka se kvůli ochraně soukromí nenačte.", "Embedded frame disabled. External pages are not loaded to protect your privacy."),
+                    "video" => l.pick("Video je neaktivní. Přehrávač ani externí obsah se z bezpečnostních důvodů nenačtou.", "Video disabled. The player and remote media are blocked for safety."),
+                    "audio" => l.pick("Zvuk je neaktivní. Vzdálená média se nenačítají.", "Audio disabled. Remote media are blocked."),
+                    "svg" => l.pick("Grafika SVG je neaktivní, protože může obsahovat skripty nebo vzdálené odkazy.", "SVG disabled because it may contain scripts or remote references."),
+                    _ => l.pick("Vložený obsah je z bezpečnostních důvodů neaktivní.", "Embedded content disabled for safety.")
+                };
+                self.note(reason, &title, false);
+                if tag == "svg" {
+                    for label in el
+                        .descendent_elements()
+                        .filter(|e| matches!(name(*e), "text" | "desc") && !hidden(*e))
+                    {
+                        self.children(label, s);
+                    }
+                }
+                if matches!(tag, "iframe" | "video" | "audio" | "object" | "canvas") {
                     self.children(el, s);
                 }
             }
@@ -588,7 +605,11 @@ mod tests {
         }
         for term in [
             "External image blocked",
-            "Blocked element · svg",
+            "SVG disabled",
+            "Embedded frame disabled",
+            "Video disabled",
+            "Popisek nákresu",
+            "Alternativní text rámce",
             "Form disabled",
             "Ověřit",
             "Link blocked",
@@ -602,6 +623,23 @@ mod tests {
             doc.iter().filter(|b| matches!(b, Block::Link(_))).count(),
             1
         );
+    }
+    #[test]
+    fn disabled_content_keeps_labels_and_alternatives_with_reasons() {
+        let body = plain(&document(4, Cs));
+        for phrase in [
+            "Ověřovací pole",
+            "Ověřit",
+            "Ukázkové video",
+            "Popis videa",
+            "Cvičný rámec",
+            "Alternativní text rámce",
+            "odeslat vaše údaje",
+            "ochraně soukromí",
+            "Přehrávač",
+        ] {
+            assert!(body.contains(phrase), "{phrase}");
+        }
     }
     #[test]
     fn invalid_tables_and_depth_have_bounded_fallbacks() {

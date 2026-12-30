@@ -5,6 +5,7 @@ pub struct Options {
     pub lang: Language,
     pub fixture: Option<usize>,
     pub width: u16,
+    pub dark: bool,
 }
 
 impl Options {
@@ -13,6 +14,7 @@ impl Options {
         let mut fixture = None;
         let mut width = None;
         let mut lang = vec![];
+        let mut dark = false;
         while let Some(arg) = iter.next() {
             match arg.as_str() {
                 "--fixture" if fixture.is_none() => {
@@ -27,6 +29,7 @@ impl Options {
                     }
                     width = Some(n);
                 }
+                "--dark" if !dark => dark = true,
                 "--lang" => {
                     lang.push(arg.clone());
                     lang.push(iter.next()?.clone());
@@ -39,6 +42,7 @@ impl Options {
             lang: Language::resolve(&lang, system)?,
             fixture,
             width: width.unwrap_or(1280),
+            dark,
         })
     }
 }

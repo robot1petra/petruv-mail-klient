@@ -133,7 +133,11 @@ impl Component for Client {
             folded: false,
             addresses: false,
             initials: true,
-            theme: WindowTheme::System,
+            theme: if options.dark {
+                WindowTheme::Dark
+            } else {
+                WindowTheme::System
+            },
             to: ElementRef::new(),
             body: ElementRef::new(),
         }

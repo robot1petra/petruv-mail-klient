@@ -47,3 +47,5 @@ cargo build --locked --target x86_64-pc-windows-msvc --release --features demo
 ```
 
 Skript ověřuje okno, přítomnost čtečky přes UI Automation, neprázdnost obrazové plochy, rozměry a postup svislého posunu. V GitHub Actions se do artefaktu `native-html-captures` ukládají PNG a `report.json`. Úspěšné pořízení snímku samo o sobě nepotvrzuje přijatelný vzhled. Porovnejte čitelnost a úplnost s tabulkou. Každý zcela chybějící viditelný prvek předložte k rozhodnutí s číslem vzorku, snímkem, důvodem a možnostmi bezpečné náhrady. Bez rozhodnutí se nesmí schválit změna referenčního výsledku.
+
+Při úplném posunu se navíc vyžaduje viditelnost konkrétních částí zprávy z `scripts/html-checkpoints.json`. Kontrolují se odstavce v nativní čtečce, nikoli výskyt slov v předmětu či v seznamu. Report obsahuje pole `observed` a `missing`. Sedmý vzor spouští skript s volbou `--dark`. Formulář, rámeček a video z pátého vzoru musejí zachovat popisek, textovou alternativu a vysvětlení blokování podle B01. Nahrazení zaškrtnutím testu bez kontroly obsahu není přijatelné.

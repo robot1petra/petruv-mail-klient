@@ -1,7 +1,13 @@
 //! Projection of inert runs. There is deliberately no hyperlink, URI, shell or encoded image sink.
 use super::*;
 use crate::html::Block;
-pub(super) fn render(blocks: &[Block], lang: Language, logo: bool, reveal: Callback<()>) -> View {
+pub(super) fn render(
+    blocks: &[Block],
+    lang: Language,
+    available: f64,
+    logo: bool,
+    reveal: Callback<()>,
+) -> View {
     let mut result = Vec::new();
     for b in blocks {
         let v: View = match b {
@@ -10,6 +16,7 @@ pub(super) fn render(blocks: &[Block], lang: Language, logo: bool, reveal: Callb
                 quote,
                 heading,
             } => {
+                let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
                 let runs = runs.iter().map(|r| {
                     RichTextInline::Run(RichTextRun {
                         text: r.text.clone(),
@@ -18,6 +25,8 @@ pub(super) fn render(blocks: &[Block], lang: Language, logo: bool, reveal: Callb
                     })
                 });
                 let rich = RichTextBlock::new()
+                    .automation_id("HtmlParagraph")
+                    .automation_name(accessible)
                     .paragraphs(RichText::single_paragraph(runs))
                     .text_wrapping(TextWrapping::Wrap)
                     .font_size(if *heading { 18. } else { 14. })
@@ -40,6 +49,9 @@ pub(super) fn render(blocks: &[Block], lang: Language, logo: bool, reveal: Callb
                 }
             }
             Block::Table { rows, cols, cells } => {
+                // ScrollViewer measures in infinite horizontal space. Constrain the
+                // star columns so long labels wrap and totals stay in view when possible.
+                let table_width = available.max(92. * *cols as f64);
                 let cells = cells
                     .iter()
                     .map(|c| {
@@ -51,7 +63,13 @@ pub(super) fn render(blocks: &[Block], lang: Language, logo: bool, reveal: Callb
                             .border_brush(ThemeBrush::CardStroke)
                             .border_thickness(0.5)
                             .padding(7.)
-                            .content(render(&c.content, lang, logo, reveal.clone()));
+                            .content(render(
+                                &c.content,
+                                lang,
+                                table_width * c.across as f64 / *cols as f64 - 16.,
+                                logo,
+                                reveal.clone(),
+                            ));
                         if c.header {
                             cell.background(ThemeBrush::CardBackground).into()
                         } else {
@@ -62,7 +80,7 @@ pub(super) fn render(blocks: &[Block], lang: Language, logo: bool, reveal: Callb
                 let table = Grid::new()
                     .rows(vec![G::Auto; *rows])
                     .columns(vec![G::STAR; *cols])
-                    .min_width((*cols as f64) * 119.)
+                    .width(table_width)
                     .children(cells);
                 ScrollViewer::new()
                     .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)

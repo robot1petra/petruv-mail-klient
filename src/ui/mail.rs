@@ -387,6 +387,7 @@ impl Client {
             pieces.push(document::render(
                 blocks,
                 l,
+                width - 2. * (width * 0.05).clamp(14., 26.) - 16.,
                 self.logo,
                 cx.message(Command::Logo(self.session.epoch, i)),
             ));
