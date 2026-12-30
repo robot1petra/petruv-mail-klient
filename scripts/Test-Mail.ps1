@@ -112,7 +112,8 @@ function Assert-NewsletterTypography {
                 $range = $pattern.DocumentRange.Clone()
                 $ep = [System.Windows.Automation.Text.TextPatternRangeEndpoint]
                 $unit = [System.Windows.Automation.Text.TextUnit]::Character
-                [void]$range.MoveEndpointByUnit($ep::Start,$unit,$offset)
+                # UIA may expose an extra CR at a line break. Sample inside the run.
+                [void]$range.MoveEndpointByUnit($ep::Start,$unit,($offset + [int][Math]::Floor($line.Length / 2)))
                 $range.MoveEndpointByRange($ep::End,$range,$ep::Start)
                 [void]$range.MoveEndpointByUnit($ep::End,$unit,1)
                 [int]$range.GetAttributeValue([System.Windows.Automation.TextPattern]::FontWeightAttribute)
