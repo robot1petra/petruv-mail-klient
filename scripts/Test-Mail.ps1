@@ -97,6 +97,58 @@ function Get-PilotElements([string] $Id) {
 }
 
 # Optional reference check. Do not output message data or navigate to any link.
+function Assert-NewsletterTypography {
+    $script:stage = 'checking relative newsletter text sizes'
+    $items = @(Get-PilotElements 'HtmlParagraph')
+    $sizes = @{}
+    $prices = 0
+    foreach ($item in $items) {
+        if ($item.Current.Name.Contains('Microsoft 365')) {
+            $lines = @($item.Current.Name -split '\n')
+            if ($lines.Count -ne 3) { throw 'Expected three plan lines.' }
+            $pattern = $item.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+            $offset = 0
+            $weights = foreach ($line in $lines) {
+                $range = $pattern.DocumentRange.Clone()
+                $ep = [System.Windows.Automation.Text.TextPatternRangeEndpoint]
+                $unit = [System.Windows.Automation.Text.TextUnit]::Character
+                # UIA may expose an extra CR at a line break. Sample inside the run.
+                [void]$range.MoveEndpointByUnit($ep::Start,$unit,($offset + [int][Math]::Floor($line.Length / 2)))
+                $range.MoveEndpointByRange($ep::End,$range,$ep::Start)
+                [void]$range.MoveEndpointByUnit($ep::End,$unit,1)
+                [int]$range.GetAttributeValue([System.Windows.Automation.TextPattern]::FontWeightAttribute)
+                $offset += $line.Length + 1
+            }
+            if ($weights[1] -le $weights[0] -or $weights[1] -le $weights[2]) { throw 'Missing price contrast.' }
+            $prices++
+        }
+        foreach ($label in @('100 GB','1 TB','Get more space','Upgrade now','Or buy at','Privacy Statement','Microsoft Corporation')) {
+            if (!$item.Current.Name.Contains($label)) { continue }
+            $pattern = $item.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+            $size = [double]$pattern.DocumentRange.GetAttributeValue([System.Windows.Automation.TextPattern]::FontSizeAttribute)
+            if ($size -le 0 -or [double]::IsNaN($size) -or [double]::IsInfinity($size)) { throw 'Invalid text size.' }
+            if (!$sizes.ContainsKey($label)) { $sizes[$label] = @() }
+            $sizes[$label] += $size
+        }
+    }
+    foreach ($key in @('100 GB','1 TB','Get more space','Upgrade now','Privacy Statement','Microsoft Corporation')) {
+        if (!$sizes.ContainsKey($key) -or $sizes[$key].Count -ne 1) { throw 'Missing or duplicate reference section.' }
+    }
+    if ($prices -ne 2) { throw 'Missing price cards.' }
+    Write-Host 'PASS  Both prices are heavier than the plan name and terms.'
+    if (!$sizes.ContainsKey('Or buy at') -or $sizes['Or buy at'].Count -ne 2) { throw 'Missing monthly links.' }
+    foreach ($i in 0,1) {
+        $heading = $sizes[@('100 GB','1 TB')[$i]][0]
+        $primary = $sizes[@('Get more space','Upgrade now')[$i]][0]
+        $alternate = $sizes['Or buy at'][$i]
+        if ($heading -le $primary -or $primary -le $alternate -or
+            $alternate -le $sizes['Privacy Statement'][0] -or $alternate -le $sizes['Microsoft Corporation'][0]) {
+            throw 'Unexpected plan or footer hierarchy.'
+        }
+    }
+    Write-Host 'PASS  Both plan headings, primary actions, monthly links and footer have distinct sizes.'
+}
+
 function Assert-Newsletter {
     $script:stage = 'checking newsletter in native reader'
     $title = 'Welcome to your Microsoft OneDrive'
@@ -120,6 +172,7 @@ function Assert-Newsletter {
         $combined = $parts -join ' '
         $missing = @($expected | Where-Object { !$combined.Contains($_) })
         if ($missing.Count -eq 0 -and !$combined.Contains('https://')) {
+            Assert-NewsletterTypography
             Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
             return
         }

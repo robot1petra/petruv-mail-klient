@@ -64,6 +64,9 @@ pub enum Block {
         centered: bool,
         large: bool,
         emphasis: bool,
+        small: bool,
+        secondary: bool,
+        compact_heading: bool,
     },
     Table {
         rows: usize,
@@ -81,11 +84,15 @@ pub enum Block {
 #[derive(Clone, Copy, Default)]
 struct Style {
     bold: bool,
+    heavy_face: bool,
     italic: bool,
     heading: bool,
     centered: bool,
     large: bool,
     emphasis: bool,
+    small: bool,
+    secondary: bool,
+    compact_heading: bool,
     quote: usize,
     pre: bool,
     depth: usize,
@@ -102,6 +109,9 @@ struct Builder {
     centered: bool,
     large: bool,
     emphasis: bool,
+    small: bool,
+    secondary: bool,
+    compact_heading: bool,
     space: bool,
 }
 fn visible_text(s: &str) -> String {
@@ -150,6 +160,9 @@ impl Builder {
             centered: false,
             large: false,
             emphasis: false,
+            small: false,
+            secondary: false,
+            compact_heading: false,
             space: false,
         }
     }
@@ -162,6 +175,9 @@ impl Builder {
                 centered: self.centered,
                 large: self.large,
                 emphasis: self.emphasis,
+                small: self.small,
+                secondary: self.secondary,
+                compact_heading: self.compact_heading,
             });
         }
         // Preserve the rest of the sentence, including punctuation after an anchor.
@@ -195,10 +211,18 @@ impl Builder {
         self.heading = s.heading;
         self.centered = s.centered;
         self.large = s.large;
+        if self.runs.is_empty() {
+            self.small = s.small;
+            self.secondary = s.secondary;
+            self.compact_heading = s.compact_heading;
+        } else {
+            self.small &= s.small;
+            self.secondary &= s.secondary;
+        }
         self.emphasis = s.emphasis;
         self.runs.push(Run {
             text: value,
-            bold: s.bold || s.heading,
+            bold: s.bold || s.heavy_face || s.heading,
             italic: s.italic,
         });
     }
@@ -263,6 +287,31 @@ impl Builder {
                 style_value(el, "font-weight"),
                 "bold" | "600" | "700" | "800" | "900"
             );
+        if matches!(
+            style_value(el, "font-weight"),
+            "normal" | "400" | "300" | "200" | "100"
+        ) {
+            s.bold = false;
+        }
+        // Some email generators select a named font face instead of a numeric weight.
+        // Project the hint only. The renderer never loads a font from a message.
+        if let Some(face) = style_value(el, "font-family")
+            .split(',')
+            .next()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| el.attr("face"))
+        {
+            let face = face.trim().trim_matches(['\'', '"']).to_ascii_lowercase();
+            s.heavy_face = [
+                " semibold",
+                " semi bold",
+                " semi-bold",
+                " bold",
+                " demi bold",
+            ]
+            .iter()
+            .any(|suffix| face.ends_with(suffix));
+        }
         s.italic |= matches!(tag, "i" | "em" | "cite") || style_value(el, "font-style") == "italic";
         s.heading |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
         // Map typographic hints to a small native hierarchy. Never pass CSS to WinUI.
@@ -284,6 +333,18 @@ impl Builder {
                     .map(|pt| pt * 4. / 3.)
             })
             .unwrap_or_default();
+        if px.is_finite() && px >= 8. {
+            s.small = px <= 13.;
+            s.compact_heading = (21.0..25.0).contains(&px);
+        } else if matches!(tag, "footer" | "small") {
+            s.small = true;
+        }
+        if tag == "a"
+            && (style_value(el, "text-decoration").contains("underline")
+                || style_value(el, "text-decoration-line").contains("underline"))
+        {
+            s.secondary = true;
+        }
         s.large |= tag == "h1" || (34.0..=96.0).contains(&px);
         s.heading |= s.large || (21.0..34.0).contains(&px);
         s.emphasis |= matches!(tag, "a" | "td")
@@ -662,6 +723,54 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
     !blocks.is_empty() && check(blocks, 0, &mut budget)
 }
 
+// A pair of otherwise unstyled three-line price cards can lose all
+// weight changes in transit. Preserve every character, including line breaks.
+#[cfg(any(windows, test))]
+fn price_lines(block: &Block) -> Option<Vec<Run>> {
+    let Block::Paragraph {
+        runs,
+        heading: false,
+        emphasis: false,
+        quote: 0,
+        ..
+    } = block
+    else {
+        return None;
+    };
+    if runs.iter().any(|r| r.bold || r.italic) {
+        return None;
+    }
+    let text = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+    let mut lines = text.split_inclusive('\n');
+    let (name, price, terms) = (lines.next()?, lines.next()?, lines.next()?);
+    if lines.next().is_some() || name.trim().is_empty() || terms.trim().is_empty() {
+        return None;
+    }
+    let amount = price.trim().split_once('/')?.0.trim();
+    let number = amount
+        .strip_prefix(['$', '€', '£', '¥'])
+        .or_else(|| amount.strip_suffix("Kč"))?
+        .trim();
+    if !number.chars().any(|c| c.is_ascii_digit())
+        || !number
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ' ' | '\u{a0}'))
+    {
+        return None;
+    }
+    Some(
+        [name, price, terms]
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| Run {
+                text: line.to_owned(),
+                bold: i == 1,
+                italic: false,
+            })
+            .collect(),
+    )
+}
+
 /// Compact repeated decorations in validated live newsletters, retaining every
 /// alternative description and the first occurrence of each inert destination.
 #[cfg(any(windows, test))]
@@ -686,9 +795,13 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                     runs,
                     heading: false,
                     emphasis,
+                    secondary,
+                    small,
                     centered,
                     ..
                 }) = result.last_mut()
+                    && !*secondary
+                    && !*small
                     && !runs.is_empty()
                     && runs.iter().all(|r| r.bold)
                     && runs.iter().map(|r| r.text.len()).sum::<usize>() <= 80
@@ -770,7 +883,42 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
         {
             let mut pair = result.drain(*left..right + width).collect::<Vec<_>>();
             let second = pair.split_off(width);
-            let cells = [pair, second]
+            // In a matched plan pair, distinguish the primary action from
+            // subsequent plain links. Never infer this from a product name.
+            let mut plans = [pair, second];
+            if let [Some(a), Some(b)] = [price_lines(&plans[0][1]), price_lines(&plans[1][1])] {
+                for (plan, lines) in plans.iter_mut().zip([a, b]) {
+                    if let Block::Paragraph { runs, .. } = &mut plan[1] {
+                        *runs = lines;
+                    }
+                }
+            }
+            for plan in &mut plans {
+                let mut primary = false;
+                for item in plan {
+                    if let Block::Paragraph {
+                        heading,
+                        large,
+                        compact_heading,
+                        emphasis,
+                        secondary,
+                        ..
+                    } = item
+                    {
+                        if *heading && !*large {
+                            *compact_heading = true;
+                        }
+                        if *emphasis {
+                            if primary {
+                                *secondary = true;
+                                *emphasis = false;
+                            }
+                            primary = true;
+                        }
+                    }
+                }
+            }
+            let cells = plans
                 .into_iter()
                 .enumerate()
                 .map(|(col, content)| Cell {
@@ -935,6 +1083,99 @@ mod tests {
                 .iter()
                 .any(|b| matches!(b, Block::Table { cols: 2, .. }))
         );
+    }
+    #[test]
+    fn price_line_preserves_copy_and_regular_terms() {
+        let blocks = convert(
+            "<p>Plan<br>95 Kč / rok<br>Podmínky</p><p>A<br>B / C<br>D</p><p>Z<br><i>€20 / year</i><br>T</p>",
+            Cs,
+        );
+        let lines = price_lines(&blocks[0]).unwrap();
+        assert_eq!(
+            lines.iter().map(|r| r.text.as_str()).collect::<String>(),
+            plain(&blocks[..1])
+        );
+        assert_eq!(
+            lines.iter().map(|r| r.bold).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+        assert!(price_lines(&blocks[1]).is_none() && price_lines(&blocks[2]).is_none());
+    }
+    #[test]
+    fn named_weight_applies_only_to_the_requested_face() {
+        let doc = convert(
+            r#"<p>Plan <span style="font-family:'Segoe UI Semibold',sans-serif;font-weight:normal">25<span style="font-family:Segoe UI"> per year</span></span> terms</p>"#,
+            En,
+        );
+        assert!(
+            matches!(&doc[0],Block::Paragraph{runs,..} if runs.iter().map(|r|r.bold).collect::<Vec<_>>()==[false,true,false,false])
+        );
+    }
+    #[test]
+    fn newsletter_plan_actions_and_fine_print_stay_distinct() {
+        for lang in [Cs, En] {
+            let plan = |units: &str| {
+                format!(
+                    r#"<h2>{units} of storage</h2><p style="font-weight:700"><span style="font-weight:400">Plan</span> <b>20</b></p><p><a href="https://docs.example/buy"><b>Annual</b></a></p><p><a href="https://docs.example/month"><b>Monthly</b></a></p>"#
+                )
+            };
+            let input = format!(
+                r#"<h1>Choices</h1><a href="https://docs.example/start">Start</a>{}{}<footer><p style="font-size:7.5pt">Details</p></footer>"#,
+                plan("25 GB"),
+                plan("2 TB")
+            );
+            let mut blocks = convert(&input, lang);
+            assert!(validate(&mut blocks));
+            let out = newsletter(blocks, lang);
+            let cells = out
+                .iter()
+                .find_map(|b| {
+                    if let Block::Table { cells, .. } = b {
+                        Some(cells)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
+            assert_eq!(cells.len(), 2);
+            for c in cells {
+                assert!(matches!(
+                    &c.content[0],
+                    Block::Paragraph {
+                        compact_heading: true,
+                        ..
+                    }
+                ));
+                assert!(
+                    matches!(&c.content[1],Block::Paragraph{runs,..} if !runs[0].bold && runs.last().unwrap().bold)
+                );
+                assert!(matches!(
+                    &c.content[2],
+                    Block::Paragraph {
+                        emphasis: true,
+                        secondary: false,
+                        ..
+                    }
+                ));
+                assert!(matches!(
+                    &c.content[3],
+                    Block::Paragraph {
+                        emphasis: false,
+                        secondary: true,
+                        ..
+                    }
+                ));
+            }
+            assert!(matches!(
+                out.last(),
+                Some(Block::Paragraph {
+                    small: true,
+                    emphasis: false,
+                    ..
+                })
+            ));
+            assert_eq!(citation(&out).matches("Monthly").count(), 2);
+        }
     }
     #[test]
     fn rejects_bad_ipc_dimensions() {
