@@ -723,6 +723,54 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
     !blocks.is_empty() && check(blocks, 0, &mut budget)
 }
 
+// A pair of otherwise unstyled three-line price cards can lose all
+// weight changes in transit. Preserve every character, including line breaks.
+#[cfg(any(windows, test))]
+fn price_lines(block: &Block) -> Option<Vec<Run>> {
+    let Block::Paragraph {
+        runs,
+        heading: false,
+        emphasis: false,
+        quote: 0,
+        ..
+    } = block
+    else {
+        return None;
+    };
+    if runs.iter().any(|r| r.bold || r.italic) {
+        return None;
+    }
+    let text = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+    let mut lines = text.split_inclusive('\n');
+    let (name, price, terms) = (lines.next()?, lines.next()?, lines.next()?);
+    if lines.next().is_some() || name.trim().is_empty() || terms.trim().is_empty() {
+        return None;
+    }
+    let amount = price.trim().split_once('/')?.0.trim();
+    let number = amount
+        .strip_prefix(['$', '€', '£', '¥'])
+        .or_else(|| amount.strip_suffix("Kč"))?
+        .trim();
+    if !number.chars().any(|c| c.is_ascii_digit())
+        || !number
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ' ' | '\u{a0}'))
+    {
+        return None;
+    }
+    Some(
+        [name, price, terms]
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| Run {
+                text: line.to_owned(),
+                bold: i == 1,
+                italic: false,
+            })
+            .collect(),
+    )
+}
+
 /// Compact repeated decorations in validated live newsletters, retaining every
 /// alternative description and the first occurrence of each inert destination.
 #[cfg(any(windows, test))]
@@ -838,6 +886,13 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
             // In a matched plan pair, distinguish the primary action from
             // subsequent plain links. Never infer this from a product name.
             let mut plans = [pair, second];
+            if let [Some(a), Some(b)] = [price_lines(&plans[0][1]), price_lines(&plans[1][1])] {
+                for (plan, lines) in plans.iter_mut().zip([a, b]) {
+                    if let Block::Paragraph { runs, .. } = &mut plan[1] {
+                        *runs = lines;
+                    }
+                }
+            }
             for plan in &mut plans {
                 let mut primary = false;
                 for item in plan {
@@ -1028,6 +1083,23 @@ mod tests {
                 .iter()
                 .any(|b| matches!(b, Block::Table { cols: 2, .. }))
         );
+    }
+    #[test]
+    fn price_line_preserves_copy_and_regular_terms() {
+        let blocks = convert(
+            "<p>Plan<br>95 Kč / rok<br>Podmínky</p><p>A<br>B / C<br>D</p><p>Z<br><i>€20 / year</i><br>T</p>",
+            Cs,
+        );
+        let lines = price_lines(&blocks[0]).unwrap();
+        assert_eq!(
+            lines.iter().map(|r| r.text.as_str()).collect::<String>(),
+            plain(&blocks[..1])
+        );
+        assert_eq!(
+            lines.iter().map(|r| r.bold).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+        assert!(price_lines(&blocks[1]).is_none() && price_lines(&blocks[2]).is_none());
     }
     #[test]
     fn named_weight_applies_only_to_the_requested_face() {

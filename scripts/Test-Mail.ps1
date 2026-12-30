@@ -101,7 +101,26 @@ function Assert-NewsletterTypography {
     $script:stage = 'checking relative newsletter text sizes'
     $items = @(Get-PilotElements 'HtmlParagraph')
     $sizes = @{}
+    $prices = 0
     foreach ($item in $items) {
+        if ($item.Current.Name.Contains('Microsoft 365')) {
+            $lines = @($item.Current.Name -split '\n')
+            if ($lines.Count -ne 3) { throw 'Expected three plan lines.' }
+            $pattern = $item.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+            $offset = 0
+            $weights = foreach ($line in $lines) {
+                $range = $pattern.DocumentRange.Clone()
+                $ep = [System.Windows.Automation.Text.TextPatternRangeEndpoint]
+                $unit = [System.Windows.Automation.Text.TextUnit]::Character
+                [void]$range.MoveEndpointByUnit($ep::Start,$unit,$offset)
+                $range.MoveEndpointByRange($ep::End,$range,$ep::Start)
+                [void]$range.MoveEndpointByUnit($ep::End,$unit,1)
+                [int]$range.GetAttributeValue([System.Windows.Automation.TextPattern]::FontWeightAttribute)
+                $offset += $line.Length + 1
+            }
+            if ($weights[1] -le $weights[0] -or $weights[1] -le $weights[2]) { throw 'Missing price contrast.' }
+            $prices++
+        }
         foreach ($label in @('100 GB','1 TB','Get more space','Upgrade now','Or buy at','Privacy Statement','Microsoft Corporation')) {
             if (!$item.Current.Name.Contains($label)) { continue }
             $pattern = $item.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
@@ -114,6 +133,8 @@ function Assert-NewsletterTypography {
     foreach ($key in @('100 GB','1 TB','Get more space','Upgrade now','Privacy Statement','Microsoft Corporation')) {
         if (!$sizes.ContainsKey($key) -or $sizes[$key].Count -ne 1) { throw 'Missing or duplicate reference section.' }
     }
+    if ($prices -ne 2) { throw 'Missing price cards.' }
+    Write-Host 'PASS  Both prices are heavier than the plan name and terms.'
     if (!$sizes.ContainsKey('Or buy at') -or $sizes['Or buy at'].Count -ne 2) { throw 'Missing monthly links.' }
     foreach ($i in 0,1) {
         $heading = $sizes[@('100 GB','1 TB')[$i]][0]
