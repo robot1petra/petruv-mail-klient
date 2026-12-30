@@ -11,6 +11,7 @@ pub(super) fn render(
     let mut result = Vec::new();
     for b in blocks {
         let v: View = match b {
+            Block::Inspection { .. } => continue,
             Block::Paragraph {
                 runs,
                 quote,

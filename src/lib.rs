@@ -16,3 +16,5 @@ pub mod html;
 #[cfg(windows)]
 pub mod isolated;
 pub mod options;
+
+pub mod inspection;

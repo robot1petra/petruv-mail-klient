@@ -160,7 +160,7 @@ fn folder_url(folder: Folder) -> Result<Url, GraphError> {
     };
     let mut url = endpoint(
         &["mailFolders", key, "messages"],
-        "id,subject,from,replyTo,receivedDateTime,bodyPreview,isRead,hasAttachments",
+        "id,subject,from,replyTo,receivedDateTime,isRead,hasAttachments",
     )?;
     url.query_pairs_mut()
         .append_pair("$orderby", "receivedDateTime desc")
@@ -340,7 +340,7 @@ struct MailRow {
     from: Option<Recipient>,
     reply_to: Option<Vec<Recipient>>,
     received_date_time: String,
-    body_preview: Option<String>,
+
     is_read: bool,
     has_attachments: bool,
 }
@@ -383,7 +383,7 @@ impl MailRow {
             from,
             reply_to,
             time: received.format(format).to_string(),
-            preview: display_text(&self.body_preview.unwrap_or_default(), false),
+            preview: String::new(),
             unread: !self.is_read,
             attachment: self.has_attachments,
         })
@@ -511,7 +511,8 @@ impl EventRow {
 // separators conspicuous. Preserve ordinary newlines and tabs in the reader.
 fn display_text(raw: &str, multiline: bool) -> String {
     let mut text = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
+    let marked = crate::inspection::mark(raw);
+    let mut chars = marked.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '\r' | '\n' | '\u{2028}' | '\u{2029}' => {
@@ -521,12 +522,7 @@ fn display_text(raw: &str, multiline: bool) -> String {
                 text.push(if multiline { '\n' } else { ' ' });
             }
             '\t' if multiline => text.push(c),
-            '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{e0000}'..='\u{e007f}'
-            | '\u{feff}' => text.push('�'),
+
             _ if c.is_control() => text.push('�'),
             _ => text.push(c),
         }
@@ -628,10 +624,10 @@ mod tests {
         .unwrap();
         let m = row.message(Local::now().date_naive()).unwrap();
         assert_eq!(m.name, "Jana Od");
-        assert_eq!(m.from, "a�@example.test");
+        assert_eq!(m.from, "a[U+202E]@example.test");
         assert_eq!(m.reply_to, "b@example.test, c@example.test");
         assert!(m.subject.is_empty());
-        assert_eq!(m.preview, "první druhý");
+        assert!(m.preview.is_empty());
         assert!(m.unread && m.attachment);
     }
 

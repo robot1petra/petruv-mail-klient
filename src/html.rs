@@ -51,6 +51,10 @@ pub struct Cell {
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Block {
+    Inspection {
+        entries: Vec<crate::inspection::Finding>,
+        incomplete: bool,
+    },
     Paragraph {
         runs: Vec<Run>,
         quote: usize,
@@ -86,6 +90,7 @@ struct Style {
     list: usize,
 }
 struct Builder {
+    suppression: std::rc::Rc<std::collections::HashSet<usize>>,
     l: Language,
     blocks: Vec<Block>,
     pending_links: Vec<String>,
@@ -98,18 +103,7 @@ struct Builder {
     space: bool,
 }
 fn visible_text(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{e0000}'..='\u{e007f}'
-            | '\u{feff}' => '�',
-            c if c.is_control() && !c.is_whitespace() => '�',
-            _ => c,
-        })
-        .collect()
+    crate::inspection::mark(s)
 }
 fn name(el: Element<'_>) -> &str {
     el.value().name()
@@ -145,6 +139,7 @@ impl Builder {
     fn new(l: Language) -> Self {
         Self {
             l,
+            suppression: Default::default(),
             blocks: vec![],
             pending_links: vec![],
             runs: vec![],
@@ -248,7 +243,7 @@ impl Builder {
         ) {
             return;
         }
-        if hidden(el) {
+        if hidden(el) || self.suppression.contains(&crate::inspection::key(el)) {
             self.note(l.pick("Skrytý obsah", "Hidden content"), "", false);
             return;
         }
@@ -493,6 +488,7 @@ impl Builder {
                 }
                 busy[col..col + across].fill(row + down);
                 let mut builder = Self::new(self.l);
+                builder.suppression = self.suppression.clone();
                 builder.element(td, s);
                 builder.flush();
                 cells.push(Cell {
@@ -547,8 +543,14 @@ pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
         );
     } else {
         let html = Html::parse_document(input);
+        let findings = crate::inspection::inspect(&html, l);
+        b.suppression = std::rc::Rc::new(findings.suppressed);
         b.element(html.root_element(), Style::default());
         b.flush();
+        if findings.incomplete || !findings.entries.is_empty() || b.blocks.iter().any(|b|matches!(b,Block::Placeholder{label,..} if label.contains("Nesting limit reached") || label.contains("Příliš hluboké"))){
+ let incomplete=findings.incomplete || b.blocks.iter().any(|b|matches!(b,Block::Placeholder{label,..} if label.contains("Nesting limit reached") || label.contains("Příliš hluboké")));
+ b.blocks.push(Block::Inspection{entries:findings.entries,incomplete});
+}
     }
     b.blocks
 }
@@ -623,6 +625,22 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                         })
                         .and_then(|url| url.host_str().map(str::to_owned))
                         .unwrap_or_else(|| "—".to_string());
+                }
+                Block::Inspection { entries, .. } => {
+                    if depth != 0 || entries.len() > 128 || entries.len() > *remaining {
+                        return false;
+                    }
+                    *remaining -= entries.len();
+                    for entry in entries {
+                        if entry.reason.len() > 256
+                            || entry.text.len() > 65536
+                            || entry.position > 40001
+                        {
+                            return false;
+                        }
+                        entry.reason = visible_text(&entry.reason);
+                        entry.text = visible_text(&entry.text);
+                    }
                 }
                 Block::Rule => {}
             }
@@ -779,6 +797,7 @@ pub fn plain(blocks: &[Block]) -> String {
             Block::Link(target) => target.clone(),
             Block::Placeholder { label, .. } => format!("[{label}]"),
             Block::Rule => "—".into(),
+            Block::Inspection { .. } => String::new(),
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -955,6 +974,45 @@ mod tests {
         assert!(body.contains("External image blocked · Dřevěný lis u okna"));
         assert!(body.contains("Logo studia Lípa"));
         assert!(!body.contains("lis.jpg"));
+    }
+    #[test]
+    fn concealed_runs_only_appear_in_inspection() {
+        for l in [Cs, En] {
+            for style in [
+                "hidden",
+                "class='hide'",
+                "id='hide'",
+                "style='visibility:hidden'",
+                "style='opacity:0'",
+                "style='font-size:1px;color:#fff'",
+                "style='color:white'",
+                "style='clip:rect(0,0,0,0)'",
+                "style='position:absolute;left:-9999px'",
+                "style='height:0;overflow:hidden'",
+            ] {
+                let mut b = convert(
+                    &format!(
+                        "<style>.hide,#hide{{display:none}}</style><div style='background-color:#fff'>before<span {style}>SECRET</span>after</div>"
+                    ),
+                    l,
+                );
+                assert!(validate(&mut b));
+                let body = plain(&b);
+                assert!(
+                    body.contains("before") && body.contains("after") && !body.contains("SECRET"),
+                    "{style}"
+                );
+                assert!(
+                    matches!(b.last(),Some(Block::Inspection{entries,..}) if entries.len()==1 && entries[0].text=="SECRET")
+                );
+            }
+        }
+    }
+    #[test]
+    fn invisible_entity_has_a_visible_code() {
+        let b = convert("<p>a&#x200b;b</p>", En);
+        assert!(plain(&b).contains("a[U+200B]b"));
+        assert!(matches!(b.last(),Some(Block::Inspection{entries,..}) if entries.len()==1));
     }
     #[test]
     fn hostile_markup_never_becomes_an_action() {

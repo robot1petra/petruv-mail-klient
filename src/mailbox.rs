@@ -412,6 +412,13 @@ impl Session {
         if a.read_only && a.selected == Some(index) {
             let item = a.item_mut(index);
             item.body.clear();
+            item.mail.preview = crate::html::plain(&doc)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(100)
+                .collect();
             item.html = Some(Rc::new(doc));
         }
     }

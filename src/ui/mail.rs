@@ -57,7 +57,7 @@ impl RowStyle {
                 .children(head)
                 .into(),
         );
-        if self.addresses {
+        if self.addresses || (self.read_only && m.preview.is_empty()) {
             lines.push(
                 TextBlock::new()
                     .font_size(12.)
@@ -438,6 +438,58 @@ impl Client {
             && (!read_only
                 || (self.connection.body_task.is_none() && self.connection.error.is_none()))
         {
+            for block in blocks.iter() {
+                if let crate::html::Block::Inspection {
+                    entries,
+                    incomplete,
+                } = block
+                {
+                    if *incomplete {
+                        pieces.push(warning(
+                            l.pick(
+                                "Kontrola skrytého obsahu není úplná",
+                                "Hidden content inspection is incomplete",
+                            )
+                            .to_owned(),
+                        ));
+                    }
+                    if !entries.is_empty() {
+                        let label = format!(
+                            "{} ({})",
+                            l.pick("Zobrazit skrytý obsah", "Show hidden content"),
+                            entries.len()
+                        );
+                        let details = entries
+                            .iter()
+                            .map(|e| {
+                                let kind = if e.preview {
+                                    l.pick("Informace · možný náhled", "Info · possible preview")
+                                } else {
+                                    l.pick("Upozornění", "Warning")
+                                };
+                                text(format!(
+                                    "{kind} · {} {} · {}\n{}",
+                                    l.pick("Prvek", "Element"),
+                                    e.position,
+                                    e.reason,
+                                    e.text
+                                ))
+                                .font_size(15.)
+                                .into()
+                            })
+                            .collect::<Vec<View>>();
+                        pieces.push(
+                            Expander::new()
+                                .automation_id("InspectionPanel")
+                                .automation_name(&label)
+                                .header(text(&label).is_text_selection_enabled(false))
+                                .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                                .content(StackPanel::new().spacing(12.).children(details))
+                                .into(),
+                        );
+                    }
+                }
+            }
             let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
             let content = document::render(
                 blocks,
@@ -476,6 +528,13 @@ impl Client {
             } else if let Some(error) = self.connection.error {
                 pieces.push(warning(connected::explain(error, l).to_owned()));
             } else {
+                pieces.push(warning(
+                    l.pick(
+                        "Kontrola skrytého obsahu není úplná",
+                        "Hidden content inspection is incomplete",
+                    )
+                    .to_owned(),
+                ));
                 let body = if item.body.trim().is_empty() {
                     l.pick("(prázdná zpráva)", "(empty message)")
                 } else {
