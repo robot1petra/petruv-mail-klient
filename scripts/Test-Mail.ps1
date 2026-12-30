@@ -268,6 +268,17 @@ try {
         if ($owned) {
             [void](Wait-PilotControl 'HtmlParagraph')
             Write-Host 'PASS  Native HTML paragraph.'
+            $panel = Wait-PilotControl 'InspectionPanel'
+            $stage = 'checking separate hidden text findings'
+            $disclosure = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $disclosure.Expand()
+            Start-Sleep -Milliseconds 600
+            $findings = @(Get-PilotElements 'InspectionFinding' | ForEach-Object { $_.Current.Name })
+            if ($findings.Count -ne 2 -or $findings[0] -notmatch 'PRIVATE-A' -or $findings[1] -notmatch 'PRIVATE-B') { throw 'Missing details.' }
+            $disclosure.Collapse()
+            $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
+            if (($paragraphs -join ' ') -match 'PRIVATE-' -or $paragraphs -notcontains 'KONEC-HTML') { throw 'Unexpected content.' }
+            Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
         }
         Write-Host 'PASS  Message body view.'
     }

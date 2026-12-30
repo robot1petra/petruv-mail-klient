@@ -243,7 +243,7 @@ impl Account {
             .ok_or(GraphError::InvalidData)?;
         match &self.source{
             Source::Graph(token)=>graph::reading(token,&row.id,lang),
-            Source::Local=>crate::isolated::read("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>KONEC-HTML</p>".into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::Text),Ok),
+            Source::Local=>crate::isolated::read("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>KONEC-HTML</p><p hidden>PRIVATE-A</p><p style='opacity:0'>PRIVATE-B</p>".into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::Text),Ok),
         }
     }
 
@@ -260,7 +260,7 @@ impl Account {
     }
 
     fn fixture() -> Self {
-        let start = Local::now();
+        let day = Local::now().date_naive();
         let address = "pilot@example.test".to_owned();
         let data = Snapshot {
             id: "local".into(),
@@ -276,15 +276,29 @@ impl Account {
                 unread: true,
                 attachment: false,
             }],
-            events: vec![Event {
-                id: "B".into(),
-                subject: "Demo · 123".into(),
-                start,
-                end: start + Duration::minutes(20),
-                all_day: false,
-                location: "Room 1".into(),
-                organizer: address,
-            }],
+            events: [
+                (540, 30, "Demo · 09"),
+                (690, 60, "Demo · 11:30"),
+                (735, 30, "Demo · 12:15"),
+                (1260, 30, "Demo · 21"),
+            ]
+            .into_iter()
+            .filter_map(|(minute, length, title)| {
+                let start = day
+                    .and_hms_opt(minute / 60, minute % 60, 0)?
+                    .and_local_timezone(Local)
+                    .earliest()?;
+                Some(Event {
+                    id: format!("demo-{minute}"),
+                    subject: title.to_owned(),
+                    start,
+                    end: start + Duration::minutes(length),
+                    all_day: false,
+                    location: "Room 1".into(),
+                    organizer: address.clone(),
+                })
+            })
+            .collect(),
         };
         Self {
             folder: Folder::Inbox,

@@ -132,7 +132,7 @@ impl Mailbox {
                         Rc::new(crate::html::document(n, lang))
                     });
                 let body = if let Some(blocks) = &html {
-                    let plain = crate::html::plain(blocks);
+                    let plain = crate::html::citation(blocks);
                     mail.preview = plain
                         .split_whitespace()
                         .collect::<Vec<_>>()
@@ -453,7 +453,7 @@ impl Session {
         if a.read_only && a.selected == Some(index) {
             let item = a.item_mut(index);
             item.body.clear();
-            item.mail.preview = crate::html::plain(&doc)
+            item.mail.preview = crate::html::citation(&doc)
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")

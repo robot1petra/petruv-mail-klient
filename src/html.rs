@@ -426,10 +426,12 @@ impl Builder {
                 };
                 self.note(reason, &title, false);
                 if tag == "svg" {
-                    for label in el
-                        .descendent_elements()
-                        .filter(|e| matches!(name(*e), "text" | "desc") && !hidden(*e))
-                    {
+                    let omitted = self.suppression.clone();
+                    for label in el.descendent_elements().filter(|e| {
+                        matches!(name(*e), "text" | "desc")
+                            && !hidden(*e)
+                            && !omitted.contains(&crate::inspection::key(*e))
+                    }) {
                         self.children(label, s);
                     }
                 }
@@ -445,18 +447,22 @@ impl Builder {
     }
     fn table(&mut self, el: Element<'_>, s: Style) -> Option<Block> {
         let mut rows = vec![];
-        for child in el.child_elements().filter(|e| !hidden(*e)) {
+        let omitted = self.suppression.clone();
+        for child in el
+            .child_elements()
+            .filter(|e| !hidden(*e) && !omitted.contains(&crate::inspection::key(*e)))
+        {
             match name(child) {
                 "caption" => {
                     self.children(child, Style { bold: true, ..s });
                     self.flush();
                 }
                 "tr" => rows.push(child),
-                "thead" | "tbody" | "tfoot" => rows.extend(
-                    child
-                        .child_elements()
-                        .filter(|e| name(*e) == "tr" && !hidden(*e)),
-                ),
+                "thead" | "tbody" | "tfoot" => rows.extend(child.child_elements().filter(|e| {
+                    name(*e) == "tr"
+                        && !hidden(*e)
+                        && !omitted.contains(&crate::inspection::key(*e))
+                })),
                 _ => {}
             }
         }
@@ -547,10 +553,13 @@ pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
         b.suppression = std::rc::Rc::new(findings.suppressed);
         b.element(html.root_element(), Style::default());
         b.flush();
-        if findings.incomplete || !findings.entries.is_empty() || b.blocks.iter().any(|b|matches!(b,Block::Placeholder{label,..} if label.contains("Nesting limit reached") || label.contains("Příliš hluboké"))){
- let incomplete=findings.incomplete || b.blocks.iter().any(|b|matches!(b,Block::Placeholder{label,..} if label.contains("Nesting limit reached") || label.contains("Příliš hluboké")));
- b.blocks.push(Block::Inspection{entries:findings.entries,incomplete});
-}
+        let incomplete=findings.incomplete || b.blocks.iter().any(|b|matches!(b,Block::Placeholder{label,..} if label==l.pick("Příliš hluboké vnoření","Nesting limit reached")));
+        if incomplete || !findings.entries.is_empty() {
+            b.blocks.push(Block::Inspection {
+                entries: findings.entries,
+                incomplete,
+            });
+        }
     }
     b.blocks
 }
@@ -784,6 +793,39 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
     result
 }
 
+/// Only visible content for a quote. UI metadata, hidden sections and
+/// destinations are not recipients' message text. Never quote partial scans.
+pub fn citation(blocks: &[Block]) -> String {
+    if blocks.iter().any(|b| {
+        matches!(
+            b,
+            Block::Inspection {
+                incomplete: true,
+                ..
+            }
+        )
+    }) {
+        return String::new();
+    }
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Paragraph { runs, .. } => {
+                Some(runs.iter().map(|r| r.text.as_str()).collect::<String>())
+            }
+            Block::Table { cells, .. } => Some(
+                cells
+                    .iter()
+                    .map(|c| citation(&c.content))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ),
+            Block::Rule => Some("—".to_owned()),
+            Block::Link(_) | Block::Placeholder { .. } | Block::Inspection { .. } => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 pub fn plain(blocks: &[Block]) -> String {
     blocks
         .iter()
@@ -1007,6 +1049,22 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn quote_excludes_hidden_runs_tracking_targets_and_incomplete_scans() {
+        let b = convert(
+            "<p>Left<span hidden>private</span>Right</p><a href='https://example.test/track'>Label</a>",
+            En,
+        );
+        let text = citation(&b);
+        assert_eq!(text, "Left\nRight\nLabel");
+        assert!(
+            citation(&convert(
+                "<style>p span{display:none}</style><p>Partial</p>",
+                En
+            ))
+            .is_empty()
+        );
     }
     #[test]
     fn invisible_entity_has_a_visible_code() {

@@ -1,4 +1,5 @@
 //! Inspect the inert DOM before layout. Never resolve external style sheets.
+#![forbid(unsafe_code)]
 use crate::language::Language;
 use scraper::{ElementRef as Element, Html};
 use serde::{Deserialize, Serialize};
@@ -205,6 +206,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
     for (pos, el) in html.root_element().descendent_elements().enumerate() {
         if pos > 40000 {
             report.incomplete = true;
+            report.suppressed.insert(key(html.root_element()));
             break;
         }
         let parent = el.parent().and_then(Element::wrap).map(key);
@@ -255,6 +257,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             let text = el.text().collect::<String>();
             if !text.trim().is_empty() {
                 let preview = pos < 30
+                    && text.split_whitespace().count() >= 3
                     && text.len() <= 360
                     && matches!(why, "display: none" | "visibility: hidden")
                     && !text.contains("://")

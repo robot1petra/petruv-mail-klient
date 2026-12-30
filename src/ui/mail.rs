@@ -436,6 +436,12 @@ impl Client {
             ))
             .into(),
         ];
+        if [&m.subject, &m.name, &m.from, &m.reply_to, &item.to]
+            .iter()
+            .any(|s| s.contains("[U+"))
+        {
+            pieces.push(warning(l.pick("Upozornění · Neviditelné znaky v hlavičce jsou označeny kódem Unicode. Zkontrolujte skutečnou adresu.","Warning · Invisible header characters are marked with Unicode codes. Check the actual address.").to_owned()));
+        }
         if item.different_reply() {
             pieces.push(warning(format!(
                 "{} · {}",
@@ -465,6 +471,13 @@ impl Client {
                             .to_owned(),
                         ));
                     }
+                    if let Some(first) = entries.iter().find(|e| !e.preview) {
+                        pieces.push(warning(format!(
+                            "{} · {}",
+                            l.pick("Skrytý nebo maskovaný obsah", "Hidden or disguised content"),
+                            first.reason
+                        )));
+                    }
                     if !entries.is_empty() {
                         let label = format!(
                             "{} ({})",
@@ -486,6 +499,7 @@ impl Client {
                                     e.reason,
                                     e.text
                                 ))
+                                .automation_id("InspectionFinding")
                                 .font_size(15.)
                                 .into()
                             })
@@ -547,6 +561,15 @@ impl Client {
                     )
                     .to_owned(),
                 ));
+                if item.body.contains("[U+") {
+                    pieces.push(warning(
+                        l.pick(
+                            "V textu jsou označené neviditelné znaky Unicode.",
+                            "Invisible Unicode characters are marked in the text.",
+                        )
+                        .to_owned(),
+                    ));
+                }
                 let body = if item.body.trim().is_empty() {
                     l.pick("(prázdná zpráva)", "(empty message)")
                 } else {
