@@ -22,7 +22,8 @@ param(
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')][switch] $Live,
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')]
-    [ValidateRange(1, 2147483647)][int] $ProcessId
+    [ValidateRange(1, 2147483647)][int] $ProcessId,
+    [Parameter(ParameterSetName = 'Live')][ValidatePattern('^[0-9]{8}-[0-9]{6}-[0-9]{3}$')][string] $DeliveryTag
 )
 
 Set-StrictMode -Version Latest
@@ -80,6 +81,63 @@ function Invoke-PilotButton([string] $Id) {
     }
     $action = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
     $action.Invoke()
+}
+
+# Read an existing delivery only. The test never opens a compose or consent action.
+function Get-PilotElements([string] $Id) {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    if ($root.Current.ProcessId -ne $app.Id) { throw 'Unexpected process.' }
+    $filter = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter) |
+        Where-Object { $_.Current.ProcessId -eq $app.Id }
+}
+
+function Assert-DeliveredMail([string] $Kind) {
+    $script:stage = "finding delivered $Kind sample"
+    $subject = "Petr Mail $([char]183) $DeliveryTag $([char]183) $Kind"
+    $ids = @(foreach ($n in 0..49) {
+        $control = Get-PilotElements "PilotMessage$n"
+        if ($null -ne $control -and $control.Current.Name.Contains($subject)) { "PilotMessage$n"; break }
+    })
+    if ($ids.Count -ne 1) { throw 'Delivery not found.' }
+    Invoke-PilotButton $ids[0]
+    $script:stage = "checking delivered $Kind body"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 250
+        $ready = Get-PilotElements 'HtmlReady'
+        if ($null -eq $ready -or $ready.Current.Name -ne $subject) { continue }
+        $parts = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
+        $plain = @(Get-PilotElements 'PilotBody' | ForEach-Object { $_.Current.Name })
+        $body = ($parts + $plain) -join ' '
+        if ($Kind -eq 'Text' -and $body.Contains('KONEC-TEXT') -and $body.Contains('1 234,50') -and $body.Contains("P$([char]345)$([char]237)li$([char]353)")) {
+            Write-Host 'PASS  Delivered text, Czech characters, amount and end marker.'
+            return
+        }
+        if ($Kind -eq 'HTML' -and $parts -contains 'KONEC-HTML' -and $body.Contains("$([char]352)$([char]225)lek 2 L$([char]382)i$([char]269)ka 4")) {
+            Write-Host 'PASS  Delivered HTML, both native table rows and end marker.'
+            return
+        }
+    } while ($timer.Elapsed.TotalSeconds -lt 20)
+    throw 'Body mismatch.'
+}
+
+function Assert-DeliveredEvent([switch] $Detail) {
+    $script:stage = 'checking tagged event and local times'
+    $hits = @(Get-PilotElements 'PilotEvent' | Where-Object {
+        $_.Current.Name.Contains($DeliveryTag) -and $_.Current.Name.Contains('10:15') -and $_.Current.Name.Contains('10:35')
+    })
+    if ($hits.Count -ne 1) { throw 'Event mismatch.' }
+    if ($Detail) {
+        $hits[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        [void](Wait-PilotControl 'PilotEventBack')
+        Invoke-PilotButton 'PilotEventBack'
+        [void](Wait-PilotControl 'PilotAgendaDay0')
+        Write-Host 'PASS  Tagged event in agenda, detail open and return.'
+    } else {
+        Write-Host 'PASS  Tagged event in week with expected start and end.'
+    }
 }
 
 function Start-CheckedPilot([string[]] $Arguments) {
@@ -182,10 +240,23 @@ try {
         Write-Host 'PASS  Message body view.'
     }
 
+    if ($DeliveryTag) {
+        Assert-DeliveredMail 'HTML'
+        Assert-DeliveredMail 'Text'
+        Invoke-PilotButton 'PilotFolderSent'
+        [void](Wait-PilotControl 'PilotListSent')
+        Assert-DeliveredMail 'HTML'
+        Assert-DeliveredMail 'Text'
+        Write-Host 'PASS  Both samples verified in Sent Items.'
+        Invoke-PilotButton 'PilotFolderInbox'
+        [void](Wait-PilotControl 'PilotListInbox')
+    }
     Invoke-PilotButton 'PilotCalendar'
     [void](Wait-PilotControl 'PilotWeekDay0')
+    if ($DeliveryTag) { Assert-DeliveredEvent }
     Invoke-PilotButton 'PilotAgenda'
     [void](Wait-PilotControl 'PilotAgendaDay0')
+    if ($DeliveryTag) { Assert-DeliveredEvent -Detail }
     if ($owned) {
         Invoke-PilotButton 'PilotEvent'
         Invoke-PilotButton 'PilotEventBack'

@@ -119,9 +119,23 @@ impl Client {
                 link.task = None;
                 match result {
                     Ok(account) => {
-                        self.session
-                            .replace_inbox((*account.data).clone(), self.lang);
-                        self.session.select_loaded_folder(account.folder);
+                        let reload = if refreshed
+                            && link
+                                .account
+                                .as_ref()
+                                .is_some_and(|prior| prior.data.id == account.data.id)
+                        {
+                            self.session.refresh_loaded(
+                                (*account.data).clone(),
+                                account.folder,
+                                self.lang,
+                            )
+                        } else {
+                            self.session
+                                .replace_inbox((*account.data).clone(), self.lang);
+                            self.session.select_loaded_folder(account.folder);
+                            None
+                        };
                         link.account = Some(account);
                         link.refreshed = refreshed;
                         link.error = None;
@@ -129,6 +143,10 @@ impl Client {
                         if !refreshed {
                             self.calendar = false;
                             self.week = true;
+                        }
+                        if let Some(i) = reload {
+                            self.load_body(i, cx);
+                            self.connection.refreshed = true;
                         }
                     }
                     Err(error)

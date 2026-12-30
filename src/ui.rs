@@ -365,7 +365,14 @@ impl Component for Client {
         rows.push(
             Grid::new()
                 .grid_row(3)
-                .keyed_children([keyed(self.session.epoch, work)])
+                .keyed_children([keyed(
+                    if a.read_only {
+                        format!("{}-{}", a.address, a.folder as usize)
+                    } else {
+                        self.session.epoch.to_string()
+                    },
+                    work,
+                )])
                 .into(),
         );
         rows.push(if a.read_only {
@@ -725,6 +732,7 @@ impl Client {
                 format!("{caption} · {count}")
             };
             let mut button = tool(s, &name, false)
+                .automation_id(format!("PilotFolder{f:?}"))
                 .min_height(38.)
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .on_click(self.act(cx, Action::Folder(f)));

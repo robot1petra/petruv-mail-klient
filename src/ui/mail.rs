@@ -180,7 +180,7 @@ impl Client {
             .margin(Thickness::xy(12., 0.))
             .min_height(50.)
             .children((
-                title(heading),
+                title(heading).automation_id(format!("PilotList{:?}", a.folder)),
                 hbox(3.).grid_column(1).children((
                     toggle.tooltip(filter),
                     labeled(
@@ -216,12 +216,13 @@ impl Client {
                 sender: cx.sender(),
             };
             let items = a.items.clone();
+            let identities = items.clone();
             let keys = a.visible.clone();
             let rows = keys.clone();
             let source = VirtualSource::new(
                 self.session.revision,
                 rows.len(),
-                move |n| keys[n],
+                move |n| identities[keys[n]].mail.id.clone(),
                 move |n| {
                     let id = rows[n];
                     let date = |i: usize| {
@@ -288,7 +289,9 @@ impl Client {
         } else {
             self.reader(cx, i, item, width)
         };
-        Grid::new().keyed_children([keyed(i, content)]).into()
+        Grid::new()
+            .keyed_children([keyed(item.mail.id.clone(), content)])
+            .into()
     }
 
     fn reader(&self, cx: &Ctx, i: usize, item: &Item, width: f64) -> View {
