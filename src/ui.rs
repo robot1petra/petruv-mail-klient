@@ -1,4 +1,4 @@
-//! Windows Reactor shell. Only compiled for the local demo.
+//! Windows Reactor shell. One shell for live data, the offline self-test and HTML fixtures.
 //! Mail and calendar content is displayed as inert text, never as markup or URLs.
 use crate::options::Options;
 use crate::{
@@ -7,11 +7,13 @@ use crate::{
     mailbox::{Action, Field, Folder, Item, Layout, Notice, Session},
 };
 use std::rc::Rc;
+mod connected;
 mod document;
 use windows_reactor::{GridLength as G, *};
 
 #[derive(Clone)]
 pub enum Command {
+    Network(connected::Request),
     Resize(WindowSize),
     Logo(u64, usize),
     Calendar(bool),
@@ -26,6 +28,7 @@ pub enum Command {
 }
 
 pub struct Client {
+    connection: connected::Connection,
     lang: Language,
     session: Session,
     width: f64,
@@ -119,11 +122,13 @@ impl Component for Client {
     type Input = Options;
     type Message = Command;
     fn create(options: &Options, _: &ComponentContext<Self>) -> Self {
-        let mut session = Session::localized(options.lang);
+        let mut session = Session::default();
         if let Some(n) = options.fixture {
+            session = Session::localized(options.lang);
             session.dispatch(0, Action::Open(n + 3));
         }
         Self {
+            connection: connected::Connection::default(),
             lang: options.lang,
             logo: false,
             session,
@@ -142,8 +147,15 @@ impl Component for Client {
             body: ElementRef::new(),
         }
     }
-    fn update(&mut self, cmd: Command, _: &ComponentContext<Self>) {
+    fn update(&mut self, cmd: Command, cx: &ComponentContext<Self>) {
         match cmd {
+            Command::Resize(size) => self.width = size.width.max(360.),
+            Command::Network(request) => {
+                if cx.input().fixture.is_none() {
+                    self.handle_request(request, cx);
+                }
+            }
+            _ if self.session.accounts.is_empty() || self.connection.task.is_some() => {}
             Command::Logo(epoch, id) => {
                 if self.session.epoch == epoch
                     && self.session.active().selected == Some(id)
@@ -153,8 +165,12 @@ impl Component for Client {
                     self.logo = true;
                 }
             }
-            Command::Resize(size) => self.width = size.width.max(360.),
             Command::Calendar(value) => {
+                self.connection.refreshed = false;
+                if !value && self.connection.account.is_some() {
+                    self.session.dispatch(self.session.epoch, Action::Close);
+                    self.connection.error = None;
+                }
                 if value && !self.calendar {
                     self.week = false;
                 }
@@ -175,6 +191,15 @@ impl Component for Client {
                 {
                     self.calendar = false;
                 }
+                if let Action::Open(i) = action
+                    && self.connection.account.is_some()
+                    && epoch == self.session.epoch
+                    && self.session.active().visible.contains(&i)
+                {
+                    self.session.dispatch(epoch, Action::Open(i));
+                    self.load_body(i, cx);
+                    return;
+                }
                 let before = self.session.active().selected;
                 self.session.dispatch(epoch, action);
                 if self.session.active().selected != before {
@@ -187,15 +212,18 @@ impl Component for Client {
 
     fn view(&self, options: &Options, cx: &mut Ctx) -> View {
         let l = self.lang;
-        let a = self.session.active();
-        let layout = Layout::new(self.width, self.folded);
+
         cx.on_window_size(cx.callback(Command::Resize));
         let name = l.pick("Pošta a kalendář", "Mail and Calendar");
         let suffix = options
             .fixture
             .map(|n| format!(" · HTML {}", n + 1))
             .unwrap_or_default();
-        cx.window_title(format!("{} · {} · Demo{suffix}", name, a.address));
+        if options.fixture.is_some() {
+            cx.window_title(format!("{} · {} · Demo{suffix}", name, self.session.active().address));
+        } else {
+            cx.window_title(name);
+        }
         cx.window_visuals(
             WindowVisuals::new()
                 .backdrop(SystemBackdrop::Mica)
@@ -207,6 +235,14 @@ impl Component for Client {
                     ..Default::default()
                 }),
         );
+        if self.session.accounts.is_empty() || self.connection.task.is_some() {
+            return self.landing(cx, options.offline_test);
+        }
+        let a = self.session.active();
+        let mut layout = Layout::new(self.width, self.folded);
+        if a.read_only && layout.nav > 0. {
+            layout.reader += layout.nav;
+        }
         let draft = a
             .selected
             .filter(|i| a.items[*i].folder == Folder::Drafts && !self.calendar);
@@ -223,8 +259,12 @@ impl Component for Client {
             }
             None
         });
-        let mut rows: Vec<View> = vec![self.header(cx), self.commands(cx)];
-        if layout.nav == 0. && !self.calendar && a.selected.is_none() {
+        let mut rows = if a.read_only {
+            vec![self.read_header(cx, options.offline_test), self.read_commands(cx)]
+        } else {
+            vec![self.header(cx), self.commands(cx)]
+        };
+        if !self.calendar && a.selected.is_none() && (layout.nav == 0. || (a.read_only && self.width <= 840.)) {
             rows.push(
                 Border::new()
                     .grid_row(2)
@@ -234,7 +274,11 @@ impl Component for Client {
             );
         }
         let work: View = if self.calendar {
-            self.calendar_view(cx)
+            if let Some(account) = &self.connection.account {
+                self.read_calendar(cx, account)
+            } else {
+                self.calendar_view(cx)
+            }
         } else if layout.nav == 0. {
             if a.selected.is_some() {
                 self.detail(cx, layout.reader)
@@ -254,6 +298,9 @@ impl Component for Client {
                         .background(ThemeBrush::CardBackground)
                         .content(self.detail(cx, layout.reader)),
                 ));
+            if a.read_only {
+                panel.into()
+            } else {
             Grid::new()
                 .columns([G::Pixel(layout.nav), G::STAR])
                 .children((
@@ -268,6 +315,7 @@ impl Component for Client {
                         .content(panel),
                 ))
                 .into()
+            }
         };
         rows.push(
             Grid::new()
@@ -275,7 +323,7 @@ impl Component for Client {
                 .keyed_children([keyed(self.session.epoch, work)])
                 .into(),
         );
-        rows.push(self.status(cx));
+        rows.push(if a.read_only { self.read_status() } else { self.status(cx) });
         let root = Grid::new()
             .rows([G::Auto, G::Auto, G::Auto, G::STAR, G::Auto])
             .children(rows);
@@ -322,7 +370,11 @@ impl Client {
     }
 
     fn search(&self, cx: &Ctx) -> TextBox {
-        let label = self.lang.pick("Hledat v účtu", "Search this account");
+        let label = if self.session.active().read_only {
+            self.lang.pick("Hledat v načtených hlavičkách", "Search loaded headers")
+        } else {
+            self.lang.pick("Hledat v účtu", "Search this account")
+        };
         let epoch = self.session.epoch;
         TextBox::new()
             .placeholder_text(label)

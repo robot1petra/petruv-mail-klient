@@ -3,7 +3,7 @@
 .SYNOPSIS
   Capture local HTML fixtures in the native Windows demo, using Windows PowerShell 5.1.
 .EXAMPLE
-  .\scripts\Capture-Html.ps1 -Exe .\dist\petr-mail-demo.exe -OutputDir .\captures -FullScroll
+  .\scripts\Capture-Html.ps1 -Exe .\dist\petr-mail.exe -OutputDir .\captures -FullScroll
 .EXAMPLE
   .\scripts\Capture-Html.ps1 -Fixture 2,5 -Width 465 -Lang en
 .NOTES
@@ -13,7 +13,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string] $Exe = (Join-Path $PSScriptRoot '..\target\x86_64-pc-windows-msvc\release\petr-mail-demo.exe'),
+    [string] $Exe = (Join-Path $PSScriptRoot '..\target\x86_64-pc-windows-msvc\release\petr-mail.exe'),
     [string] $OutputDir = (Join-Path $PSScriptRoot '..\captures'),
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
     [ValidateRange(1, 7)][int[]] $Fixture = (1..7),
@@ -306,7 +306,7 @@ try {
     $checks = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'html-checkpoints.json') | ConvertFrom-Json
     if (![DemoCapture]::Interactive()) { throw 'No accessible input desktop. Unlock the session before capture.' }
     $binary = (Get-Item -LiteralPath $Exe -ErrorAction Stop).FullName
-    if ([IO.Path]::GetFileName($binary) -ne 'petr-mail-demo.exe') { throw 'Only the offline petr-mail-demo.exe is accepted.' }
+    if ([IO.Path]::GetFileName($binary) -ne 'petr-mail.exe') { throw 'Only petr-mail.exe with packaged HTML fixtures is accepted.' }
     $previousDpi = [DemoCapture]::SetThreadDpiAwarenessContext([IntPtr](-4))
     if ($previousDpi -eq [IntPtr]::Zero) { throw 'Could not enable per-monitor DPI awareness.' }
     foreach ($number in $Fixture) {

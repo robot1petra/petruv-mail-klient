@@ -5,26 +5,16 @@ edition = "2024"
 rust-version = "1.99"
 publish = false
 
-[features]
-default = []
-demo = ["dep:scraper"]
-graph = ["dep:oauth2", "dep:open", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:url", "dep:zeroize"]
-
-[[bin]]
-name = "petr-mail-demo"
-path = "src/main.rs"
-required-features = ["demo"]
-
 [dependencies]
-scraper = { version = "=0.24.0", optional = true, default-features = false }
+scraper = { version = "=0.24.0", default-features = false }
 chrono = "=0.4.42"
-oauth2 = { optional = true, version = "=5.0.0", default-features = false, features = ["reqwest-blocking", "timing-resistant-secret-traits"] }
-open = { optional = true, version = "=5.3.2", features = ["shellexecute-on-windows"] }
-reqwest = { optional = true, version = "=0.12.28", default-features = false, features = ["blocking", "native-tls"] }
-serde = { optional = true, version = "=1.0.228", features = ["derive"] }
-serde_json = { optional = true, version = "=1.0.145" }
-url = { optional = true, version = "=2.5.7" }
-zeroize = { optional = true, version = "=1.8.2" }
+oauth2 = { version = "=5.0.0", default-features = false, features = ["reqwest-blocking", "timing-resistant-secret-traits"] }
+open = { version = "=5.3.2", features = ["shellexecute-on-windows"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["blocking", "native-tls"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.145" }
+url = { version = "=2.5.7" }
+zeroize = { version = "=1.8.2" }
 
 [target.'cfg(windows)'.dependencies]
 windows-reactor = "=0.101.0"

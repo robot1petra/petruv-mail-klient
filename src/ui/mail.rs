@@ -1,6 +1,7 @@
 use super::*;
 
 struct RowStyle {
+    read_only: bool,
     selected: Option<usize>,
     epoch: u64,
     compact: bool,
@@ -94,6 +95,7 @@ impl RowStyle {
             );
         }
         let open = Button::new()
+            .automation_id(format!("PilotMessage{i}"))
             .style(ButtonStyle::Subtle)
             .padding(Thickness::xy(5., 9.))
             .horizontal_alignment(HorizontalAlignment::Stretch)
@@ -110,7 +112,7 @@ impl RowStyle {
                     .children(children),
             );
         let mut actions: Vec<View> = vec![open.into()];
-        if matches!(item.folder, Folder::Inbox | Folder::Archive) {
+        if !self.read_only && matches!(item.folder, Folder::Inbox | Folder::Archive) {
             let label = l.pick("Nahlásit spam", "Report spam");
             actions.push(
                 tool(Symbol::ReportHacked, label, false)
@@ -189,10 +191,12 @@ impl Client {
             } else {
                 l.pick("Žádné výsledky.", "No results.")
             })
+            .automation_id(if a.items.is_empty() { "PilotEmpty" } else { "NoMatches" })
             .margin(16.)
             .into()
         } else {
             let style = RowStyle {
+                read_only: a.read_only,
                 selected: a.selected,
                 epoch: self.session.epoch,
                 compact: width < 300.,
@@ -252,10 +256,11 @@ impl Client {
                     title(l.pick("Vyberte zprávu", "Select a message"))
                         .horizontal_alignment(HorizontalAlignment::Center),
                     TextBlock::new()
-                        .text(l.pick(
-                            "Zde si ji můžete přečíst a odpovědět na ni.",
-                            "Read and reply to it here.",
-                        ))
+                        .text(if a.read_only {
+                            l.pick("Otevření nezmění stav přečtení.", "Opening a message keeps its read status.")
+                        } else {
+                            l.pick("Zde si ji můžete přečíst a odpovědět na ni.", "Read and reply to it here.")
+                        })
                         .text_wrapping(TextWrapping::Wrap)
                         .horizontal_alignment(HorizontalAlignment::Center),
                 ))
@@ -286,6 +291,10 @@ impl Client {
             false,
             self.act(cx, Action::Close),
         );
+        let read_only = self.session.active().read_only;
+        let bar = if read_only {
+            hbox(8.).children((back, inline(l.pick("Prostý text", "Plain text")))).into()
+        } else {
         let mut tools = vec![
             tool(Symbol::MailReply, reply, width >= 357.)
                 .on_click(self.act(cx, Action::Reply(i)))
@@ -330,7 +339,7 @@ impl Client {
                 self.act(cx, Action::Report(i)),
             ));
         }
-        let bar = if single {
+        if single {
             tools.insert(0, back);
             hbox(6.).children(tools).into()
         } else {
@@ -341,6 +350,7 @@ impl Client {
                     Border::new().grid_column(1).content(back),
                 ))
                 .into()
+        }
         };
         let mut pieces: Vec<View> = vec![
             text(subject(item, l))
@@ -368,7 +378,7 @@ impl Client {
                 "{}  {}\n{}  {}",
                 l.pick("Od", "From"),
                 m.from,
-                l.pick("Komu", "To"),
+                if read_only { l.pick("Schránka", "Mailbox") } else { l.pick("Komu", "To") },
                 item.to
             ))
             .into(),
@@ -391,12 +401,24 @@ impl Client {
                 self.logo,
                 cx.message(Command::Logo(self.session.epoch, i)),
             ));
+        } else if read_only {
+            if let Some(error) = self.connection.error {
+                pieces.push(warning(connected::explain(error, l).to_owned()));
+            } else {
+                let body = if item.body.trim().is_empty() {
+                    l.pick("(prázdná zpráva)", "(empty message)")
+                } else {
+                    &item.body
+                };
+                pieces.push(text(body).automation_id("PilotBody").font_size(14.).line_height(22.).into());
+            }
         } else {
             pieces.push(text(&item.body).font_size(14.).line_height(22.).into());
         }
         if !item.quote.is_empty() {
             pieces.push(text(&item.quote).font_size(13.).into());
         }
+        if !read_only {
         pieces.push(
             hbox(8.)
                 .children((
@@ -409,6 +431,7 @@ impl Client {
                 ))
                 .into(),
         );
+        }
         let content = StackPanel::new()
             .spacing(16.)
             .margin(Thickness::xy((width * 0.05).clamp(14., 26.), 21.))

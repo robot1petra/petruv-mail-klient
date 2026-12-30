@@ -1,4 +1,4 @@
-//! State machine for the disposable, in-memory demo. No transport capabilities.
+//! In-memory mailbox state. The Graph inbox only accepts navigation and filters.
 use crate::{
     demo,
     language::Language,
@@ -111,9 +111,10 @@ pub struct Mailbox {
     pub notice: Option<Notice>,
     pub counts: [usize; 6],
     incoming: usize,
+    pub read_only: bool,
 }
 impl Mailbox {
-    fn new(snapshot: Snapshot, lang: Language) -> Self {
+    fn new(snapshot: Snapshot, lang: Language, read_only: bool) -> Self {
         let items: Vec<_> = snapshot
             .messages
             .into_iter()
@@ -121,7 +122,7 @@ impl Mailbox {
             .map(|(index, mut mail)| {
                 let html = index
                     .checked_sub(3)
-                    .filter(|n| snapshot.id == "work" && *n < crate::html::FIXTURES.len())
+                    .filter(|n| !read_only && snapshot.id == "work" && *n < crate::html::FIXTURES.len())
                     .map(|n| {
                         mail.subject = format!("HTML {} · {}", n + 1, crate::html::FIXTURES[n].0);
                         mail.name = "Ateliér HTML".into();
@@ -138,6 +139,8 @@ impl Mailbox {
                         .take(100)
                         .collect();
                     plain
+                } else if read_only {
+                    String::new()
                 } else {
                     demo::body(&snapshot.id, &mail.id)
                 };
@@ -159,6 +162,7 @@ impl Mailbox {
             address: snapshot.address,
             events: snapshot.events,
             incoming: items.len(),
+            read_only,
             items: Rc::new(items),
             visible: Rc::default(),
             folder: Folder::Inbox,
@@ -261,6 +265,11 @@ impl Mailbox {
     fn apply(&mut self, action: Action) {
         use crate::mailbox::Folder as F;
         use Action::*;
+        if self.read_only
+            && !matches!(action, Search(_) | Unread | Reverse | Open(_) | Close)
+        {
+            return;
+        }
         let active = |i| self.selected == Some(i);
         let draft = |i: usize| active(i) && self.items[i].folder == F::Drafts;
         if self.confirmation.is_some() && !matches!(action, Cancel | Confirm(..)) {
@@ -284,7 +293,7 @@ impl Mailbox {
             Reverse => self.reverse = !self.reverse,
             Open(i) if self.visible.contains(&i) => {
                 self.selected = Some(i);
-                if self.items[i].mail.unread {
+                if !self.read_only && self.items[i].mail.unread {
                     self.item_mut(i).mail.unread = false;
                 }
             }
@@ -372,6 +381,7 @@ impl Mailbox {
     }
 }
 
+#[derive(Default)]
 pub struct Session {
     pub accounts: Vec<Mailbox>,
     pub current: usize,
@@ -380,6 +390,18 @@ pub struct Session {
     pub revision: u64,
 }
 impl Session {
+    pub fn replace_inbox(&mut self, snapshot: Snapshot, language: Language) {
+        self.accounts = vec![Mailbox::new(snapshot, language, true)];
+        self.current = 0;
+        self.epoch += 1;
+        self.revision += 1;
+    }
+    pub fn set_body(&mut self, index: usize, body: String) {
+        let a = &mut self.accounts[self.current];
+        if a.read_only && a.selected == Some(index) {
+            a.item_mut(index).body = body;
+        }
+    }
     pub fn local() -> Self {
         Self::localized(Language::Cs)
     }
@@ -387,7 +409,7 @@ impl Session {
         Self {
             accounts: demo::accounts()
                 .into_iter()
-                .map(|s| Mailbox::new(s, lang))
+                .map(|s| Mailbox::new(s, lang, false))
                 .collect(),
             current: 0,
             epoch: 0,
@@ -457,6 +479,25 @@ impl Layout {
 mod tests {
     use super::*;
     use Action::{Cancel, Confirm, Edit, Open, Reply, Report, Search, Send};
+    #[test]
+    fn read_only_inbox_never_receives_fixture_markup_or_simulates_writes() {
+        let mut session = Session::default();
+        let mut snapshot = demo::accounts().remove(0);
+        snapshot.messages.truncate(4);
+        snapshot.messages[3].unread = true;
+        session.replace_inbox(snapshot, Language::Cs);
+        let epoch = session.epoch;
+        for action in [Open(3), Reply(3), Report(3), Action::Write] {
+            session.dispatch(epoch, action);
+        }
+        assert_eq!(session.active().selected, Some(3));
+        assert_eq!(session.active().confirmation, None);
+        let item = &session.active().items[3];
+        assert!(item.mail.unread && item.html.is_none() && item.body.is_empty());
+        session.set_body(3, "live".into());
+        assert_eq!(session.active().items[3].body, "live");
+    }
+
     #[test]
     fn widths_match_reference() {
         for (w, nav, list, reader) in [

@@ -7,8 +7,8 @@ fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let Some(options) = Options::parse(&args, system) else {
         alert(system.pick(
-            "Použijte --lang cs, --lang en nebo --lang auto.",
-            "Use --lang cs, --lang en or --lang auto.",
+            "Použijte --lang cs, --lang en nebo --lang auto. Pro test bez sítě zadejte --self-test.",
+            "Use --lang cs, --lang en or --lang auto. Use --self-test for synthetic data.",
         ));
         return ExitCode::from(2);
     };

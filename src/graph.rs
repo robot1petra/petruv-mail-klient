@@ -16,6 +16,7 @@ pub use crate::model::{Event, Message, Snapshot};
 /// Never propagate request URLs, tokens, response bodies or server error text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GraphError {
+    WrongAccount,
     Access,
     Network,
     Throttled,
@@ -33,7 +34,12 @@ const TEXT_BODY: &str = r#"IdType="ImmutableId", outlook.body-content-type="text
 const UTC_EVENTS: &str = r#"IdType="ImmutableId", outlook.timezone="UTC""#;
 
 /// The first inbox page and the current seven local dates in the primary calendar.
-pub fn fetch(token: &str) -> Result<Snapshot, GraphError> {
+/// Require an explicit account match before any mailbox requests. A calendar
+/// failure is not an empty calendar. Access failures invalidate the session.
+pub fn fetch_for(
+    token: &str,
+    expected: &str,
+) -> Result<(Snapshot, Option<GraphError>), GraphError> {
     let client = client()?;
     let profile: Profile = get(
         &client,
@@ -42,8 +48,7 @@ pub fn fetch(token: &str) -> Result<Snapshot, GraphError> {
         None,
         64 * 1024,
     )?;
-    let address = profile.address()?;
-    validate_id(&profile.id)?;
+    let address = profile.verify(expected)?;
 
     let today = Local::now().date_naive();
     let inbox: Page<MailRow> = get(&client, token, inbox_url()?, Some(IMMUTABLE), 2 * MIB)?;
@@ -56,20 +61,33 @@ pub fn fetch(token: &str) -> Result<Snapshot, GraphError> {
         .map(|row| row.message(today))
         .collect::<Result<_, _>>()?;
 
-    let calendar: Page<EventRow> = get(
-        &client,
+    let (events, issue) = match calendar_page(&client, token, today) {
+        Ok(events) => (events, None),
+        Err(GraphError::Access) => return Err(GraphError::Access),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let snapshot = Snapshot {
+        id: profile.id,
+        address,
+        messages,
+        events,
+    };
+    Ok((snapshot, issue))
+}
+
+fn calendar_page(
+    client: &Client,
+    token: &str,
+    today: NaiveDate,
+) -> Result<Vec<Event>, GraphError> {
+    let page: Page<EventRow> = get(
+        client,
         token,
         calendar_url(today)?,
         Some(UTC_EVENTS),
         4 * MIB,
     )?;
-    let events = calendar.events()?;
-    Ok(Snapshot {
-        id: profile.id,
-        address,
-        messages,
-        events,
-    })
+    page.events()
 }
 
 /// Request the selected message only. This never changes isRead.
@@ -212,6 +230,16 @@ struct Profile {
 }
 
 impl Profile {
+    fn verify(&self, expected: &str) -> Result<String, GraphError> {
+        validate_id(&self.id)?;
+        let address = self.address()?;
+        if expected.is_ascii() && address.eq_ignore_ascii_case(expected) {
+            Ok(address)
+        } else {
+            Err(GraphError::WrongAccount)
+        }
+    }
+
     fn address(&self) -> Result<String, GraphError> {
         [self.mail.as_deref(), self.user_principal_name.as_deref()]
             .into_iter()
@@ -446,6 +474,7 @@ fn display_text(raw: &str, multiline: bool) -> String {
             | '\u{200b}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{e0000}'..='\u{e007f}'
             | '\u{feff}' => text.push('�'),
             _ if c.is_control() => text.push('�'),
             _ => text.push(c),
@@ -515,7 +544,13 @@ mod tests {
             "id": "123", "mail": null, "userPrincipalName": "box@example.test"
         }))
         .unwrap();
-        assert_eq!(profile.address().unwrap(), "box@example.test");
+        assert_eq!(profile.verify("BOX@example.test").unwrap(), "box@example.test");
+        assert_eq!(profile.verify("other@example.test"), Err(GraphError::WrongAccount));
+        let other = Profile {
+            mail: Some("other@example.test".into()),
+            ..profile
+        };
+        assert_eq!(other.verify("box@example.test"), Err(GraphError::WrongAccount));
     }
 
     #[test]

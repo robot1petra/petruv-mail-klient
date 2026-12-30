@@ -112,6 +112,7 @@ fn read_only_token(response: BasicTokenResponse) -> Result<Zeroizing<String>, Au
             granted.iter().any(|scope| {
                 let name = scope
                     .strip_prefix("https://graph.microsoft.com/")
+                    .or_else(|| scope.strip_prefix("https%3A%2F%2Fgraph.microsoft.com%2F"))
                     .unwrap_or(scope);
                 !SCOPES
                     .iter()
@@ -370,6 +371,11 @@ mod tests {
             BasicTokenType::Bearer,
             EmptyExtraTokenFields {},
         );
+        let prefix = "https%3A%2F%2Fgraph.microsoft.com%2F";
+        response.set_scopes(Some(vec![Scope::new(format!("{prefix}Mail.Read"))]));
+        assert!(read_only_token(response.clone()).is_ok());
+        response.set_scopes(Some(vec![Scope::new(format!("{prefix}Mail.Send"))]));
+        assert!(read_only_token(response.clone()).is_err());
         response.set_scopes(Some(vec![Scope::new("Mail.Send".into())]));
         assert_eq!(
             read_only_token(response.clone()).err(),

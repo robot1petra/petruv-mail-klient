@@ -3,6 +3,7 @@ use crate::{html::FIXTURES, language::Language};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     pub lang: Language,
+    pub offline_test: bool,
     pub fixture: Option<usize>,
     pub width: u16,
     pub dark: bool,
@@ -14,10 +15,12 @@ impl Options {
         let mut fixture = None;
         let mut width = None;
         let mut lang = vec![];
+        let mut offline_test = false;
         let mut dark = false;
         while let Some(arg) = iter.next() {
             match arg.as_str() {
-                "--fixture" if fixture.is_none() => {
+                "--self-test" if !offline_test && fixture.is_none() => offline_test = true,
+                "--fixture" if fixture.is_none() && !offline_test => {
                     let index = iter.next()?.parse::<usize>().ok()?.checked_sub(1)?;
                     FIXTURES.get(index)?;
                     fixture = Some(index);
@@ -40,6 +43,7 @@ impl Options {
         }
         Some(Self {
             lang: Language::resolve(&lang, system)?,
+            offline_test,
             fixture,
             width: width.unwrap_or(1280),
             dark,
@@ -68,6 +72,8 @@ mod tests {
             }
         }
         for arg in [
+            "--self-test --fixture 2",
+            "--fixture 2 --self-test",
             "--fixture 0",
             "--fixture 8",
             "--fixture test.html",

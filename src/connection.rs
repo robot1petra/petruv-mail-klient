@@ -1,0 +1,149 @@
+//! Single-session read access. Only the explicit self-test uses local data.
+use chrono::{Duration, Local};
+use crate::auth::{self, AuthError};
+use crate::graph::{self, Event, GraphError, Message, Snapshot};
+use crate::options::Options;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+// Public Entra application identifier. No client secret, tenant credentials or mailbox.
+pub const CLIENT_ID: &str = "b976f5ff-c9c8-4516-90a4-c5c8f542fd56";
+
+pub fn valid_address(value: &str) -> bool {
+    let Some((name, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !name.is_empty()
+        && name.len() <= 64
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+        && domain.eq_ignore_ascii_case("outlook.com")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Login(AuthError),
+    Read(GraphError),
+    Address,
+}
+
+#[derive(Clone)]
+enum Source {
+    Local,
+    Graph(Arc<Zeroizing<String>>),
+}
+
+#[derive(Clone)]
+pub struct Account {
+    source: Source,
+    pub data: Arc<Snapshot>,
+    pub calendar_issue: Option<GraphError>,
+}
+
+impl Account {
+    pub fn connect(options: Options, address: &str) -> Result<Self, Failure> {
+        if options.offline_test {
+            return Ok(Self::fixture());
+        }
+        if !valid_address(address) {
+            return Err(Failure::Address);
+        }
+        let token = auth::sign_in(CLIENT_ID).map_err(Failure::Login)?;
+        Self::read(Arc::new(token), address).map_err(Failure::Read)
+    }
+
+    fn read(token: Arc<Zeroizing<String>>, expected: &str) -> Result<Self, GraphError> {
+        let (data, calendar_issue) = graph::fetch_for(&token, expected)?;
+        Ok(Self {
+            source: Source::Graph(token),
+            data: Arc::new(data),
+            calendar_issue,
+        })
+    }
+
+    pub fn refresh(&self) -> Result<Self, Failure> {
+        match &self.source {
+            Source::Local => Ok(Self::fixture()),
+            Source::Graph(token) => {
+                let updated = Self::read(token.clone(), &self.data.address).map_err(Failure::Read)?;
+                if updated.data.id != self.data.id {
+                    return Err(Failure::Read(GraphError::WrongAccount));
+                }
+                Ok(updated)
+            }
+        }
+    }
+
+    pub fn body(&self, index: usize) -> Result<String, GraphError> {
+        let row = self.data.messages.get(index).ok_or(GraphError::InvalidData)?;
+        match &self.source {
+            Source::Local => Ok("Pilot · 123\nPlain text only. <b>Test</b>".into()),
+            Source::Graph(token) => graph::body(token, &row.id),
+        }
+    }
+
+    fn fixture() -> Self {
+        let start = Local::now();
+        let address = "pilot@example.test".to_owned();
+        let data = Snapshot {
+            id: "local".into(),
+            address: address.clone(),
+            messages: vec![Message {
+                id: "A".into(),
+                subject: "Pilot · 123".into(),
+                name: "Alex".into(),
+                from: address.clone(),
+                reply_to: String::new(),
+                time: "09:15".into(),
+                preview: "Plain text only.".into(),
+                unread: true,
+                attachment: false,
+            }],
+            events: vec![Event {
+                id: "B".into(),
+                subject: "Demo · 123".into(),
+                start,
+                end: start + Duration::minutes(20),
+                all_day: false,
+                location: "Room 1".into(),
+                organizer: address,
+            }],
+        };
+        Self {
+            source: Source::Local,
+            data: Arc::new(data),
+            calendar_issue: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::language::Language;
+
+    #[test]
+    fn offline_test_never_needs_credentials() {
+        assert!(auth::valid_client_id(CLIENT_ID));
+        let args = ["--self-test".into(), "--lang=cs".into()];
+        let options = Options::parse(&args, Language::En).unwrap();
+        assert_eq!(options.lang, Language::Cs);
+        let account = Account::connect(options, "").unwrap();
+        let refreshed = account.refresh().unwrap();
+        assert!(refreshed.calendar_issue.is_none());
+        assert_eq!(refreshed.data.events.len(), 1);
+        assert!(refreshed.body(0).unwrap().contains("<b>Test</b>"));
+        assert!(refreshed.data.messages[0].unread);
+        assert_eq!(refreshed.body(1), Err(GraphError::InvalidData));
+    }
+
+    #[test]
+    fn reject_ambiguous_startup_and_non_test_domains() {
+        let args = ["--self-test".into(), "--self-test".into()];
+        assert!(Options::parse(&args, Language::Cs).is_none());
+        assert!(valid_address("EXAMPLE@Outlook.com"));
+        let options = Options::parse(&[], Language::En).unwrap();
+        for a in ["", "a@b", "a@b@outlook.com", "a@outlook.com.invalid"] {
+            assert_eq!(Account::connect(options, a).err(), Some(Failure::Address));
+        }
+    }
+}
