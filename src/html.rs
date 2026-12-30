@@ -84,6 +84,7 @@ pub enum Block {
 #[derive(Clone, Copy, Default)]
 struct Style {
     bold: bool,
+    heavy_face: bool,
     italic: bool,
     heading: bool,
     centered: bool,
@@ -221,7 +222,7 @@ impl Builder {
         self.emphasis = s.emphasis;
         self.runs.push(Run {
             text: value,
-            bold: s.bold || s.heading,
+            bold: s.bold || s.heavy_face || s.heading,
             italic: s.italic,
         });
     }
@@ -291,6 +292,25 @@ impl Builder {
             "normal" | "400" | "300" | "200" | "100"
         ) {
             s.bold = false;
+        }
+        // Some email generators select a named font face instead of a numeric weight.
+        // Project the hint only. The renderer never loads a font from a message.
+        if let Some(face) = style_value(el, "font-family")
+            .split(',')
+            .next()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| el.attr("face"))
+        {
+            let face = face.trim().trim_matches(['\'', '"']).to_ascii_lowercase();
+            s.heavy_face = [
+                " semibold",
+                " semi bold",
+                " semi-bold",
+                " bold",
+                " demi bold",
+            ]
+            .iter()
+            .any(|suffix| face.ends_with(suffix));
         }
         s.italic |= matches!(tag, "i" | "em" | "cite") || style_value(el, "font-style") == "italic";
         s.heading |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
@@ -1007,6 +1027,16 @@ mod tests {
             result
                 .iter()
                 .any(|b| matches!(b, Block::Table { cols: 2, .. }))
+        );
+    }
+    #[test]
+    fn named_weight_applies_only_to_the_requested_face() {
+        let doc = convert(
+            r#"<p>Plan <span style="font-family:'Segoe UI Semibold',sans-serif;font-weight:normal">25<span style="font-family:Segoe UI"> per year</span></span> terms</p>"#,
+            En,
+        );
+        assert!(
+            matches!(&doc[0],Block::Paragraph{runs,..} if runs.iter().map(|r|r.bold).collect::<Vec<_>>()==[false,true,false,false])
         );
     }
     #[test]
