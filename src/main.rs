@@ -3,8 +3,19 @@
 fn main() -> std::process::ExitCode {
     use petr_mail::{language::Language, options::Options, ui::Client};
     use std::process::ExitCode;
-    let system = Language::system();
+
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["--convert-isolated"] {
+        return if petr_mail::isolated::worker() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    if args == ["--probe-reader"] {
+        std::process::exit(petr_mail::isolated::probe())
+    }
+    let system = Language::system();
     let Some(options) = Options::parse(&args, system) else {
         alert(system.pick(
             "Použijte --lang cs, --lang en nebo --lang auto. Pro test bez sítě zadejte --self-test.",

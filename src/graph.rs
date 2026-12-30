@@ -1,7 +1,10 @@
-//! Read-only Graph v1.0. Call on a worker thread. Data and tokens stay in memory.
+//! Graph v1.0. Call on a worker thread. Data and tokens stay in memory.
 //! Untrusted strings are display text only. Never pass them to an HTML/RTF parser,
 //! shell, auto-linker or URL loader.
 
+pub(crate) mod delivery;
+
+use crate::mailbox::Folder;
 use std::io::Read;
 use std::time::Duration;
 
@@ -40,6 +43,20 @@ pub fn fetch_for(
     token: &str,
     expected: &str,
 ) -> Result<(Snapshot, Option<GraphError>), GraphError> {
+    fetch_folder(token, expected, Folder::Inbox, None).map(|p| (p.snapshot, p.issue))
+}
+
+pub(crate) struct FolderData {
+    pub snapshot: Snapshot,
+    pub issue: Option<GraphError>,
+    pub next: Option<Url>,
+}
+pub(crate) fn fetch_folder(
+    token: &str,
+    expected: &str,
+    folder: Folder,
+    search: Option<&str>,
+) -> Result<FolderData, GraphError> {
     let client = client()?;
     let profile: Profile = get(
         &client,
@@ -51,7 +68,13 @@ pub fn fetch_for(
     let address = profile.verify(expected)?;
 
     let today = Local::now().date_naive();
-    let inbox: Page<MailRow> = get(&client, token, inbox_url()?, Some(IMMUTABLE), 2 * MIB)?;
+    let inbox: Page<MailRow> = get(
+        &client,
+        token,
+        list_url(folder, search)?,
+        Some(IMMUTABLE),
+        2 * MIB,
+    )?;
     if inbox.value.len() > INBOX_SIZE {
         return Err(InvalidData);
     }
@@ -72,7 +95,11 @@ pub fn fetch_for(
         messages,
         events,
     };
-    Ok((snapshot, issue))
+    Ok(FolderData {
+        snapshot,
+        issue,
+        next: continuation(inbox.next_link, folder, search)?,
+    })
 }
 
 fn calendar_page(client: &Client, token: &str, today: NaiveDate) -> Result<Vec<Event>, GraphError> {
@@ -84,6 +111,36 @@ fn calendar_page(client: &Client, token: &str, today: NaiveDate) -> Result<Vec<E
         4 * MIB,
     )?;
     page.events()
+}
+
+#[derive(Clone)]
+pub enum Reading {
+    Text(String),
+    Document(Vec<crate::html::Block>),
+}
+
+#[cfg(windows)]
+pub fn reading(
+    token: &str,
+    id: &str,
+    lang: crate::language::Language,
+) -> Result<Reading, GraphError> {
+    let url = body_url(id)?;
+    let result: Result<BodyRow, _> = get(&client()?, token, url, Some(IMMUTABLE), 5 * MIB);
+    match result {
+        Ok(row) if row.id != id => return Err(InvalidData),
+        Ok(row) if row.body.content_type.eq_ignore_ascii_case("text") => {
+            return row.plain_text(id).map(Reading::Text);
+        }
+        Ok(row) if row.body.content_type.eq_ignore_ascii_case("html") => {
+            if let Some(blocks) = crate::isolated::read(row.body.content, lang) {
+                return Ok(Reading::Document(blocks));
+            }
+        }
+        Err(e) if e != InvalidData => return Err(e),
+        _ => {}
+    }
+    body(token, id).map(Reading::Text)
 }
 
 /// Request the selected message only. This never changes isRead.
@@ -102,10 +159,18 @@ fn endpoint(segments: &[&str], select: &str) -> Result<Url, GraphError> {
     Ok(url)
 }
 
-fn inbox_url() -> Result<Url, GraphError> {
+fn folder_url(folder: Folder) -> Result<Url, GraphError> {
+    let key = match folder {
+        Folder::Inbox => "inbox",
+        Folder::Drafts => "drafts",
+        Folder::Sent => "sentitems",
+        Folder::Archive => "archive",
+        Folder::Junk => "junkemail",
+        Folder::Deleted => "deleteditems",
+    };
     let mut url = endpoint(
-        &["mailFolders", "inbox", "messages"],
-        "id,subject,from,replyTo,receivedDateTime,bodyPreview,isRead,hasAttachments",
+        &["mailFolders", key, "messages"],
+        "id,subject,from,replyTo,receivedDateTime,isRead,hasAttachments",
     )?;
     url.query_pairs_mut()
         .append_pair("$orderby", "receivedDateTime desc")
@@ -113,6 +178,68 @@ fn inbox_url() -> Result<Url, GraphError> {
     Ok(url)
 }
 
+fn list_url(folder: Folder, search: Option<&str>) -> Result<Url, GraphError> {
+    let Some(raw) = search else {
+        return folder_url(folder);
+    };
+    let term = raw.trim();
+    if term.is_empty()
+        || term.chars().count() > 256
+        || term
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\\'))
+    {
+        return Err(InvalidData);
+    }
+    let mut url = endpoint(
+        &["messages"],
+        "id,subject,from,replyTo,receivedDateTime,isRead,hasAttachments",
+    )?;
+    url.query_pairs_mut()
+        .append_pair("$search", &format!(r#""{term}""#))
+        .append_pair("$top", &INBOX_SIZE.to_string());
+    Ok(url)
+}
+fn continuation(
+    link: Option<String>,
+    folder: Folder,
+    search: Option<&str>,
+) -> Result<Option<Url>, GraphError> {
+    let Some(raw) = link else { return Ok(None) };
+    let base = list_url(folder, search)?;
+    let url = Url::parse(&raw).map_err(|_| InvalidData)?;
+    if url.origin() != base.origin()
+        || !url.path().eq_ignore_ascii_case(base.path())
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.query().is_none()
+    {
+        return Err(InvalidData);
+    }
+    Ok(Some(url))
+}
+pub(crate) fn more_messages(
+    token: &str,
+    next: &Url,
+    folder: Folder,
+    search: Option<&str>,
+) -> Result<(Vec<Message>, Option<Url>), GraphError> {
+    let url = continuation(Some(next.to_string()), folder, search)?.ok_or(InvalidData)?;
+    let page: Page<MailRow> = get(&client()?, token, url, Some(IMMUTABLE), 2 * MIB)?;
+    let after = continuation(page.next_link, folder, search)?;
+    if after.as_ref() == Some(next) || page.value.len() > INBOX_SIZE {
+        return Err(InvalidData);
+    }
+    let today = Local::now().date_naive();
+    Ok((
+        page.value
+            .into_iter()
+            .map(|r| r.message(today))
+            .collect::<Result<Vec<_>, _>>()?,
+        after,
+    ))
+}
 fn calendar_url(date: NaiveDate) -> Result<Url, GraphError> {
     let mut url = endpoint(
         &["calendar", "calendarView"],
@@ -285,7 +412,7 @@ struct MailRow {
     from: Option<Recipient>,
     reply_to: Option<Vec<Recipient>>,
     received_date_time: String,
-    body_preview: Option<String>,
+
     is_read: bool,
     has_attachments: bool,
 }
@@ -328,7 +455,7 @@ impl MailRow {
             from,
             reply_to,
             time: received.format(format).to_string(),
-            preview: display_text(&self.body_preview.unwrap_or_default(), false),
+            preview: String::new(),
             unread: !self.is_read,
             attachment: self.has_attachments,
         })
@@ -456,7 +583,8 @@ impl EventRow {
 // separators conspicuous. Preserve ordinary newlines and tabs in the reader.
 fn display_text(raw: &str, multiline: bool) -> String {
     let mut text = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
+    let marked = crate::inspection::mark(raw);
+    let mut chars = marked.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '\r' | '\n' | '\u{2028}' | '\u{2029}' => {
@@ -466,12 +594,7 @@ fn display_text(raw: &str, multiline: bool) -> String {
                 text.push(if multiline { '\n' } else { ' ' });
             }
             '\t' if multiline => text.push(c),
-            '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{e0000}'..='\u{e007f}'
-            | '\u{feff}' => text.push('�'),
+
             _ if c.is_control() => text.push('�'),
             _ => text.push(c),
         }
@@ -485,8 +608,25 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn account_search_and_paging_stay_scoped() {
+        let url = list_url(Folder::Inbox, Some("škola & text")).unwrap();
+        assert_eq!(url.path(), "/v1.0/me/messages");
+        assert!(
+            url.query_pairs()
+                .any(|(k, v)| k == "$search" && v == r#""škola & text""#)
+        );
+        assert!(continuation(Some(url.to_string()), Folder::Inbox, Some("a")).is_ok());
+        for bad in [
+            "https://example.test/v1.0/me/messages?next=1",
+            "https://graph.microsoft.com/v1.0/users/other/messages?next=1",
+            "http://graph.microsoft.com/v1.0/me/messages?skip=1",
+        ] {
+            assert!(continuation(Some(bad.into()), Folder::Inbox, Some("a")).is_err());
+        }
+    }
+    #[test]
     fn inbox_is_metadata_only_and_message_ids_stay_in_one_segment() {
-        let url = inbox_url().unwrap();
+        let url = folder_url(Folder::Inbox).unwrap();
         assert_eq!(url.path(), "/v1.0/me/mailFolders/inbox/messages");
         let query = url
             .query_pairs()
@@ -573,10 +713,10 @@ mod tests {
         .unwrap();
         let m = row.message(Local::now().date_naive()).unwrap();
         assert_eq!(m.name, "Jana Od");
-        assert_eq!(m.from, "a�@example.test");
+        assert_eq!(m.from, "a[U+202E]@example.test");
         assert_eq!(m.reply_to, "b@example.test, c@example.test");
         assert!(m.subject.is_empty());
-        assert_eq!(m.preview, "první druhý");
+        assert!(m.preview.is_empty());
         assert!(m.unread && m.attachment);
     }
 

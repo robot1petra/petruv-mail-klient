@@ -4,19 +4,25 @@ Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101
 
 [Spuštění a ověření na PC](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/WINDOWS-TEST.md) · [Přihlášení](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/SIGNIN.md) · [Testy čtečky](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/TESTING.md)
 
+## Jednorázový test doručení
+
+Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sobě](docs/SIGNIN.md). Vyžaduje samostatný souhlas a po kliknutí na testovací tlačítko odešle dvě pevně dané zprávy a vytvoří jednu událost bez účastníků. Nepoužívá uložené přihlášení. Níže popsaná omezení platí pro běžný režim.
+
 ## Co lze vyzkoušet
 
 - Připojte vyhrazený testovací účet Outlook.com. Po ověření primární adresy se načte nejvýše 50 nejnovějších zpráv v Doručené poště a sedm místních dní hlavního kalendáře včetně dneška.
-- V seznamu lze řadit, filtrovat nepřečtené a vyhledávat v načtených hlavičkách. Tělo se vyžádá až po otevření zprávy. Otevření ponechá stav přečtení beze změny. Tlačítko Obnovit načte data znovu.
-- Kalendář má agendu, týdenní zobrazení a detail události. Žádné pozvánky se nepřijímají ani nevytvářejí.
+- Seznam lze řadit a filtrovat podle přečtení. Tlačítko hledání ve schránce odešle dotaz na Graph a prohledá odesílatele, předmět a obsah. Další stránka načítá až 50 zpráv. Při 1 000 výsledcích zpřesněte dotaz. Tělo se vyžádá až po otevření zprávy. Otevření ponechá stav přečtení beze změny. Tlačítko Obnovit načte data znovu.
+- Kalendář má agendu, týden, denní spirálu a detail události. Spirála používá stejné sedmidenní období. Žádné pozvánky se nepřijímají ani nevytvářejí.
 - **Přihlásit a zapamatovat** obnoví přístup při dalším spuštění pod stejným účtem Windows. Okno zavřete křížkem. **Přihlásit jen jednou** neukládá novou relaci.
 - Odpojit zapomene místní přihlášení, odstraní data z rozhraní a ukončí relaci klienta. Při dalším spuštění se vybírá účet znovu. Přihlášení v prohlížeči a souhlas udělený v Microsoftu mohou zůstat platné.
+
+[Stav přejímky podle PRD](docs/ACCEPTANCE.md)
 
 ## Omezení testovacího sestavení
 
 Používejte pouze testovací schránku s umělými daty. Balíček je nepodepsaný. Podporuje jednu relaci pro čtení a uchovává zprávy a schůzky pouze v paměti. Při zapamatování ukládá adresu a obnovovací token ve Správci pověření Windows. Chybí zápis, odesílání, skutečné hlášení spamu, práce s přílohami, ukládání offline a správa schůzek. Přepnutí účtu a simulované změny lze zkoušet jen na vzorech.
 
-Graph poskytuje klientu prostý text. Živý přenos proto neověřuje vzhled HTML ani úplnou detekci skrytého obsahu B12–B15. Původní styly, přílohy ani vzdálené obrázky se neotevírají. Vstupy z pošty a kalendáře vždy považujte za nedůvěryhodné. Velké či nepodporované odpovědi klient odmítne. Při chybě kalendáře se zobrazí důvod místo prázdného týdne.
+Čtečka převádí HTML v odděleném procesu AppContainer na nativní odstavce, nadpisy a tabulky. Při selhání převodu žádá Graph o prostý text. Úplná detekce skrytého obsahu B12–B15 zatím chybí. Původní styly, přílohy ani vzdálené obrázky se neotevírají. Vstupy z pošty a kalendáře vždy považujte za nedůvěryhodné. Velké či nepodporované odpovědi klient odmítne. Při chybě kalendáře se zobrazí důvod místo prázdného týdne.
 
 ## Spuštění
 

@@ -11,7 +11,8 @@
 .NOTES
   Use 64-bit Windows PowerShell. Default mode starts only the offline self-test.
   For -Live, leave the signed-in client on its inbox. The test also starts a
-  second copy to verify automatic restore, and closes only that copy.
+  second copy to verify automatic restore and checks address prefill in a
+  separate test window. It never submits that form and closes only its own copies.
   Controls are located by automation ID. No screenshots, clipboard or keyboard input.
 #>
 [CmdletBinding(DefaultParameterSetName = 'SelfTest')]
@@ -21,7 +22,9 @@ param(
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')][switch] $Live,
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')]
-    [ValidateRange(1, 2147483647)][int] $ProcessId
+    [ValidateRange(1, 2147483647)][int] $ProcessId,
+    [Parameter(ParameterSetName = 'Live')][ValidatePattern('^[0-9]{8}-[0-9]{6}-[0-9]{3}$')][string] $DeliveryTag,
+    [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter
 )
 
 Set-StrictMode -Version Latest
@@ -81,6 +84,94 @@ function Invoke-PilotButton([string] $Id) {
     $action.Invoke()
 }
 
+# Read an existing delivery only. The test never opens a compose or consent action.
+function Get-PilotElements([string] $Id) {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    if ($root.Current.ProcessId -ne $app.Id) { throw 'Unexpected process.' }
+    $filter = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter) |
+        Where-Object { $_.Current.ProcessId -eq $app.Id }
+}
+
+# Optional reference check. Do not output message data or navigate to any link.
+function Assert-Newsletter {
+    $script:stage = 'checking newsletter in native reader'
+    $title = 'Welcome to your Microsoft OneDrive'
+    $expected = @('Your OneDrive is ready','Your photos, files','Go to your OneDrive',
+        'Download the OneDrive mobile app','Your files, available when you are',
+        'Keep photos and files safe','Across your devices','Remember the moments',
+        'Upgrade your storage','100 GB','1 TB','Get more space','Upgrade now','Privacy Statement')
+    foreach ($n in 0..49) {
+        $control = Get-PilotElements "PilotMessage$n"
+        if ($null -eq $control -or !$control.Current.Name.Contains($title) -or !$control.Current.Name.Contains('15.11.')) { continue }
+        $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $parts = @()
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 300
+            $ready = Get-PilotElements 'HtmlReady'
+            if ($null -eq $ready -or $ready.Current.Name -ne $title) { continue }
+            $parts = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
+            if ($parts.Count -gt 0) { break }
+        } while ($timer.Elapsed.TotalSeconds -lt 12)
+        $combined = $parts -join ' '
+        $missing = @($expected | Where-Object { !$combined.Contains($_) })
+        if ($missing.Count -eq 0 -and !$combined.Contains('https://')) {
+            Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
+            return
+        }
+    }
+    throw 'Newsletter incomplete or unavailable.'
+}
+
+function Assert-DeliveredMail([string] $Kind) {
+    $script:stage = "finding delivered $Kind sample"
+    $subject = "Petr Mail $([char]183) $DeliveryTag $([char]183) $Kind"
+    $ids = @(foreach ($n in 0..49) {
+        $control = Get-PilotElements "PilotMessage$n"
+        if ($null -ne $control -and $control.Current.Name.Contains($subject)) { "PilotMessage$n"; break }
+    })
+    if ($ids.Count -ne 1) { throw 'Delivery not found.' }
+    Invoke-PilotButton $ids[0]
+    $script:stage = "checking delivered $Kind body"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 250
+        $ready = Get-PilotElements 'HtmlReady'
+        if ($null -eq $ready -or $ready.Current.Name -ne $subject) { continue }
+        $parts = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
+        $plain = @(Get-PilotElements 'PilotBody' | ForEach-Object { $_.Current.Name })
+        $body = ($parts + $plain) -join ' '
+        if ($Kind -eq 'Text' -and $body.Contains('KONEC-TEXT') -and $body.Contains('1 234,50') -and $body.Contains("P$([char]345)$([char]237)li$([char]353)")) {
+            Write-Host 'PASS  Delivered text, Czech characters, amount and end marker.'
+            return
+        }
+        if ($Kind -eq 'HTML' -and $parts -contains 'KONEC-HTML' -and $body.Contains("$([char]352)$([char]225)lek 2 L$([char]382)i$([char]269)ka 4")) {
+            Write-Host 'PASS  Delivered HTML, both native table rows and end marker.'
+            return
+        }
+    } while ($timer.Elapsed.TotalSeconds -lt 20)
+    throw 'Body mismatch.'
+}
+
+function Assert-DeliveredEvent([switch] $Detail) {
+    $script:stage = 'checking tagged event and local times'
+    $hits = @(Get-PilotElements 'PilotEvent' | Where-Object {
+        $_.Current.Name.Contains($DeliveryTag) -and $_.Current.Name.Contains('10:15') -and $_.Current.Name.Contains('10:35')
+    })
+    if ($hits.Count -ne 1) { throw 'Event mismatch.' }
+    if ($Detail) {
+        $hits[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        [void](Wait-PilotControl 'PilotEventBack')
+        Invoke-PilotButton 'PilotEventBack'
+        [void](Wait-PilotControl 'PilotAgendaDay0')
+        Write-Host 'PASS  Tagged event in agenda, detail open and return.'
+    } else {
+        Write-Host 'PASS  Tagged event in week with expected start and end.'
+    }
+}
+
 function Start-CheckedPilot([string[]] $Arguments) {
     $script:stage = 'starting a new pilot process'
     $process = Start-Process -FilePath $file.FullName -WorkingDirectory $file.DirectoryName -PassThru `
@@ -135,6 +226,10 @@ try {
         if (!$Live) { throw 'Explicit -Live required.' }
         $app = Get-Process -Id $ProcessId
     } else {
+        $stage = 'probing isolated reader'
+        $probe = Start-Process -FilePath $file.FullName -ArgumentList '--probe-reader' -Wait -PassThru -WindowStyle Hidden
+        if ($probe.ExitCode -ne 0) { $stage = "isolated HTML conversion (stage or status $($probe.ExitCode))"; throw 'Reader unavailable.' }
+        else { Write-Host 'PASS  Isolated HTML conversion.' }
         $testKey = [guid]::NewGuid().ToString('N')
         $offlineArguments = @('--self-test', '--session-test', $testKey, '--lang', $Lang.ToLowerInvariant())
         $app = Start-CheckedPilot $offlineArguments
@@ -170,18 +265,88 @@ try {
             Write-Host 'PASS  Mailbox stays visible while reading.'
         }
         [void](Wait-PilotControl 'PilotBody')
+        if ($owned) {
+            [void](Wait-PilotControl 'HtmlParagraph')
+            Write-Host 'PASS  Native HTML paragraph.'
+            $panel = Wait-PilotControl 'InspectionPanel'
+            $stage = 'checking separate hidden text findings'
+            $disclosure = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $disclosure.Expand()
+            Start-Sleep -Milliseconds 600
+            $findings = @(Get-PilotElements 'InspectionFinding' | ForEach-Object { $_.Current.Name })
+            if ($findings.Count -ne 2 -or $findings[0] -notmatch 'PRIVATE-A' -or $findings[1] -notmatch 'PRIVATE-B') { throw 'Missing details.' }
+            $disclosure.Collapse()
+            $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
+            if (($paragraphs -join ' ') -match 'PRIVATE-' -or $paragraphs -notcontains 'KONEC-HTML') { throw 'Unexpected content.' }
+            Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
+            $stage = 'checking copyable multi-paragraph text'
+            $copyPanel = Get-PilotElements 'CopyPanel'
+            $expandCopy = $copyPanel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $expandCopy.Expand()
+            Start-Sleep -Milliseconds 500
+            $selectionField = Get-PilotElements 'SafeSelection'
+            $selection = $selectionField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
+            if (!$selection.IsReadOnly -or $selection.Value -match 'PRIVATE-' -or $selection.Value -notmatch 'Pilot' -or $selection.Value -notmatch 'KONEC-HTML') { throw 'Unexpected selection text.' }
+            $expandCopy.Collapse()
+            Write-Host 'PASS  Multi-paragraph selection surface contains only visible text.'
+        }
         Write-Host 'PASS  Message body view.'
     }
 
+    if ($DeliveryTag) {
+        Assert-DeliveredMail 'HTML'
+        Assert-DeliveredMail 'Text'
+        Invoke-PilotButton 'PilotFolderSent'
+        [void](Wait-PilotControl 'PilotListSent')
+        Assert-DeliveredMail 'HTML'
+        Assert-DeliveredMail 'Text'
+        Write-Host 'PASS  Both samples verified in Sent Items.'
+        Invoke-PilotButton 'PilotFolderInbox'
+        [void](Wait-PilotControl 'PilotListInbox')
+    }
+    if ($CheckNewsletter) { Assert-Newsletter }
+    if ($DeliveryTag -and (Get-PilotElements 'SearchServer')) {
+        $stage = 'searching mailbox for synthetic HTML marker'
+        $inputField = Wait-PilotControl 'Search'
+        $inputField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('KONEC-HTML')
+        Start-Sleep -Milliseconds 400
+        Invoke-PilotButton 'SearchServer'
+        [void](Wait-PilotControl 'PilotResults')
+        Assert-DeliveredMail 'HTML'
+        Write-Host 'PASS  Server search found delivered HTML by body marker.'
+        Invoke-PilotButton 'PilotFolderInbox'
+        [void](Wait-PilotControl 'PilotListInbox')
+    }
     Invoke-PilotButton 'PilotCalendar'
     [void](Wait-PilotControl 'PilotWeekDay0')
+    if ($DeliveryTag) { Assert-DeliveredEvent }
     Invoke-PilotButton 'PilotAgenda'
     [void](Wait-PilotControl 'PilotAgendaDay0')
+    if ($DeliveryTag) { Assert-DeliveredEvent -Detail }
     if ($owned) {
         Invoke-PilotButton 'PilotEvent'
         Invoke-PilotButton 'PilotEventBack'
         [void](Wait-PilotControl 'PilotAgendaDay0')
         Write-Host 'PASS  Event detail and return.'
+    }
+    if ($owned) {
+        Invoke-PilotButton 'PilotSpiral'
+        [void](Wait-PilotControl 'DayDate')
+        Invoke-PilotButton 'SpiralEvent'
+        [void](Wait-PilotControl 'PilotEventBack')
+        Invoke-PilotButton 'PilotEventBack'
+        $today = (Wait-PilotControl 'DayDate').Current.Name
+        Invoke-PilotButton 'DayNext'
+        if ((Wait-PilotControl 'DayDate').Current.Name -eq $today) { throw 'Date unchanged.' }
+        Invoke-PilotButton 'DayToday'
+        if ((Wait-PilotControl 'DayDate').Current.Name -ne $today) { throw 'Date mismatch.' }
+        Invoke-PilotButton 'PilotAgenda'
+        Invoke-PilotButton 'PilotAgendaDay0'
+        [void](Wait-PilotControl 'DayDate')
+        Invoke-PilotButton 'PilotWeek'
+        Invoke-PilotButton 'PilotWeekDay0'
+        [void](Wait-PilotControl 'DayDate')
+        Write-Host 'PASS  Spiral, detail, tomorrow, today and both date headers.'
     }
     Invoke-PilotButton 'PilotWeek'
     [void](Wait-PilotControl 'PilotWeekDay0')
@@ -222,6 +387,17 @@ try {
         }
         [void](Wait-PilotControl @('PilotMessage0', 'PilotEmpty'))
         Write-Host 'PASS  Live sign-in restored in a fresh process without interaction.'
+        $stage = 'closing the restore check'
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+        $app.Dispose()
+        $app = $null
+        $app = Start-CheckedPilot @('--lang', 'cs', '--test-delivery')
+        Assert-Startup 'PilotSignIn'
+        $field = Wait-PilotControl 'TestAddress'
+        $stage = 'checking saved address in the delivery form without submitting'
+        $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        if ($value.Current.Value -ine $expectedAccount) { throw 'Address not restored.' }
+        Write-Host 'PASS  Delivery address prefilled without submitting the form.'
     }
     $completed = $true
 } catch {

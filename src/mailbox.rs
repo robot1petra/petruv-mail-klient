@@ -132,7 +132,7 @@ impl Mailbox {
                         Rc::new(crate::html::document(n, lang))
                     });
                 let body = if let Some(blocks) = &html {
-                    let plain = crate::html::plain(blocks);
+                    let plain = crate::html::citation(blocks);
                     mail.preview = plain
                         .split_whitespace()
                         .collect::<Vec<_>>()
@@ -396,10 +396,79 @@ impl Session {
         self.epoch += 1;
         self.revision += 1;
     }
+    /// Called only after Graph has verified the same immutable account ID.
+    pub fn refresh_loaded(
+        &mut self,
+        snapshot: Snapshot,
+        folder: Folder,
+        language: Language,
+    ) -> Option<usize> {
+        let prev = self
+            .accounts
+            .get(self.current)
+            .filter(|a| {
+                a.read_only
+                    && a.folder == folder
+                    && a.address.eq_ignore_ascii_case(&snapshot.address)
+            })
+            .map(|a| {
+                (
+                    a.query.clone(),
+                    a.reverse,
+                    a.unread,
+                    a.selected
+                        .and_then(|i| a.items.get(i))
+                        .map(|row| row.mail.id.clone()),
+                )
+            });
+        self.replace_inbox(snapshot, language);
+        self.select_loaded_folder(folder);
+        let (query, reverse, unread, selected) = prev?;
+        let a = &mut self.accounts[self.current];
+        a.query = query;
+        a.reverse = reverse;
+        a.unread = unread;
+        a.refresh();
+        let id = selected?;
+        a.selected = a
+            .visible
+            .iter()
+            .copied()
+            .find(|&i| a.items[i].mail.id == id);
+        a.selected
+    }
+    pub fn select_loaded_folder(&mut self, folder: Folder) {
+        let a = &mut self.accounts[self.current];
+        if !a.read_only || a.folder == folder {
+            return;
+        }
+        a.folder = folder;
+        for row in Rc::make_mut(&mut a.items).iter_mut() {
+            Rc::make_mut(row).folder = folder;
+        }
+        a.refresh();
+    }
+    pub fn set_document(&mut self, index: usize, doc: Vec<crate::html::Block>) {
+        let a = &mut self.accounts[self.current];
+        if a.read_only && a.selected == Some(index) {
+            let item = a.item_mut(index);
+            item.body.clear();
+            item.mail.preview = crate::html::citation(&doc)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(100)
+                .collect();
+            item.html = Some(Rc::new(doc));
+        }
+    }
     pub fn set_body(&mut self, index: usize, body: String) {
         let a = &mut self.accounts[self.current];
         if a.read_only && a.selected == Some(index) {
-            a.item_mut(index).body = body;
+            let item = a.item_mut(index);
+            item.html = None;
+            item.body = body;
         }
     }
     pub fn local() -> Self {
@@ -498,6 +567,46 @@ mod tests {
         assert_eq!(session.active().items[3].body, "live");
     }
 
+    #[test]
+    fn refresh_tracks_identity_across_large_filtered_lists() {
+        let mut snapshot = demo::accounts().remove(0);
+        let sample = snapshot.messages[0].clone();
+        snapshot.messages = (0..10000)
+            .map(|id| {
+                let mut msg = sample.clone();
+                msg.id = id.to_string();
+                msg.subject = format!("notice {id}");
+                msg
+            })
+            .collect();
+        let mut session = Session::default();
+        session.replace_inbox(snapshot.clone(), Language::En);
+        let old = session.epoch;
+        session.dispatch(old, Search("notice".into()));
+        session.dispatch(old, Action::Reverse);
+        session.dispatch(old, Open(4200));
+        snapshot.messages.insert(0, sample);
+        assert_eq!(
+            session.refresh_loaded(snapshot.clone(), Folder::Inbox, Language::En),
+            Some(4201)
+        );
+        assert_eq!(session.active().query, "notice");
+        assert!(session.active().reverse);
+        session.dispatch(old, Open(4200));
+        assert_eq!(session.active().selected, Some(4201));
+        snapshot.messages.remove(4201);
+        assert_eq!(
+            session.refresh_loaded(snapshot.clone(), Folder::Inbox, Language::En),
+            None
+        );
+        session.dispatch(session.epoch, Open(4201));
+        snapshot.address = "another@outlook.com".into();
+        assert_eq!(
+            session.refresh_loaded(snapshot, Folder::Inbox, Language::En),
+            None
+        );
+        assert!(session.active().query.is_empty());
+    }
     #[test]
     fn widths_match_reference() {
         for (w, nav, list, reader) in [

@@ -7,6 +7,7 @@ use crate::graph::GraphError;
 #[derive(Default)]
 pub(super) struct Connection {
     pub address: String,
+    pub query: String,
     pub account: Option<Account>,
     pub task: Option<ComponentTask>,
     pub body_task: Option<ComponentTask>,
@@ -23,8 +24,12 @@ pub enum Request {
     Restored(Result<Option<Account>, Failure>),
     Disconnect,
     Refresh,
+    Query(u64, String),
+    SubmitSearch,
+    More,
+    OpenFolder(Folder),
     Connected(Result<Account, Failure>, bool),
-    Body(u64, u64, usize, Result<String, GraphError>),
+    Body(u64, u64, usize, Result<crate::graph::Reading, GraphError>),
 }
 
 pub(super) fn explain(error: Failure, l: Language) -> &'static str {
@@ -55,7 +60,10 @@ pub(super) fn explain(error: Failure, l: Language) -> &'static str {
             "Nelze se připojit k Microsoftu. Zkontrolujte připojení.",
             "Cannot reach Microsoft. Check your connection.",
         ),
-        Login(_) => l.pick(
+        Login(AuthError::Exchange)=>l.pick("Microsoft nepřijal výměnu přihlašovacího kódu.","Microsoft declined the authorization code exchange."),
+Login(AuthError::DeliveryScope)=>l.pick("Microsoft nepotvrdil všechna oprávnění testu. Nic nebylo odesláno.","Microsoft did not confirm all test permissions. Nothing was sent."),
+Login(AuthError::DeliveryPermissions)=>l.pick("Klient odmítl neočekávaná oprávnění testu. Nic nebylo odesláno.","Client rejected unexpected test permissions. Nothing was sent."),
+Login(_) => l.pick(
             "Přihlášení nebylo přijato. Ověřte registraci a oprávnění aplikace.",
             "Sign-in rejected. Check registration and permissions.",
         ),
@@ -79,6 +87,9 @@ pub(super) fn explain(error: Failure, l: Language) -> &'static str {
 
 impl Client {
     fn disconnect(&mut self, issue: Option<Failure>) {
+        self.clock = None;
+        self.day = 0;
+        self.spiral = false;
         self.connection = Connection {
             error: issue,
             ..Default::default()
@@ -115,8 +126,24 @@ impl Client {
                 link.task = None;
                 match result {
                     Ok(account) => {
-                        self.session
-                            .replace_inbox((*account.data).clone(), self.lang);
+                        let reload = if refreshed
+                            && link
+                                .account
+                                .as_ref()
+                                .is_some_and(|prior| prior.data.id == account.data.id)
+                        {
+                            self.session.refresh_loaded(
+                                (*account.data).clone(),
+                                account.folder,
+                                self.lang,
+                            )
+                        } else {
+                            self.session
+                                .replace_inbox((*account.data).clone(), self.lang);
+                            self.session.select_loaded_folder(account.folder);
+                            None
+                        };
+                        link.query = account.search.clone().unwrap_or_default();
                         link.account = Some(account);
                         link.refreshed = refreshed;
                         link.error = None;
@@ -125,6 +152,19 @@ impl Client {
                             self.calendar = false;
                             self.week = true;
                         }
+                        if let Some(i) = reload {
+                            self.load_body(i, cx);
+                            self.connection.refreshed = true;
+                        }
+                    }
+                    Err(error)
+                        if link.account.is_some()
+                            && !matches!(
+                                error,
+                                Failure::Read(GraphError::Access | GraphError::WrongAccount)
+                            ) =>
+                    {
+                        link.error = Some(error)
                     }
                     Err(error) => self.disconnect(Some(error)),
                 }
@@ -139,7 +179,10 @@ impl Client {
                     return;
                 }
                 match result {
-                    Ok(body) => self.session.set_body(index, body),
+                    Ok(crate::graph::Reading::Text(body)) => self.session.set_body(index, body),
+                    Ok(crate::graph::Reading::Document(doc)) => {
+                        self.session.set_document(index, doc)
+                    }
                     Err(GraphError::Access) => {
                         self.disconnect(Some(Failure::Read(GraphError::Access)))
                     }
@@ -164,6 +207,37 @@ impl Client {
                     ))
                 }));
             }
+            OpenFolder(folder) => {
+                if let Some(account) = link.account.clone() {
+                    link.refreshed = false;
+                    link.body_task = None;
+                    link.task = Some(cx.spawn_background(move |_| {
+                        Command::Network(Connected(account.open_folder(folder), false))
+                    }));
+                }
+            }
+            Query(epoch, s) if epoch == self.session.epoch && link.account.is_some() => {
+                link.query = s;
+            }
+            SubmitSearch | More => {
+                if let Some(account) = link.account.clone() {
+                    let more = matches!(req, More);
+                    let query = link.query.clone();
+                    link.refreshed = false;
+                    link.body_task = None;
+                    link.error = None;
+                    link.task = Some(cx.spawn_background(move |_| {
+                        Command::Network(Connected(
+                            if more {
+                                account.more()
+                            } else {
+                                account.search_mail(query)
+                            },
+                            more,
+                        ))
+                    }));
+                }
+            }
             Refresh => {
                 if let Some(account) = link.account.clone() {
                     link.refreshed = false;
@@ -174,7 +248,9 @@ impl Client {
                 }
             }
             Disconnect => {
-                let error = if options.offline_test && options.session_test.is_none() {
+                let error = if options.delivery
+                    || (options.offline_test && options.session_test.is_none())
+                {
                     None
                 } else {
                     crate::credentials::forget(options).err()
@@ -192,18 +268,30 @@ impl Client {
             let epoch = self.session.epoch;
             self.connection.body_request += 1;
             let request = self.connection.body_request;
+            let lang = self.lang;
             let offline = cx.input().offline_test;
             self.connection.body_task = Some(cx.spawn_background(move |_| {
                 // Keep the in-flight state observable for the offline UI regression test.
                 if offline {
                     std::thread::sleep(std::time::Duration::from_millis(900));
                 }
-                Command::Network(Request::Body(epoch, request, index, account.body(index)))
+                Command::Network(Request::Body(
+                    epoch,
+                    request,
+                    index,
+                    account.reading(index, lang),
+                ))
             }));
         }
     }
 
-    pub(super) fn landing(&self, cx: &Ctx, offline: bool, session_test: bool) -> View {
+    pub(super) fn landing(
+        &self,
+        cx: &Ctx,
+        offline: bool,
+        session_test: bool,
+        delivery: bool,
+    ) -> View {
         let l = self.lang;
         let mut items: Vec<View> = vec![
             icon(Symbol::Mail).into(),
@@ -227,10 +315,17 @@ impl Client {
             let label = if offline {
                 l.pick("Spustit místní test", "Run local test")
             } else {
-                items.push(text(l.pick(
+                if delivery {
+                    items.push(text(l.pick(
+                        "Živý test. Po ověření primární adresy odešle dvě zprávy pouze sobě a vytvoří zítra v 10:15 událost bez hostů. Neuloží přihlášení.",
+                        "Live test. After address verification, send two messages only to yourself and create an event tomorrow at 10:15 without guests. Sign-in will not be saved.",
+                    )).into());
+                } else {
+                    items.push(text(l.pick(
                     "Pouze pro čtení · Zadejte primární adresu testovací schránky Outlook.com. Heslo zadávejte jen na stránce Microsoftu.",
                     "Read only · Enter the primary test Outlook.com address. Enter your password only on Microsoft's site.",
                 )).into());
+                }
                 let name = l.pick("Testovací e-mail", "Test email");
                 items.push(
                     TextBox::new()
@@ -243,14 +338,21 @@ impl Client {
                         }))
                         .into(),
                 );
-                items.push(
-                    text(l.pick(
-                        "Uložené přihlášení platí pro tento účet Windows. Odpojit ho odstraní.",
-                        "Saved sign-in applies to this Windows user. Disconnect removes it.",
-                    ))
-                    .into(),
-                );
-                l.pick("Přihlásit a zapamatovat", "Sign in and remember me")
+                if delivery {
+                    l.pick(
+                        "Přihlásit a spustit test odeslání",
+                        "Sign in and run delivery test",
+                    )
+                } else {
+                    items.push(
+                        text(l.pick(
+                            "Uložené přihlášení platí pro tento účet Windows. Odpojit ho odstraní.",
+                            "Saved sign-in applies to this Windows user. Disconnect removes it.",
+                        ))
+                        .into(),
+                    );
+                    l.pick("Přihlásit a zapamatovat", "Sign in and remember me")
+                }
             };
             if let Some(error) = self.connection.error {
                 items.push(text(explain(error, l)).automation_id("PilotError").into());
@@ -260,12 +362,12 @@ impl Client {
                     .content(label)
                     .automation_id("PilotSignIn")
                     .style(ButtonStyle::Accent)
-                    .on_click(
-                        cx.message(Command::Network(Request::Connect(!offline || session_test))),
-                    )
+                    .on_click(cx.message(Command::Network(Request::Connect(
+                        !delivery && (!offline || session_test),
+                    ))))
                     .into(),
             );
-            if !offline || session_test {
+            if !delivery && (!offline || session_test) {
                 items.push(
                     Button::new()
                         .automation_id("PilotSignInOnce")
@@ -297,7 +399,14 @@ impl Client {
 
     pub(super) fn read_header(&self, cx: &Ctx, offline: bool) -> View {
         let l = self.lang;
-        let caption = if offline {
+        let caption = if self
+            .connection
+            .account
+            .as_ref()
+            .is_some_and(|a| a.report.is_some())
+        {
+            l.pick("Test odeslání", "Delivery test")
+        } else if offline {
             l.pick("Místní test", "Local test")
         } else {
             l.pick("Pouze čtení", "Read only")
@@ -320,31 +429,91 @@ impl Client {
         let l = self.lang;
         let refresh = l.pick("Obnovit", "Refresh");
         let leave = l.pick("Odpojit", "Disconnect");
-        let labels = self.width >= 550.;
+        let labels = self.width >= 650.;
+        let epoch = self.session.epoch;
+        let mut tabs = Vec::<View>::new();
+        if !self.calendar {
+            let label = l.pick("Složky", "Folders");
+            let menu = tool(Symbol::GlobalNavigationButton, label, false);
+            tabs.push(if self.width >= 780. {
+                menu.on_click(cx.message(Command::Fold)).tooltip(label)
+            } else {
+                menu.menu(Menu::new(
+                    Folder::ALL.map(|f| MenuItem::item((f as usize).to_string(), f.label(l))),
+                    cx.callback(move |key: Key| {
+                        key.as_str()
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .and_then(|i| Folder::ALL.get(i))
+                            .map_or(Command::Ignore, |f| {
+                                Command::Mail(epoch, Action::Folder(*f))
+                            })
+                    }),
+                ))
+                .tooltip(label)
+            });
+        }
+
+        for (icon, label, id, cal) in [
+            (Symbol::Mail, l.pick("Pošta", "Mail"), "PilotMail", false),
+            (
+                Symbol::Calendar,
+                l.pick("Kalendář", "Calendar"),
+                "PilotCalendar",
+                true,
+            ),
+        ] {
+            let b = Border::new().content(
+                tool(icon, label, self.width >= 470.)
+                    .automation_id(id)
+                    .on_click(cx.message(Command::Calendar(cal)))
+                    .tooltip(label),
+            );
+            tabs.push(
+                if self.calendar == cal {
+                    b.border_thickness(Thickness::new(0., 0., 0., 3.))
+                        .border_brush(ThemeBrush::Accent)
+                } else {
+                    b.padding(Thickness::new(0., 0., 0., 3.))
+                }
+                .into(),
+            );
+        }
+        if !self.calendar
+            && self
+                .connection
+                .account
+                .as_ref()
+                .is_some_and(|a| a.is_live())
+        {
+            let label = l.pick("Hledat v celé schránce", "Search entire mailbox");
+            tabs.push(
+                tool(Symbol::Find, label, self.width >= 860.)
+                    .automation_id("SearchServer")
+                    .on_click(cx.message(Command::Network(Request::SubmitSearch)))
+                    .tooltip(label),
+            );
+            if self
+                .connection
+                .account
+                .as_ref()
+                .is_some_and(|a| a.next.is_some())
+            {
+                let label = l.pick("Načíst dalších 50", "Load next 50");
+                tabs.push(
+                    tool(Symbol::Download, label, self.width >= 1050.)
+                        .automation_id("LoadMore")
+                        .on_click(cx.message(Command::Network(Request::More)))
+                        .tooltip(label),
+                );
+            }
+        }
         Grid::new()
             .grid_row(1)
             .min_height(46.)
             .columns([G::STAR, G::Auto])
             .margin(Thickness::xy(8., 0.))
             .children((
-                hbox(3.).children((
-                    tool(Symbol::Mail, l.pick("Pošta", "Mail"), true)
-                        .automation_id("PilotMail")
-                        .style(if self.calendar {
-                            ButtonStyle::Subtle
-                        } else {
-                            ButtonStyle::Accent
-                        })
-                        .on_click(cx.message(Command::Calendar(false))),
-                    tool(Symbol::Calendar, l.pick("Kalendář", "Calendar"), true)
-                        .automation_id("PilotCalendar")
-                        .style(if self.calendar {
-                            ButtonStyle::Accent
-                        } else {
-                            ButtonStyle::Subtle
-                        })
-                        .on_click(cx.message(Command::Calendar(true))),
-                )),
+                hbox(3.).children(tabs),
                 hbox(4.).grid_column(1).children((
                     tool(Symbol::Refresh, refresh, labels)
                         .automation_id("PilotRefresh")
@@ -371,7 +540,42 @@ impl Client {
         } else {
             l.pick("Pouze čtení", "Read only")
         };
-        let label = if self.calendar {
+        let label = if self.connection.error.is_some() {
+            msg.to_string()
+        } else if !self.calendar
+            && self
+                .connection
+                .account
+                .as_ref()
+                .is_some_and(|a| a.search.is_some())
+        {
+            format!(
+                "{} · {} · {} {count}",
+                msg,
+                l.pick("Celá schránka", "Entire mailbox"),
+                if count >= 1000 {
+                    l.pick(
+                        "Zpřesněte dotaz, dosažen limit",
+                        "Refine search, limit reached",
+                    )
+                } else {
+                    l.pick("Výsledky", "Results")
+                }
+            )
+        } else if let Some(report) = self
+            .connection
+            .account
+            .as_ref()
+            .and_then(|a| a.report.as_ref())
+        {
+            let [plain, html, event] = report.accepted.map(|ok| if ok { "OK" } else { "?" });
+            format!(
+                "{} · {} · Text {plain} · HTML {html} · {} {event}",
+                report.tag,
+                l.pick("Přijetí požadavku", "Request accepted"),
+                l.pick("Událost", "Event")
+            )
+        } else if self.calendar {
             format!(
                 "{} · {}",
                 msg,
@@ -381,12 +585,9 @@ impl Client {
             format!(
                 "{} · {} {} · {}",
                 msg,
-                l.pick("Doručená", "Inbox"),
+                self.session.active().folder.label(l),
                 count,
-                l.pick(
-                    "Prostý text · HTML se nekontroluje",
-                    "Plain text · HTML not inspected"
-                )
+                l.pick("Vzdálené obrázky blokovány", "Remote images blocked")
             )
         };
         text(label)
@@ -417,7 +618,7 @@ impl Client {
         let mut controls: Vec<View> = vec![
             tool(Symbol::CalendarWeek, l.pick("Týden", "Week"), true)
                 .automation_id("PilotWeek")
-                .style(if self.week {
+                .style(if self.week && !self.spiral {
                     ButtonStyle::Accent
                 } else {
                     ButtonStyle::Subtle
@@ -426,7 +627,7 @@ impl Client {
                 .into(),
             tool(Symbol::List, "Agenda", true)
                 .automation_id("PilotAgenda")
-                .style(if self.week {
+                .style(if self.week || self.spiral {
                     ButtonStyle::Subtle
                 } else {
                     ButtonStyle::Accent
@@ -434,7 +635,19 @@ impl Client {
                 .on_click(cx.message(Command::Week(false)))
                 .into(),
         ];
-        if self.width >= 580. {
+        controls.push(
+            Button::new()
+                .content(l.pick("Spirála", "Spiral"))
+                .automation_id("PilotSpiral")
+                .style(if self.spiral {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Subtle
+                })
+                .on_click(cx.message(Command::Day(self.day)))
+                .into(),
+        );
+        if self.width >= 710. {
             let count = account.data.events.len();
             let summary = if count == 0 {
                 l.pick(
@@ -459,14 +672,7 @@ impl Client {
             .rows([G::Auto, G::STAR])
             .children((
                 hbox(6.).margin(8.).children(controls),
-                Border::new().grid_row(1).content(calendar::view(
-                    &account.data.events,
-                    l,
-                    self.week,
-                    self.width as f32,
-                    self.selected_event.as_deref(),
-                    &|id| cx.message(Command::SelectEvent(id)),
-                )),
+                Border::new().grid_row(1).content(self.calendar_content(cx)),
             ))
             .into()
     }

@@ -1,6 +1,7 @@
 //! Read-only read access. Only the explicit self-test uses local data.
 use crate::auth::{self, AuthError};
 use crate::graph::{self, Event, GraphError, Message, Snapshot};
+use crate::mailbox::Folder;
 use crate::options::Options;
 use chrono::{Duration, Local};
 use std::sync::Arc;
@@ -38,14 +39,59 @@ enum Source {
 #[derive(Clone)]
 pub struct Account {
     source: Source,
+    pub folder: Folder,
+    pub(crate) next: Option<url::Url>,
+    pub(crate) search: Option<String>,
     pub data: Arc<Snapshot>,
     pub calendar_issue: Option<GraphError>,
+    pub(crate) report: Option<graph::delivery::Report>,
 }
 
 const TEST_ADDRESS: &str = "petr-mail-fixture@outlook.com";
 
 impl Account {
+    pub fn is_live(&self) -> bool {
+        matches!(self.source, Source::Graph(_))
+    }
     pub fn connect(options: Options, address: &str, remember: bool) -> Result<Self, Failure> {
+        if options.delivery {
+            if options.offline_test
+                || options.fixture.is_some()
+                || remember
+                || !valid_address(address)
+            {
+                return Err(Failure::Address);
+            }
+            let grant = auth::delivery_sign_in().map_err(Failure::Login)?;
+            let token = Arc::new(grant.access);
+            let mut account = Self::read(token.clone(), address).map_err(Failure::Read)?;
+            let report = graph::delivery::send(&token, address).map_err(Failure::Read)?;
+            // Never repeat writes if a subsequent read fails.
+            for delay in [2, 4, 6] {
+                std::thread::sleep(std::time::Duration::from_secs(delay));
+                let Ok(updated) = account.refresh() else {
+                    break;
+                };
+                account = updated;
+                if account
+                    .data
+                    .messages
+                    .iter()
+                    .filter(|m| m.subject.contains(&report.tag))
+                    .count()
+                    >= 2
+                    && account
+                        .data
+                        .events
+                        .iter()
+                        .any(|e| e.subject.contains(&report.tag))
+                {
+                    break;
+                }
+            }
+            account.report = Some(report);
+            return Ok(account);
+        }
         let (account, address, refresh) = if options.offline_test {
             if options.session_test.is_none() {
                 return Ok(Self::fixture());
@@ -100,25 +146,104 @@ impl Account {
     }
 
     fn read(token: Arc<Zeroizing<String>>, expected: &str) -> Result<Self, GraphError> {
-        let (data, calendar_issue) = graph::fetch_for(&token, expected)?;
+        let graph::FolderData {
+            snapshot: data,
+            issue: calendar_issue,
+            next,
+        } = graph::fetch_folder(&token, expected, Folder::Inbox, None)?;
         Ok(Self {
+            folder: Folder::Inbox,
             source: Source::Graph(token),
+            next,
+            search: None,
             data: Arc::new(data),
             calendar_issue,
+            report: None,
         })
     }
 
     pub fn refresh(&self) -> Result<Self, Failure> {
+        self.load_list(self.folder, self.search.clone())
+    }
+
+    pub fn open_folder(&self, folder: Folder) -> Result<Self, Failure> {
+        self.load_list(folder, None)
+    }
+    pub fn search_mail(&self, term: String) -> Result<Self, Failure> {
+        let term = term.trim();
+        self.load_list(self.folder, (!term.is_empty()).then(|| term.to_owned()))
+    }
+    pub fn more(&self) -> Result<Self, Failure> {
+        let (Source::Graph(token), Some(next)) = (&self.source, &self.next) else {
+            return Err(Failure::Read(GraphError::InvalidData));
+        };
+        let (rows, next) = graph::more_messages(token, next, self.folder, self.search.as_deref())
+            .map_err(Failure::Read)?;
+        let mut result = self.clone();
+        let data = Arc::make_mut(&mut result.data);
+        let mut ids = data
+            .messages
+            .iter()
+            .map(|m| m.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        data.messages
+            .extend(rows.into_iter().filter(|row| ids.insert(row.id.clone())));
+        result.next = if self.search.is_some() && data.messages.len() >= 1000 {
+            data.messages.truncate(1000);
+            None
+        } else {
+            next
+        };
+        Ok(result)
+    }
+    fn load_list(&self, folder: Folder, search: Option<String>) -> Result<Self, Failure> {
         match &self.source {
-            Source::Local => Ok(Self::fixture()),
+            Source::Local => {
+                let mut a = Self::fixture();
+                if folder != Folder::Inbox {
+                    Arc::make_mut(&mut a.data).messages.clear();
+                }
+                a.folder = folder;
+                Ok(a)
+            }
             Source::Graph(token) => {
-                let updated =
-                    Self::read(token.clone(), &self.data.address).map_err(Failure::Read)?;
+                let graph::FolderData {
+                    snapshot: data,
+                    issue: calendar_issue,
+                    next,
+                } = graph::fetch_folder(token, &self.data.address, folder, search.as_deref())
+                    .map_err(Failure::Read)?;
+                let updated = Self {
+                    data: Arc::new(data),
+                    folder,
+                    calendar_issue,
+                    next,
+                    search,
+                    ..self.clone()
+                };
                 if updated.data.id != self.data.id {
                     return Err(Failure::Read(GraphError::WrongAccount));
                 }
+
                 Ok(updated)
             }
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn reading(
+        &self,
+        index: usize,
+        lang: crate::language::Language,
+    ) -> Result<graph::Reading, GraphError> {
+        let row = self
+            .data
+            .messages
+            .get(index)
+            .ok_or(GraphError::InvalidData)?;
+        match &self.source{
+            Source::Graph(token)=>graph::reading(token,&row.id,lang),
+            Source::Local=>crate::isolated::read("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>KONEC-HTML</p><p hidden>PRIVATE-A</p><p style='opacity:0'>PRIVATE-B</p>".into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::Text),Ok),
         }
     }
 
@@ -135,7 +260,7 @@ impl Account {
     }
 
     fn fixture() -> Self {
-        let start = Local::now();
+        let day = Local::now().date_naive();
         let address = "pilot@example.test".to_owned();
         let data = Snapshot {
             id: "local".into(),
@@ -151,20 +276,38 @@ impl Account {
                 unread: true,
                 attachment: false,
             }],
-            events: vec![Event {
-                id: "B".into(),
-                subject: "Demo · 123".into(),
-                start,
-                end: start + Duration::minutes(20),
-                all_day: false,
-                location: "Room 1".into(),
-                organizer: address,
-            }],
+            events: [
+                (540, 30, "Demo · 09"),
+                (690, 60, "Demo · 11:30"),
+                (735, 30, "Demo · 12:15"),
+                (1260, 30, "Demo · 21"),
+            ]
+            .into_iter()
+            .filter_map(|(minute, length, title)| {
+                let start = day
+                    .and_hms_opt(minute / 60, minute % 60, 0)?
+                    .and_local_timezone(Local)
+                    .earliest()?;
+                Some(Event {
+                    id: format!("demo-{minute}"),
+                    subject: title.to_owned(),
+                    start,
+                    end: start + Duration::minutes(length),
+                    all_day: false,
+                    location: "Room 1".into(),
+                    organizer: address.clone(),
+                })
+            })
+            .collect(),
         };
         Self {
+            folder: Folder::Inbox,
             source: Source::Local,
+            next: None,
+            search: None,
             data: Arc::new(data),
             calendar_issue: None,
+            report: None,
         }
     }
 }
@@ -183,7 +326,20 @@ mod tests {
         let account = Account::connect(options, "", true).unwrap();
         let refreshed = account.refresh().unwrap();
         assert!(refreshed.calendar_issue.is_none());
-        assert_eq!(refreshed.data.events.len(), 1);
+        let events = &refreshed.data.events;
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[0].start.format("%H:%M").to_string(), "09:00");
+        assert_eq!(events[3].start.format("%H:%M").to_string(), "21:00");
+        assert_eq!(events[1].end - events[2].start, Duration::minutes(15));
+        assert_eq!(
+            events.iter().map(|e| &e.id).collect::<Vec<_>>(),
+            account
+                .data
+                .events
+                .iter()
+                .map(|e| &e.id)
+                .collect::<Vec<_>>()
+        );
         assert!(refreshed.body(0).unwrap().contains("<b>Test</b>"));
         assert!(refreshed.data.messages[0].unread);
         assert_eq!(refreshed.body(1), Err(GraphError::InvalidData));

@@ -1,7 +1,8 @@
-//! Native document model for the *bundled fixtures only*. Do not feed real
-//! messages into this in-process parser. Production requires B06 isolation.
+//! Native document model. Live input is converted in the restricted worker.
+#![forbid(unsafe_code)]
 use crate::language::Language;
 use scraper::{ElementRef as Element, Html, Node};
+use serde::{Deserialize, Serialize};
 
 pub const FIXTURES: [(&str, &str); 7] = [
     (
@@ -33,13 +34,13 @@ pub const FIXTURES: [(&str, &str); 7] = [
         include_str!("../fixtures/html/07-dark.html"),
     ),
 ];
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Run {
     pub text: String,
     pub bold: bool,
     pub italic: bool,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub row: usize,
     pub col: usize,
@@ -48,12 +49,19 @@ pub struct Cell {
     pub header: bool,
     pub content: Vec<Block>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Block {
+    Inspection {
+        entries: Vec<crate::inspection::Finding>,
+        incomplete: bool,
+    },
     Paragraph {
         runs: Vec<Run>,
         quote: usize,
         heading: bool,
+        centered: bool,
+        large: bool,
+        emphasis: bool,
     },
     Table {
         rows: usize,
@@ -73,32 +81,29 @@ struct Style {
     bold: bool,
     italic: bool,
     heading: bool,
+    centered: bool,
+    large: bool,
+    emphasis: bool,
     quote: usize,
     pre: bool,
     depth: usize,
     list: usize,
 }
 struct Builder {
+    suppression: std::rc::Rc<std::collections::HashSet<usize>>,
     l: Language,
     blocks: Vec<Block>,
     pending_links: Vec<String>,
     runs: Vec<Run>,
     quote: usize,
     heading: bool,
+    centered: bool,
+    large: bool,
+    emphasis: bool,
     space: bool,
 }
 fn visible_text(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{feff}' => '�',
-            c if c.is_control() && !c.is_whitespace() => '�',
-            _ => c,
-        })
-        .collect()
+    crate::inspection::mark(s)
 }
 fn name(el: Element<'_>) -> &str {
     el.value().name()
@@ -134,11 +139,15 @@ impl Builder {
     fn new(l: Language) -> Self {
         Self {
             l,
+            suppression: Default::default(),
             blocks: vec![],
             pending_links: vec![],
             runs: vec![],
             quote: 0,
             heading: false,
+            centered: false,
+            large: false,
+            emphasis: false,
             space: false,
         }
     }
@@ -148,6 +157,9 @@ impl Builder {
                 runs: std::mem::take(&mut self.runs),
                 quote: self.quote,
                 heading: self.heading,
+                centered: self.centered,
+                large: self.large,
+                emphasis: self.emphasis,
             });
         }
         // Preserve the rest of the sentence, including punctuation after an anchor.
@@ -174,11 +186,14 @@ impl Builder {
             value.push(c);
             self.space = false;
         }
-        if value.is_empty() {
+        if value.is_empty() || (!s.pre && value.trim().is_empty()) {
             return;
         }
         self.quote = s.quote;
         self.heading = s.heading;
+        self.centered = s.centered;
+        self.large = s.large;
+        self.emphasis = s.emphasis;
         self.runs.push(Run {
             text: value,
             bold: s.bold || s.heading,
@@ -228,11 +243,11 @@ impl Builder {
         ) {
             return;
         }
-        if hidden(el) {
+        if hidden(el) || self.suppression.contains(&crate::inspection::key(el)) {
             self.note(l.pick("Skrytý obsah", "Hidden content"), "", false);
             return;
         }
-        if s.depth >= 48 {
+        if s.depth >= 80 {
             self.note(
                 l.pick("Příliš hluboké vnoření", "Nesting limit reached"),
                 "",
@@ -248,6 +263,34 @@ impl Builder {
             );
         s.italic |= matches!(tag, "i" | "em" | "cite") || style_value(el, "font-style") == "italic";
         s.heading |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        // Map typographic hints to a small native hierarchy. Never pass CSS to WinUI.
+        let align = el
+            .attr("align")
+            .unwrap_or_else(|| style_value(el, "text-align"));
+        if !align.is_empty() {
+            s.centered = align.eq_ignore_ascii_case("center");
+        } else if tag == "center" {
+            s.centered = true;
+        }
+        let size = style_value(el, "font-size");
+        let px = size
+            .strip_suffix("px")
+            .and_then(|v| v.parse::<f32>().ok())
+            .or_else(|| {
+                size.strip_suffix("pt")
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .map(|pt| pt * 4. / 3.)
+            })
+            .unwrap_or_default();
+        s.large |= tag == "h1" || (34.0..=96.0).contains(&px);
+        s.heading |= s.large || (21.0..34.0).contains(&px);
+        s.emphasis |= matches!(tag, "a" | "td")
+            && (!style_value(el, "background-color").is_empty()
+                || el.attr("bgcolor").is_some()
+                || style_value(el, "border").contains("solid"))
+            && (tag == "a"
+                || (el.child_elements().any(|e| name(e) == "a")
+                    && el.text().map(str::len).sum::<usize>() < 110));
         s.pre |= tag == "pre";
         if tag == "blockquote" {
             s.quote += 1;
@@ -330,10 +373,17 @@ impl Builder {
                 }
             }
             "table"
-                if !matches!(el.attr("role"), Some("presentation" | "none"))
-                    && el
-                        .descendent_elements()
-                        .any(|e| name(e) == "th" || name(e) == "caption") =>
+                if paired_columns(el)
+                    || (!matches!(el.attr("role"), Some("presentation" | "none"))
+                        && el
+                            .descendent_elements()
+                            .filter(|e| matches!(name(*e), "th" | "caption"))
+                            .any(|e| {
+                                e.ancestors()
+                                    .filter_map(Element::wrap)
+                                    .find(|a| name(*a) == "table")
+                                    == Some(el)
+                            })) =>
             {
                 if let Some(table) = self.table(el, s) {
                     self.push(table)
@@ -376,10 +426,12 @@ impl Builder {
                 };
                 self.note(reason, &title, false);
                 if tag == "svg" {
-                    for label in el
-                        .descendent_elements()
-                        .filter(|e| matches!(name(*e), "text" | "desc") && !hidden(*e))
-                    {
+                    let omitted = self.suppression.clone();
+                    for label in el.descendent_elements().filter(|e| {
+                        matches!(name(*e), "text" | "desc")
+                            && !hidden(*e)
+                            && !omitted.contains(&crate::inspection::key(*e))
+                    }) {
                         self.children(label, s);
                     }
                 }
@@ -395,18 +447,22 @@ impl Builder {
     }
     fn table(&mut self, el: Element<'_>, s: Style) -> Option<Block> {
         let mut rows = vec![];
-        for child in el.child_elements().filter(|e| !hidden(*e)) {
+        let omitted = self.suppression.clone();
+        for child in el
+            .child_elements()
+            .filter(|e| !hidden(*e) && !omitted.contains(&crate::inspection::key(*e)))
+        {
             match name(child) {
                 "caption" => {
                     self.children(child, Style { bold: true, ..s });
                     self.flush();
                 }
                 "tr" => rows.push(child),
-                "thead" | "tbody" | "tfoot" => rows.extend(
-                    child
-                        .child_elements()
-                        .filter(|e| name(*e) == "tr" && !hidden(*e)),
-                ),
+                "thead" | "tbody" | "tfoot" => rows.extend(child.child_elements().filter(|e| {
+                    name(*e) == "tr"
+                        && !hidden(*e)
+                        && !omitted.contains(&crate::inspection::key(*e))
+                })),
                 _ => {}
             }
         }
@@ -438,6 +494,7 @@ impl Builder {
                 }
                 busy[col..col + across].fill(row + down);
                 let mut builder = Self::new(self.l);
+                builder.suppression = self.suppression.clone();
                 builder.element(td, s);
                 builder.flush();
                 cells.push(Cell {
@@ -465,9 +522,26 @@ pub fn document(index: usize, l: Language) -> Vec<Block> {
     };
     convert(input, l)
 }
-fn convert(input: &str, l: Language) -> Vec<Block> {
+fn paired_columns(el: Element<'_>) -> bool {
+    let mut rows = el
+        .child_elements()
+        .filter(|e| name(*e) == "tbody")
+        .flat_map(|e| e.child_elements());
+    let Some(row) = rows.next() else { return false };
+    if rows.next().is_some() || name(row) != "tr" {
+        return false;
+    }
+    let mut cells = row.child_elements().filter(|e| !hidden(*e));
+    let readable = |cell: Element<'_>| {
+        name(cell) == "td" && cell.text().map(|t| t.trim().chars().count()).sum::<usize>() >= 36
+    };
+    cells.next().is_some_and(readable)
+        && cells.next().is_some_and(readable)
+        && cells.next().is_none()
+}
+pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
     let mut b = Builder::new(l);
-    if input.len() > 128 * 1024 {
+    if input.len() > 5 * 1024 * 1024 {
         b.note(
             l.pick("Zpráva je příliš velká", "Message too large"),
             "",
@@ -475,10 +549,282 @@ fn convert(input: &str, l: Language) -> Vec<Block> {
         );
     } else {
         let html = Html::parse_document(input);
+        let findings = crate::inspection::inspect(&html, l);
+        b.suppression = std::rc::Rc::new(findings.suppressed);
         b.element(html.root_element(), Style::default());
         b.flush();
+        let incomplete=findings.incomplete || b.blocks.iter().any(|b|matches!(b,Block::Placeholder{label,..} if label==l.pick("Příliš hluboké vnoření","Nesting limit reached")));
+        if incomplete || !findings.entries.is_empty() {
+            b.blocks.push(Block::Inspection {
+                entries: findings.entries,
+                incomplete,
+            });
+        }
     }
     b.blocks
+}
+/// Recheck even successfully decoded IPC. Keep the fixture-only image action
+/// and raw tracking URLs out of the live reader.
+#[cfg(any(windows, test))]
+pub(crate) fn validate(blocks: &mut [Block]) -> bool {
+    fn check(blocks: &mut [Block], depth: usize, remaining: &mut usize) -> bool {
+        if depth > 4 || blocks.len() > *remaining {
+            return false;
+        }
+        *remaining -= blocks.len();
+        for b in blocks {
+            match b {
+                Block::Paragraph { runs, quote, .. } => {
+                    if *quote > 48 || runs.len() > *remaining || runs.is_empty() {
+                        return false;
+                    }
+                    *remaining -= runs.len();
+                    for r in runs {
+                        if r.text.len() > 65536 {
+                            return false;
+                        }
+                        r.text = visible_text(&r.text);
+                    }
+                }
+                Block::Table { rows, cols, cells } => {
+                    if !(1..=60).contains(rows)
+                        || !(1..=12).contains(cols)
+                        || cells.len() > *remaining
+                    {
+                        return false;
+                    }
+                    *remaining -= cells.len();
+                    let mut used = vec![false; *rows * *cols];
+                    for c in cells {
+                        if c.row >= *rows
+                            || c.col >= *cols
+                            || c.down == 0
+                            || c.across == 0
+                            || c.down > *rows - c.row
+                            || c.across > *cols - c.col
+                        {
+                            return false;
+                        }
+                        for y in c.row..c.row + c.down {
+                            for x in c.col..c.col + c.across {
+                                if std::mem::replace(&mut used[y * *cols + x], true) {
+                                    return false;
+                                }
+                            }
+                        }
+                        if !check(&mut c.content, depth + 1, remaining) {
+                            return false;
+                        }
+                    }
+                }
+                Block::Placeholder { label, logo } => {
+                    if label.len() > 2048 {
+                        return false;
+                    }
+                    *label = visible_text(label);
+                    *logo = false;
+                }
+                Block::Link(target) => {
+                    *target = url::Url::parse(target)
+                        .ok()
+                        .filter(|url| {
+                            matches!(url.scheme(), "http" | "https")
+                                && url.username().is_empty()
+                                && url.password().is_none()
+                        })
+                        .and_then(|url| url.host_str().map(str::to_owned))
+                        .unwrap_or_else(|| "—".to_string());
+                }
+                Block::Inspection { entries, .. } => {
+                    if depth != 0 || entries.len() > 128 || entries.len() > *remaining {
+                        return false;
+                    }
+                    *remaining -= entries.len();
+                    for entry in entries {
+                        if entry.reason.len() > 256
+                            || entry.text.len() > 65536
+                            || entry.position > 40001
+                        {
+                            return false;
+                        }
+                        entry.reason = visible_text(&entry.reason);
+                        entry.text = visible_text(&entry.text);
+                    }
+                }
+                Block::Rule => {}
+            }
+        }
+        true
+    }
+    let mut budget = 1200;
+    !blocks.is_empty() && check(blocks, 0, &mut budget)
+}
+
+/// Compact repeated decorations in validated live newsletters, retaining every
+/// alternative description and the first occurrence of each inert destination.
+#[cfg(any(windows, test))]
+pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
+    if blocks
+        .iter()
+        .filter(|b| matches!(b, Block::Paragraph { heading: true, .. }))
+        .count()
+        < 2
+    {
+        return blocks;
+    }
+    let mut result: Vec<Block> = Vec::new();
+    let mut hosts = std::collections::HashSet::new();
+    let image = l.pick("Externí obrázek zablokován", "External image blocked");
+    let hidden = l.pick("Skrytý obsah", "Hidden content");
+    let mut align = true;
+    for block in blocks {
+        match block {
+            Block::Link(host) => {
+                if let Some(Block::Paragraph {
+                    runs,
+                    heading: false,
+                    emphasis,
+                    centered,
+                    ..
+                }) = result.last_mut()
+                    && !runs.is_empty()
+                    && runs.iter().all(|r| r.bold)
+                    && runs.iter().map(|r| r.text.len()).sum::<usize>() <= 80
+                {
+                    *emphasis = true;
+                    *centered = align;
+                }
+                if hosts.insert(host.clone()) {
+                    result.push(Block::Link(host))
+                }
+            }
+            Block::Placeholder { label, logo: false } if label.starts_with(image) => {
+                if let Some(Block::Placeholder {
+                    label: last,
+                    logo: false,
+                }) = result.last_mut()
+                    && last.starts_with(image)
+                    && last.len() + label.len() < 2048
+                {
+                    let alt = label[image.len()..].trim_start_matches([' ', '·']);
+                    if !alt.is_empty() {
+                        last.push_str(" · ");
+                        last.push_str(alt)
+                    }
+                } else {
+                    result.push(Block::Placeholder { label, logo: false });
+                }
+            }
+            Block::Placeholder { ref label, .. }
+                if label == hidden
+                    && matches!(result.last(),Some(Block::Placeholder{label,..}) if label==hidden) =>
+                {}
+            Block::Paragraph {
+                heading: true,
+                centered,
+                ..
+            } => {
+                align = centered;
+                result.push(block);
+            }
+            _ => result.push(block),
+        }
+    }
+    // Some email generators use adjacent nested layout tables for two plans.
+    // Rebuild only a matched pair of short, numeric headings with the same
+    // suffix and identical body structure. Keep the footer outside the grid.
+    let numeric = |b: &Block| -> Option<String> {
+        let Block::Paragraph {
+            runs,
+            heading: true,
+            centered: false,
+            ..
+        } = b
+        else {
+            return None;
+        };
+        let text = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+        let mut words = text.split_whitespace();
+        words.next()?.parse::<u64>().ok()?;
+        words.next()?;
+        let suffix = words.collect::<Vec<_>>().join(" ");
+        (!suffix.is_empty()).then_some(suffix)
+    };
+    let heads = result
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| numeric(b).map(|key| (i, key)))
+        .collect::<Vec<_>>();
+    if let [(left, key), (right, other)] = heads.as_slice()
+        && key == other
+    {
+        let width = right - left;
+        if (3..=10).contains(&width)
+            && right + width <= result.len()
+            && (1..width).all(|offset| {
+                std::mem::discriminant(&result[left + offset])
+                    == std::mem::discriminant(&result[right + offset])
+            })
+        {
+            let mut pair = result.drain(*left..right + width).collect::<Vec<_>>();
+            let second = pair.split_off(width);
+            let cells = [pair, second]
+                .into_iter()
+                .enumerate()
+                .map(|(col, content)| Cell {
+                    row: 0,
+                    col,
+                    down: 1,
+                    across: 1,
+                    header: false,
+                    content,
+                })
+                .collect();
+            result.insert(
+                *left,
+                Block::Table {
+                    rows: 1,
+                    cols: 2,
+                    cells,
+                },
+            );
+        }
+    }
+    result
+}
+
+/// Only visible content for a quote. UI metadata, hidden sections and
+/// destinations are not recipients' message text. Never quote partial scans.
+pub fn citation(blocks: &[Block]) -> String {
+    if blocks.iter().any(|b| {
+        matches!(
+            b,
+            Block::Inspection {
+                incomplete: true,
+                ..
+            }
+        )
+    }) {
+        return String::new();
+    }
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Paragraph { runs, .. } => {
+                Some(runs.iter().map(|r| r.text.as_str()).collect::<String>())
+            }
+            Block::Table { cells, .. } => Some(
+                cells
+                    .iter()
+                    .map(|c| citation(&c.content))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ),
+            Block::Rule => Some("—".to_owned()),
+            Block::Link(_) | Block::Placeholder { .. } | Block::Inspection { .. } => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 pub fn plain(blocks: &[Block]) -> String {
     blocks
@@ -493,6 +839,7 @@ pub fn plain(blocks: &[Block]) -> String {
             Block::Link(target) => target.clone(),
             Block::Placeholder { label, .. } => format!("[{label}]"),
             Block::Rule => "—".into(),
+            Block::Inspection { .. } => String::new(),
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -533,6 +880,67 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn newsletter_keeps_hierarchy_without_executable_markup() {
+        let mut blocks = convert(
+            r#"<table role="presentation"><tr><td align="center" style="font-size:40px">Welcome</td></tr></table><img src="cid:logo"><a href="https://example.test/secret?x=3">Open</a><script>attack()</script>"#,
+            En,
+        );
+        assert!(validate(&mut blocks));
+        assert!(matches!(
+            blocks.first(),
+            Some(Block::Paragraph {
+                centered: true,
+                large: true,
+                ..
+            })
+        ));
+        let copy = plain(&blocks);
+        assert!(
+            copy.contains("example.test") && !copy.contains("secret") && !copy.contains("attack")
+        );
+        assert!(
+            !blocks
+                .iter()
+                .any(|b| matches!(b, Block::Placeholder { logo: true, .. }))
+        );
+    }
+    #[test]
+    fn newsletter_columns_and_outline_are_inert() {
+        let b = convert(
+            r#"<table role="presentation"><tr><td>First plan with details and a monthly subscription<a style="border:1px solid blue">Choose</a></td><td>Second plan with more storage and a yearly subscription</td></tr></table>"#,
+            En,
+        );
+        assert!(
+            matches!(b.first(), Some(Block::Table{cols:2,rows:1,cells}) if matches!(cells[0].content.first(),Some(Block::Paragraph{emphasis:true,..})))
+        );
+    }
+    #[test]
+    fn compact_newsletter_preserves_deep_calls_to_action_and_footer() {
+        let sample = format!(
+            "{}<a href='https://example.test/a'>Top</a><h1>Plans</h1><h2>100 GB of storage</h2><p>First</p><p><a href='https://example.test/a'><b>Select</b></a></p><h2>1 TB of storage</h2><p>Second</p><p><a href='https://example.test/b'><b>Buy</b></a></p><p>Footer</p>",
+            "<div>".repeat(51)
+        );
+        let mut blocks = convert(&sample, En);
+        assert!(validate(&mut blocks));
+        let result = newsletter(blocks, En);
+        let text = plain(&result);
+        assert!(text.contains("Select") && text.contains("Buy") && text.contains("Footer"));
+        assert_eq!(text.matches("example.test").count(), 1);
+        assert!(
+            result
+                .iter()
+                .any(|b| matches!(b, Block::Table { cols: 2, .. }))
+        );
+    }
+    #[test]
+    fn rejects_bad_ipc_dimensions() {
+        assert!(!validate(&mut [Block::Table {
+            rows: usize::MAX,
+            cols: 1,
+            cells: vec![]
+        }]));
     }
     #[test]
     fn invoice_preserves_cell_positions_and_spans() {
@@ -591,11 +999,78 @@ mod tests {
                 .count(),
             1
         );
-        assert!(!doc.iter().any(|b| matches!(b, Block::Table { .. })));
+        assert_eq!(
+            doc.iter()
+                .filter(|b| matches!(
+                    b,
+                    Block::Table {
+                        rows: 1,
+                        cols: 2,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
         let body = plain(&doc);
         assert!(body.contains("External image blocked · Dřevěný lis u okna"));
         assert!(body.contains("Logo studia Lípa"));
         assert!(!body.contains("lis.jpg"));
+    }
+    #[test]
+    fn concealed_runs_only_appear_in_inspection() {
+        for l in [Cs, En] {
+            for style in [
+                "hidden",
+                "class='hide'",
+                "id='hide'",
+                "style='visibility:hidden'",
+                "style='opacity:0'",
+                "style='font-size:1px;color:#fff'",
+                "style='color:white'",
+                "style='clip:rect(0,0,0,0)'",
+                "style='position:absolute;left:-9999px'",
+                "style='height:0;overflow:hidden'",
+            ] {
+                let mut b = convert(
+                    &format!(
+                        "<style>.hide,#hide{{display:none}}</style><div style='background-color:#fff'>before<span {style}>SECRET</span>after</div>"
+                    ),
+                    l,
+                );
+                assert!(validate(&mut b));
+                let body = plain(&b);
+                assert!(
+                    body.contains("before") && body.contains("after") && !body.contains("SECRET"),
+                    "{style}"
+                );
+                assert!(
+                    matches!(b.last(),Some(Block::Inspection{entries,..}) if entries.len()==1 && entries[0].text=="SECRET")
+                );
+            }
+        }
+    }
+    #[test]
+    fn quote_excludes_hidden_runs_tracking_targets_and_incomplete_scans() {
+        let b = convert(
+            "<p>Left<span hidden>private</span>Right</p><a href='https://example.test/track'>Label</a>",
+            En,
+        );
+        let text = citation(&b);
+        assert_eq!(text, "Left\nRight\nLabel");
+        assert!(
+            citation(&convert(
+                "<style>p span{display:none}</style><p>Partial</p>",
+                En
+            ))
+            .is_empty()
+        );
+    }
+    #[test]
+    fn invisible_entity_has_a_visible_code() {
+        let b = convert("<p>a&#x200b;b</p>", En);
+        assert!(plain(&b).contains("a[U+200B]b"));
+        assert!(matches!(b.last(),Some(Block::Inspection{entries,..}) if entries.len()==1));
     }
     #[test]
     fn hostile_markup_never_becomes_an_action() {
@@ -661,6 +1136,6 @@ mod tests {
         let input = "<table><tr><th>Title</th><td colspan='999999999'>Keep this</td></tr></table>";
         assert!(plain(&convert(input, En)).contains("Keep this"));
         assert!(plain(&convert(&"<div>".repeat(90), En)).contains("Nesting limit reached"));
-        assert!(plain(&convert(&"x".repeat(131073), En)).contains("too large"));
+        assert!(plain(&convert(&"x".repeat(5 * 1024 * 1024 + 1), En)).contains("too large"));
     }
 }

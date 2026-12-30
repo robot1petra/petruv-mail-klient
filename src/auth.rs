@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 const AUTHORIZE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
 const TOKEN: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const SCOPES: [&str; 3] = ["User.Read", "Mail.Read", "Calendars.Read"];
+const DELIVERY: &str = "User.Read Mail.Read Mail.Send Calendars.ReadWrite";
 const PERSISTENT: &str = "User.Read Mail.Read Calendars.Read offline_access";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(2);
@@ -29,6 +30,9 @@ pub enum AuthError {
     Timeout,
     Network,
     Rejected,
+    Exchange,
+    DeliveryPermissions,
+    DeliveryScope,
     Local,
 }
 
@@ -67,6 +71,7 @@ pub fn sign_in(client_id: &str, remember: bool) -> Result<Grant, AuthError> {
     run_flow(
         client_id,
         remember,
+        false,
         |url| open::that_detached(url.as_str()).map_err(|_| AuthError::Browser),
         &http,
     )
@@ -95,14 +100,27 @@ fn exchange(
     read_only_token(response, true)
 }
 
+pub(crate) fn delivery_sign_in() -> Result<Grant, AuthError> {
+    run_flow(
+        crate::connection::CLIENT_ID,
+        false,
+        true,
+        |url| open::that_detached(url.as_str()).map_err(|_| AuthError::Browser),
+        &transport()?,
+    )
+}
+
 // Inject the two external operations so tests need neither accounts nor a browser.
 fn run_flow(
     client_id: &str,
     remember: bool,
+    delivery: bool,
     launch: impl FnOnce(&Url) -> Result<(), AuthError>,
     http: &impl SyncHttpClient<Error = HttpClientError<reqwest::Error>>,
 ) -> Result<Grant, AuthError> {
-    let scope = if remember {
+    let scope = if delivery {
+        DELIVERY.to_owned()
+    } else if remember {
         PERSISTENT.to_owned()
     } else {
         SCOPES.join(" ")
@@ -120,7 +138,14 @@ fn run_flow(
         .authorize_url(CsrfToken::new_random)
         .add_scopes(scope.split_whitespace().map(|s| Scope::new(s.to_owned())))
         .set_pkce_challenge(challenge)
-        .add_extra_param("prompt", "select_account")
+        .add_extra_param(
+            "prompt",
+            if delivery {
+                "consent"
+            } else {
+                "select_account"
+            },
+        )
         .add_extra_param("response_mode", "query")
         .url();
     launch(&url)?;
@@ -135,14 +160,48 @@ fn run_flow(
                 AuthError::Timeout
             }
             RequestTokenError::Request(_) => AuthError::Network,
-            _ => AuthError::Rejected,
+            _ => AuthError::Exchange,
         })
-        .and_then(|response| read_only_token(response, remember));
+        .and_then(|response| {
+            if delivery {
+                delivery_grant(response)
+            } else {
+                read_only_token(response, remember)
+            }
+        });
     reply(browser, result.is_ok());
     result
 }
 
+// A personal account may report the previously granted read scope as well.
+// Never keep or use a renewal credential for the interactive delivery test.
+fn delivery_grant(mut response: BasicTokenResponse) -> Result<Grant, AuthError> {
+    response.set_refresh_token(None);
+    let known = "User.Read Mail.Read Mail.Send Calendars.Read Calendars.ReadWrite offline_access";
+    let reported = response.scopes().ok_or(AuthError::DeliveryScope)?;
+    if !DELIVERY.split_whitespace().all(|required| {
+        reported.iter().any(|scope| {
+            scope
+                .strip_prefix("https://graph.microsoft.com/")
+                .or_else(|| scope.strip_prefix("https%3A%2F%2Fgraph.microsoft.com%2F"))
+                .unwrap_or(scope)
+                .eq_ignore_ascii_case(required)
+        })
+    }) {
+        return Err(AuthError::DeliveryScope);
+    }
+    checked_token(response, false, known).map_err(|_| AuthError::DeliveryPermissions)
+}
+
 fn read_only_token(response: BasicTokenResponse, remember: bool) -> Result<Grant, AuthError> {
+    checked_token(response, remember, "User.Read Mail.Read Calendars.Read")
+}
+
+fn checked_token(
+    response: BasicTokenResponse,
+    remember: bool,
+    allowed: &str,
+) -> Result<Grant, AuthError> {
     // Reusing a registration with wider existing consent may grant more than we requested.
     // Check reported scopes, never parse the opaque Graph access token.
     if response.token_type() != &BasicTokenType::Bearer
@@ -157,8 +216,8 @@ fn read_only_token(response: BasicTokenResponse, remember: bool) -> Result<Grant
                 if remember && name.eq_ignore_ascii_case("offline_access") {
                     return false;
                 }
-                !SCOPES
-                    .iter()
+                !allowed
+                    .split_whitespace()
                     .any(|allowed| name.eq_ignore_ascii_case(allowed))
             })
         })
@@ -414,6 +473,41 @@ mod tests {
     }
 
     #[test]
+    fn delivery_permissions_do_not_enable_normal_or_persistent_writes() {
+        let mut response = BasicTokenResponse::new(
+            AccessToken::new("fixture".into()),
+            BasicTokenType::Bearer,
+            EmptyExtraTokenFields {},
+        );
+        response.set_scopes(Some(
+            DELIVERY
+                .split_whitespace()
+                .map(|s| Scope::new(s.to_owned()))
+                .collect(),
+        ));
+        assert!(read_only_token(response.clone(), true).is_err());
+        assert!(checked_token(response.clone(), false, DELIVERY).is_ok());
+        response.set_refresh_token(Some(RefreshToken::new("fixture".into())));
+        assert!(checked_token(response.clone(), false, DELIVERY).is_err());
+        assert!(delivery_grant(response.clone()).unwrap().refresh.is_none());
+        let mut scopes = response.scopes().unwrap().clone();
+        scopes.push(Scope::new("Calendars.Read".to_string()));
+        response.set_scopes(Some(scopes.clone()));
+        assert!(delivery_grant(response.clone()).is_ok());
+        scopes.push(Scope::new("Mail.ReadWrite".to_string()));
+        response.set_scopes(Some(scopes));
+        assert!(matches!(
+            delivery_grant(response.clone()),
+            Err(AuthError::DeliveryPermissions)
+        ));
+        response.set_scopes(None);
+        assert!(matches!(
+            delivery_grant(response),
+            Err(AuthError::DeliveryScope)
+        ));
+    }
+
+    #[test]
     fn unexpected_grants_are_not_retained() {
         let mut response = BasicTokenResponse::new(
             AccessToken::new("fixture".into()),
@@ -508,7 +602,7 @@ mod tests {
                 .header("Content-Type", "application/json")
                 .body(br#"{"access_token":"fixture-token","token_type":"Bearer","scope":"User.Read Mail.Read Calendars.Read"}"#.to_vec()).unwrap())
         };
-        let token = run_flow(TEST_ID, remember, launch, &exchange).unwrap();
+        let token = run_flow(TEST_ID, remember, false, launch, &exchange).unwrap();
         assert_eq!(token.access.as_str(), "fixture-token");
         let mut reply = String::new();
         browser.unwrap().read_to_string(&mut reply).unwrap();

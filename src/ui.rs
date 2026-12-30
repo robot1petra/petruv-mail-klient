@@ -9,6 +9,7 @@ use crate::{
 use std::rc::Rc;
 mod connected;
 mod document;
+mod spiral;
 use windows_reactor::{GridLength as G, *};
 
 #[derive(Clone)]
@@ -18,6 +19,8 @@ pub enum Command {
     Logo(u64, usize),
     Calendar(bool),
     Week(bool),
+    Day(u8),
+    Clock,
     SelectEvent(Option<String>),
     Account(usize),
     Mail(u64, Action),
@@ -36,6 +39,9 @@ pub struct Client {
     logo: bool,
     calendar: bool,
     week: bool,
+    spiral: bool,
+    day: u8,
+    clock: Option<ComponentTask>,
     selected_event: Option<String>,
     folded: bool,
     addresses: bool,
@@ -92,7 +98,7 @@ fn labeled(symbol: Symbol, label: &str, show: bool, callback: Callback<()>) -> V
     tool(symbol, label, show).on_click(callback).tooltip(label)
 }
 fn sender_name(item: &Item, l: Language) -> String {
-    if matches!(item.folder, Folder::Sent | Folder::Drafts) {
+    if matches!(item.folder, Folder::Sent | Folder::Drafts) && !item.to.is_empty() {
         format!("{} · {}", l.pick("Komu", "To"), item.to)
     } else if item.mail.name.is_empty() {
         item.mail.from.clone()
@@ -130,7 +136,13 @@ impl Component for Client {
             session.dispatch(0, Action::Open(n + 3));
         }
         let mut connection = connected::Connection::default();
-        if options.fixture.is_none() && (!options.offline_test || options.session_test.is_some()) {
+        if options.delivery {
+            connection.address = crate::credentials::saved_address(*options).unwrap_or_default();
+        }
+        if !options.delivery
+            && options.fixture.is_none()
+            && (!options.offline_test || options.session_test.is_some())
+        {
             let options = *options;
             connection.restoring = true;
             connection.task = Some(cx.spawn_background(move |_| {
@@ -147,6 +159,9 @@ impl Component for Client {
             width: options.width as f64,
             calendar: false,
             week: true,
+            spiral: false,
+            day: 0,
+            clock: None,
             selected_event: None,
             folded: false,
             addresses: false,
@@ -187,8 +202,25 @@ impl Component for Client {
                 }
                 self.selected_event = None;
                 self.calendar = value;
+                if !value {
+                    self.spiral = false;
+                    self.clock = None;
+                }
+            }
+            Command::Day(day) => {
+                self.spiral = true;
+                self.day = day.min(6);
+                self.selected_event = None;
+                self.schedule_clock(cx);
+            }
+            Command::Clock => {
+                if self.calendar && self.spiral {
+                    self.schedule_clock(cx)
+                }
             }
             Command::Week(value) => {
+                self.spiral = false;
+                self.clock = None;
                 self.week = value;
                 self.selected_event = None;
             }
@@ -203,6 +235,13 @@ impl Component for Client {
             Command::Initials => self.initials = !self.initials,
             Command::Theme(t) => self.theme = t,
             Command::Mail(epoch, action) => {
+                if let Action::Folder(folder) = &action
+                    && self.connection.account.is_some()
+                    && self.session.epoch == epoch
+                {
+                    self.handle_request(connected::Request::OpenFolder(*folder), cx);
+                    return;
+                }
                 if self.session.epoch == epoch
                     && matches!(action, Action::Write | Action::Folder(_))
                 {
@@ -262,16 +301,18 @@ impl Component for Client {
                 }),
         );
         if self.session.accounts.is_empty() {
-            return self.landing(cx, options.offline_test, options.session_test.is_some());
+            return self.landing(
+                cx,
+                options.offline_test,
+                options.session_test.is_some(),
+                options.delivery,
+            );
         }
         let a = self.session.active();
-        let mut layout = Layout::new(self.width, self.folded);
-        if a.read_only && layout.nav > 0. {
-            layout.reader += layout.nav;
-        }
+        let layout = Layout::new(self.width, self.folded);
         let draft = a
             .selected
-            .filter(|i| a.items[*i].folder == Folder::Drafts && !self.calendar);
+            .filter(|i| a.items[*i].folder == Folder::Drafts && !a.read_only && !self.calendar);
         let focus = draft.map(|i| {
             if a.items[i].to.is_empty() {
                 self.to.clone()
@@ -330,9 +371,7 @@ impl Component for Client {
                         .background(ThemeBrush::CardBackground)
                         .content(self.detail(cx, layout.reader)),
                 ));
-            if a.read_only {
-                panel.into()
-            } else {
+            {
                 Grid::new()
                     .columns([G::Pixel(layout.nav), G::STAR])
                     .children((
@@ -352,7 +391,14 @@ impl Component for Client {
         rows.push(
             Grid::new()
                 .grid_row(3)
-                .keyed_children([keyed(self.session.epoch, work)])
+                .keyed_children([keyed(
+                    if a.read_only {
+                        format!("{}-{}", a.address, a.folder as usize)
+                    } else {
+                        self.session.epoch.to_string()
+                    },
+                    work,
+                )])
                 .into(),
         );
         rows.push(if a.read_only {
@@ -406,7 +452,15 @@ impl Client {
     }
 
     fn search(&self, cx: &Ctx) -> TextBox {
-        let label = if self.session.active().read_only {
+        let online = self
+            .connection
+            .account
+            .as_ref()
+            .is_some_and(|a| a.is_live());
+        let label = if online {
+            self.lang
+                .pick("Odesílatel, předmět nebo obsah", "Sender, subject or body")
+        } else if self.session.active().read_only {
             self.lang
                 .pick("Hledat v načtených hlavičkách", "Search loaded headers")
         } else {
@@ -417,10 +471,18 @@ impl Client {
             .placeholder_text(label)
             .automation_name(label)
             .automation_id("Search")
-            .text(&self.session.active().query)
-            .on_text_changed(
-                cx.callback(move |s: Rc<str>| Command::Mail(epoch, Action::Search(s.to_string()))),
-            )
+            .text(if online {
+                &self.connection.query
+            } else {
+                &self.session.active().query
+            })
+            .on_text_changed(cx.callback(move |s: Rc<str>| {
+                if online {
+                    Command::Network(connected::Request::Query(epoch, s.to_string()))
+                } else {
+                    Command::Mail(epoch, Action::Search(s.to_string()))
+                }
+            }))
     }
 
     fn header(&self, cx: &Ctx) -> View {
@@ -650,6 +712,21 @@ impl Client {
             .into()
     }
 
+    fn schedule_clock(&mut self, cx: &ComponentContext<Self>) {
+        self.clock = None;
+        if self.day == 0 {
+            self.clock = Some(cx.spawn_background(|stop| {
+                let delay = 60 - chrono::Local::now().timestamp().rem_euclid(60);
+                for _ in 0..delay {
+                    if stop.is_cancelled() {
+                        return Command::Ignore;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                Command::Clock
+            }));
+        }
+    }
     fn calendar_view(&self, cx: &Ctx) -> View {
         let l = self.lang;
         Grid::new()
@@ -660,24 +737,21 @@ impl Client {
                     tab(
                         l.pick("Agenda", "Agenda"),
                         Symbol::List,
-                        !self.week,
+                        !self.week && !self.spiral,
                         cx.message(Command::Week(false)),
                     ),
                     tab(
                         l.pick("Týden", "Week"),
                         Symbol::CalendarWeek,
-                        self.week,
+                        self.week && !self.spiral,
                         cx.message(Command::Week(true)),
                     ),
+                    Button::new()
+                        .content(l.pick("Spirála", "Spiral"))
+                        .automation_id("PilotSpiral")
+                        .on_click(cx.message(Command::Day(self.day))),
                 )),
-                Border::new().grid_row(1).content(calendar::view(
-                    &self.session.active().events,
-                    l,
-                    self.week,
-                    self.width as f32,
-                    self.selected_event.as_deref(),
-                    &|id| cx.message(Command::SelectEvent(id)),
-                )),
+                Border::new().grid_row(1).content(self.calendar_content(cx)),
             ))
             .into()
     }
@@ -704,7 +778,13 @@ impl Client {
             Symbol::Delete,
         ]) {
             let count = a.counts[f as usize];
-            let selected = f == a.folder && a.query.trim().is_empty();
+            let selected = f == a.folder
+                && a.query.trim().is_empty()
+                && !self
+                    .connection
+                    .account
+                    .as_ref()
+                    .is_some_and(|a| a.search.is_some());
             let caption = f.label(l);
             let name = if count == 0 {
                 caption.to_string()
@@ -712,6 +792,7 @@ impl Client {
                 format!("{caption} · {count}")
             };
             let mut button = tool(s, &name, false)
+                .automation_id(format!("PilotFolder{f:?}"))
                 .min_height(38.)
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .on_click(self.act(cx, Action::Folder(f)));

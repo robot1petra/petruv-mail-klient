@@ -11,27 +11,84 @@ pub(super) fn render(
     let mut result = Vec::new();
     for b in blocks {
         let v: View = match b {
+            Block::Inspection { .. } => continue,
             Block::Paragraph {
                 runs,
                 quote,
                 heading,
+                centered,
+                large,
+                emphasis,
             } => {
                 let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+                let size = if *large {
+                    (available * 0.07).clamp(26., 42.)
+                } else if *heading {
+                    (available * 0.052).clamp(21., 32.)
+                } else if *emphasis {
+                    18.
+                } else {
+                    16.
+                };
+                let uniform =
+                    !runs.iter().any(|r| r.italic) && runs.iter().all(|r| r.bold == runs[0].bold);
+                let weight = if *heading || *emphasis || runs.first().is_some_and(|r| r.bold) {
+                    FontWeight::SEMI_BOLD
+                } else {
+                    FontWeight::NORMAL
+                };
                 let runs = runs.iter().map(|r| {
                     RichTextInline::Run(RichTextRun {
                         text: r.text.clone(),
-                        is_bold: r.bold,
+                        is_bold: r.bold || *emphasis,
                         is_italic: r.italic,
                     })
                 });
                 let rich = RichTextBlock::new()
                     .automation_id("HtmlParagraph")
-                    .automation_name(accessible)
+                    .automation_name(&accessible)
                     .paragraphs(RichText::single_paragraph(runs))
                     .text_wrapping(TextWrapping::Wrap)
-                    .font_size(if *heading { 18. } else { 14. })
+                    .font_size(size)
                     .is_text_selection_enabled(true);
-                if *quote == 0 {
+                if *quote == 0 && (*centered || *emphasis || *heading) {
+                    let mut box_view = Border::new()
+                        .horizontal_alignment(if *centered {
+                            HorizontalAlignment::Center
+                        } else {
+                            HorizontalAlignment::Left
+                        })
+                        .margin(Thickness::new(0., if *heading { 16. } else { 3. }, 0., 5.));
+                    if *emphasis {
+                        box_view = box_view
+                            .border_brush(ThemeBrush::Accent)
+                            .border_thickness(1.)
+                            .corner_radius(4.)
+                            .padding(Thickness::xy(20., 9.));
+                    }
+                    if uniform {
+                        let label = text(accessible)
+                            .automation_id("HtmlParagraph")
+                            .is_text_selection_enabled(true)
+                            .text_alignment(if *centered {
+                                TextAlignment::Center
+                            } else {
+                                TextAlignment::Left
+                            })
+                            .font_size(size)
+                            .line_height((size * 1.35).max(24.))
+                            .font_weight(weight);
+                        box_view
+                            .content(if *emphasis {
+                                label.foreground(ThemeBrush::AccentText)
+                            } else {
+                                label
+                            })
+                            .into()
+                    } else {
+                        box_view.content(rich).into()
+                    }
+                } else if *quote == 0 {
                     rich.into()
                 } else {
                     Border::new()
@@ -49,6 +106,13 @@ pub(super) fn render(
                 }
             }
             Block::Table { rows, cols, cells } => {
+                let pair = *rows == 1 && *cols == 2 && cells.iter().all(|c| !c.header);
+                if pair && available < 390. {
+                    for cell in cells {
+                        result.push(render(&cell.content, lang, available, logo, reveal.clone()));
+                    }
+                    continue;
+                }
                 // ScrollViewer measures in infinite horizontal space. Constrain the
                 // star columns so long labels wrap and totals stay in view when possible.
                 let table_width = available.max(92. * *cols as f64);
@@ -61,7 +125,7 @@ pub(super) fn render(
                             .grid_row_span(c.down as i32)
                             .grid_column_span(c.across as i32)
                             .border_brush(ThemeBrush::CardStroke)
-                            .border_thickness(0.5)
+                            .border_thickness(if pair { 0. } else { 0.5 })
                             .padding(7.)
                             .content(render(
                                 &c.content,

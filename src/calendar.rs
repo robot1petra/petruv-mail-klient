@@ -1,14 +1,33 @@
 //! Seven local dates, shared by the agenda and the week grid. All actions are read-only.
 
 #[cfg(any(windows, test))]
-mod layout {
+pub(crate) mod layout {
     use chrono::{DateTime, NaiveDate, TimeZone, Timelike};
     use std::ops::Range;
 
-    pub(super) const DAY: usize = 24 * 60;
+    /// Two clockwise revolutions on a continuous, inward Archimedean spiral.
+    pub(crate) fn point(minute: f64, side: f64, offset: f64) -> (f64, f64) {
+        let t = minute / 720.;
+        let angle = std::f64::consts::TAU * t;
+        let r = side * (0.429 - 0.155 * t) + offset;
+        (side / 2. + r * angle.sin(), side / 2. - r * angle.cos())
+    }
+    #[test]
+    fn spiral_crosses_noon_and_separates_matching_hours() {
+        let morning = point(540., 400., 0.);
+        let night = point(1260., 400., 0.);
+        assert!(morning.0 < night.0 && night.0 < 200. && (night.1 - 200.).abs() < 0.01);
+        assert!(point(719., 400., 0.).0 < 200. && point(721., 400., 0.).0 > 200.);
+        let periods = [540..570, 690..750, 735..765, 1260..1290];
+        let l = lanes(&periods);
+        assert_eq!(l[1].count, 2);
+        assert_ne!(l[1].index, l[2].index);
+        assert_eq!(periods[1].end - periods[2].start, 15);
+    }
+    pub(crate) const DAY: usize = 24 * 60;
 
     // Graph's end is exclusive. Clip at calendar dates, never at start + 24 hours.
-    pub(super) fn on_day<T: TimeZone>(
+    pub(crate) fn on_day<T: TimeZone>(
         day: NaiveDate,
         start: &DateTime<T>,
         end: &DateTime<T>,
@@ -40,14 +59,14 @@ mod layout {
     }
 
     #[derive(Debug, PartialEq)]
-    pub(super) struct Lane {
+    pub(crate) struct Lane {
         pub index: usize,
         pub count: usize,
     }
 
     /// Input is in start order. Reuse a lane as soon as the previous event ends.
     /// Each connected group gets its own width, including transitive overlaps.
-    pub(super) fn lanes(periods: &[Range<usize>]) -> Vec<Lane> {
+    pub(crate) fn lanes(periods: &[Range<usize>]) -> Vec<Lane> {
         let mut result: Vec<Lane> = Vec::with_capacity(periods.len());
         let mut ends = Vec::new();
         let mut group = 0;
@@ -80,7 +99,7 @@ mod layout {
 
     // One shared time ruler. Expand very short slots across all seven columns,
     // instead of letting a minimum-height button cover the next meeting.
-    pub(super) fn ruler(periods: &[Range<usize>]) -> Vec<f64> {
+    pub(crate) fn ruler(periods: &[Range<usize>]) -> Vec<f64> {
         let mut starts = vec![None::<usize>; DAY + 1];
         for span in periods {
             let entry = &mut starts[span.end];
@@ -135,6 +154,7 @@ mod ui {
 
     type SelectEvent<'a> = &'a dyn Fn(Option<String>) -> Callback<()>;
 
+    type ChooseDay<'a> = &'a dyn Fn(u8) -> Callback<()>;
     pub fn view(
         events: &[Event],
         lang: Language,
@@ -142,6 +162,7 @@ mod ui {
         width: f32,
         selected: Option<&str>,
         select: SelectEvent<'_>,
+        choose: ChooseDay<'_>,
     ) -> View {
         if let Some(event) = events.iter().find(|e| Some(e.id.as_str()) == selected) {
             return detail(event, lang, select(None));
@@ -175,12 +196,24 @@ mod ui {
             .collect();
 
         if week {
-            timeline(&days, lang, width, select)
+            timeline(&days, lang, width, select, choose)
         } else {
-            agenda(&days, lang, width, select)
+            agenda(&days, lang, width, select, choose)
         }
     }
 
+    fn day_button(day: &Day<'_>, index: usize, lang: Language, choose: ChooseDay<'_>) -> Button {
+        Button::new()
+            .style(ButtonStyle::Subtle)
+            .padding(0.)
+            .automation_name(format!(
+                "{} · {}",
+                day.heading,
+                lang.pick("Spirála", "Spiral")
+            ))
+            .content(heading(day, index == 0, lang))
+            .on_click(choose(index as u8))
+    }
     fn heading(day: &Day<'_>, today: bool, lang: Language) -> TextBlock {
         let label = if today {
             format!("{} · {}", lang.pick("Dnes", "Today"), day.heading)
@@ -276,14 +309,19 @@ mod ui {
         ScrollViewer::new().content(body).into()
     }
 
-    fn agenda(days: &[Day<'_>], lang: Language, width: f32, select: SelectEvent<'_>) -> View {
+    fn agenda(
+        days: &[Day<'_>],
+        lang: Language,
+        width: f32,
+        select: SelectEvent<'_>,
+        choose: ChooseDay<'_>,
+    ) -> View {
         let mut blocks = Vec::new();
         for (index, day) in days.iter().enumerate() {
             blocks.push(keyed(
                 day.date.to_string(),
-                heading(day, index == 0, lang)
-                    .automation_id(format!("PilotAgendaDay{index}"))
-                    .font_size(16.0),
+                day_button(day, index, lang, choose)
+                    .automation_id(format!("PilotAgendaDay{index}")),
             ));
             if day.items.is_empty() {
                 blocks.push(keyed(
@@ -349,7 +387,13 @@ mod ui {
             .into()
     }
 
-    fn timeline(days: &[Day<'_>], lang: Language, width: f32, select: SelectEvent<'_>) -> View {
+    fn timeline(
+        days: &[Day<'_>],
+        lang: Language,
+        width: f32,
+        select: SelectEvent<'_>,
+        choose: ChooseDay<'_>,
+    ) -> View {
         let times: Vec<_> = days
             .iter()
             .flat_map(|day| &day.items)
@@ -405,7 +449,7 @@ mod ui {
                 .max(92.0 * max_count as f64);
             columns.push(GridLength::Pixel(day_width));
             headers.push(
-                heading(day, index == 0, lang)
+                day_button(day, index, lang, choose)
                     .automation_id(format!("PilotWeekDay{index}"))
                     .grid_column(column)
                     .into(),

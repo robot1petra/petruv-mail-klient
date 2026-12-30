@@ -14,7 +14,11 @@ impl RowStyle {
     fn render(&self, i: usize, item: &Item, group: Option<&str>) -> View {
         let l = self.lang;
         let m = &item.mail;
-        let from = sender_name(item, l);
+        let from = if self.read_only && matches!(item.folder, Folder::Sent | Folder::Drafts) {
+            item.folder.label(l).to_owned()
+        } else {
+            sender_name(item, l)
+        };
         let selected = self.selected == Some(i);
         let state = if m.unread {
             l.pick("Nepřečtená", "Unread")
@@ -53,16 +57,18 @@ impl RowStyle {
                 .children(head)
                 .into(),
         );
-        if self.addresses {
+        if self.addresses || (self.read_only && m.preview.is_empty()) {
             lines.push(
                 TextBlock::new()
                     .font_size(12.)
                     .text_wrapping(TextWrapping::Wrap)
-                    .text(if matches!(item.folder, Folder::Sent | Folder::Drafts) {
-                        &item.to
-                    } else {
-                        &m.from
-                    })
+                    .text(
+                        if !self.read_only && matches!(item.folder, Folder::Sent | Folder::Drafts) {
+                            &item.to
+                        } else {
+                            &m.from
+                        },
+                    )
                     .into(),
             );
         } else {
@@ -153,7 +159,12 @@ impl Client {
     pub(super) fn list(&self, cx: &Ctx, width: f64) -> View {
         let a = self.session.active();
         let l = self.lang;
-        let heading = if a.query.trim().is_empty() {
+        let searching = self
+            .connection
+            .account
+            .as_ref()
+            .is_some_and(|a| a.search.is_some());
+        let heading = if a.query.trim().is_empty() && !searching {
             a.folder.label(l)
         } else {
             l.pick("Výsledky", "Results")
@@ -174,7 +185,11 @@ impl Client {
             .margin(Thickness::xy(12., 0.))
             .min_height(50.)
             .children((
-                title(heading),
+                title(heading).automation_id(if searching {
+                    "PilotResults".to_owned()
+                } else {
+                    format!("PilotList{:?}", a.folder)
+                }),
                 hbox(3.).grid_column(1).children((
                     toggle.tooltip(filter),
                     labeled(
@@ -186,7 +201,7 @@ impl Client {
                 )),
             ));
         let list: View = if a.visible.is_empty() {
-            text(if a.query.trim().is_empty() && !a.unread {
+            text(if a.query.trim().is_empty() && !a.unread && !searching {
                 l.pick("Složka je prázdná.", "This folder is empty.")
             } else {
                 l.pick("Žádné výsledky.", "No results.")
@@ -210,12 +225,13 @@ impl Client {
                 sender: cx.sender(),
             };
             let items = a.items.clone();
+            let identities = items.clone();
             let keys = a.visible.clone();
             let rows = keys.clone();
             let source = VirtualSource::new(
                 self.session.revision,
                 rows.len(),
-                move |n| keys[n],
+                move |n| identities[keys[n]].mail.id.clone(),
                 move |n| {
                     let id = rows[n];
                     let date = |i: usize| {
@@ -277,12 +293,14 @@ impl Client {
                 .into();
         };
         let item = &a.items[i];
-        let content = if item.folder == Folder::Drafts {
+        let content = if !a.read_only && item.folder == Folder::Drafts {
             self.editor(cx, i, item)
         } else {
             self.reader(cx, i, item, width)
         };
-        Grid::new().keyed_children([keyed(i, content)]).into()
+        Grid::new()
+            .keyed_children([keyed(item.mail.id.clone(), content)])
+            .into()
     }
 
     fn reader(&self, cx: &Ctx, i: usize, item: &Item, width: f64) -> View {
@@ -304,7 +322,26 @@ impl Client {
         let read_only = self.session.active().read_only;
         let bar = if read_only {
             hbox(8.)
-                .children((back, inline(l.pick("Prostý text", "Plain text"))))
+                .children((
+                    back,
+                    inline(if self.connection.body_task.is_some() {
+                        l.pick("Načítám…", "Loading…")
+                    } else if item.html.is_some() {
+                        l.pick("Formátovaná zpráva", "Formatted message")
+                    } else {
+                        l.pick("Prostý text", "Plain text")
+                    })
+                    .automation_id(
+                        if item.html.is_some()
+                            && self.connection.body_task.is_none()
+                            && self.connection.error.is_none()
+                        {
+                            "PilotBody"
+                        } else {
+                            "ReaderMode"
+                        },
+                    ),
+                ))
                 .into()
         } else {
             let mut tools = vec![
@@ -399,6 +436,12 @@ impl Client {
             ))
             .into(),
         ];
+        if [&m.subject, &m.name, &m.from, &m.reply_to, &item.to]
+            .iter()
+            .any(|s| s.contains("[U+"))
+        {
+            pieces.push(warning(l.pick("Upozornění · Neviditelné znaky v hlavičce jsou označeny kódem Unicode. Zkontrolujte skutečnou adresu.","Warning · Invisible header characters are marked with Unicode codes. Check the actual address.").to_owned()));
+        }
         if item.different_reply() {
             pieces.push(warning(format!(
                 "{} · {}",
@@ -409,14 +452,129 @@ impl Client {
                 m.reply_to
             )));
         }
-        if let Some(blocks) = &item.html {
-            pieces.push(document::render(
+        if let Some(blocks) = &item.html
+            && (!read_only
+                || (self.connection.body_task.is_none() && self.connection.error.is_none()))
+        {
+            for block in blocks.iter() {
+                if let crate::html::Block::Inspection {
+                    entries,
+                    incomplete,
+                } = block
+                {
+                    if *incomplete {
+                        pieces.push(warning(
+                            l.pick(
+                                "Kontrola skrytého obsahu není úplná",
+                                "Hidden content inspection is incomplete",
+                            )
+                            .to_owned(),
+                        ));
+                    }
+                    if let Some(first) = entries.iter().find(|e| !e.preview) {
+                        pieces.push(warning(format!(
+                            "{} · {}",
+                            l.pick("Skrytý nebo maskovaný obsah", "Hidden or disguised content"),
+                            first.reason
+                        )));
+                    }
+                    if !entries.is_empty() {
+                        let label = format!(
+                            "{} ({})",
+                            l.pick("Zobrazit skrytý obsah", "Show hidden content"),
+                            entries.len()
+                        );
+                        let details = entries
+                            .iter()
+                            .map(|e| {
+                                let kind = if e.preview {
+                                    l.pick("Informace · možný náhled", "Info · possible preview")
+                                } else {
+                                    l.pick("Upozornění", "Warning")
+                                };
+                                text(format!(
+                                    "{kind} · {} {} · {}\n{}",
+                                    l.pick("Prvek", "Element"),
+                                    e.position,
+                                    e.reason,
+                                    e.text
+                                ))
+                                .automation_id("InspectionFinding")
+                                .font_size(15.)
+                                .into()
+                            })
+                            .collect::<Vec<View>>();
+                        pieces.push(
+                            Expander::new()
+                                .automation_id("InspectionPanel")
+                                .automation_name(&label)
+                                .header(text(&label).is_text_selection_enabled(false))
+                                .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                                .content(StackPanel::new().spacing(12.).children(details))
+                                .into(),
+                        );
+                    }
+                }
+            }
+            let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
+            let content = document::render(
                 blocks,
                 l,
-                width - 2. * (width * 0.05).clamp(14., 26.) - 16.,
+                if read_only {
+                    (available - 40.).clamp(100., 640.)
+                } else {
+                    available
+                },
                 self.logo,
                 cx.message(Command::Logo(self.session.epoch, i)),
-            ));
+            );
+            if read_only {
+                pieces.push(
+                    Border::new()
+                        .automation_id("FormattedDocument")
+                        .max_width(680.)
+                        .corner_radius(8.)
+                        .padding(Thickness::xy(18., 18.))
+                        .border_thickness(1.)
+                        .border_brush(ThemeBrush::CardStroke)
+                        .background(ThemeBrush::CardBackground)
+                        .content(content)
+                        .into(),
+                );
+            } else {
+                pieces.push(content);
+            }
+            let copy = crate::html::citation(blocks);
+            if !copy.is_empty() {
+                let label = l.pick("Vybrat text pro kopírování", "Select text to copy");
+                let field = TextBox::new()
+                    .automation_id("SafeSelection")
+                    .automation_name(label)
+                    .text(&copy)
+                    .accepts_return(true)
+                    .is_read_only(true)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .min_height(110.)
+                    .max_height(280.);
+                pieces.push(
+                    Expander::new()
+                        .automation_id("CopyPanel")
+                        .automation_name(label)
+                        .header(inline(label))
+                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                        .content(
+                            StackPanel::new().spacing(8.).children((
+                                text(l.pick(
+                                    "Označte část textu nebo stiskněte Ctrl+A a poté Ctrl+C.",
+                                    "Select a passage or press Ctrl+A, then Ctrl+C.",
+                                ))
+                                .font_size(13.),
+                                field,
+                            )),
+                        )
+                        .into(),
+                );
+            }
         } else if read_only {
             if self.connection.body_task.is_some() {
                 pieces.push(
@@ -427,6 +585,22 @@ impl Client {
             } else if let Some(error) = self.connection.error {
                 pieces.push(warning(connected::explain(error, l).to_owned()));
             } else {
+                pieces.push(warning(
+                    l.pick(
+                        "Kontrola skrytého obsahu není úplná",
+                        "Hidden content inspection is incomplete",
+                    )
+                    .to_owned(),
+                ));
+                if item.body.contains("[U+") {
+                    pieces.push(warning(
+                        l.pick(
+                            "V textu jsou označené neviditelné znaky Unicode.",
+                            "Invisible Unicode characters are marked in the text.",
+                        )
+                        .to_owned(),
+                    ));
+                }
                 let body = if item.body.trim().is_empty() {
                     l.pick("(prázdná zpráva)", "(empty message)")
                 } else {

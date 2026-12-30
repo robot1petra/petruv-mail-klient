@@ -2,6 +2,14 @@
 
 > Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro stávající test není nutné vytvářet novou registraci. Při přihlášení se nejdříve ověří adresa z profilu Microsoft Graph. Při neshodě se Doručená ani kalendář nevyžádají. Používejte primární adresu vyhrazeného účtu Outlook.com.
 
+## Samostatný test doručení
+
+Pouze pro vyhrazený testovací účet. Spusťte `petr-mail.exe --test-delivery`, zkontrolujte předvyplněnou adresu (bez uloženého účtu ji zadejte) a zvolte **Přihlásit a spustit test odeslání**. Po přihlášení se ověří adresa. Jediným příjemcem je ověřená adresa z profilu. Program odešle prostý text a HTML ukázku a vytvoří na zítřek od 10.15 do 10.35 místního času událost bez hostů a připomínky se stavem Volno. Testovací položky zůstanou v účtu.
+
+Tento režim žádá samostatně o delegovaná oprávnění `User.Read`, `Mail.Read`, `Mail.Send` a `Calendars.ReadWrite`. Oprávnění Microsoftu jsou širší než samotné testovací operace. Souhlas u Microsoftu může zůstat platný. Test nežádá offline přístup, předvyplní pouze adresu uloženého účtu a neukládá novou relaci ani nepoužívá uložený obnovovací token pro odesílání. Další části návodu popisují běžný režim čtení.
+
+Stavový řádek ukazuje přijetí jednotlivých požadavků. Doručení ověřte nezávisle podle společného identifikátoru zpráv a události. Otazník znamená nepotvrzený výsledek. Použijte Obnovit, které jen čte. Nové spuštění testu vytváří další položky. Čtečka převádí HTML v odděleném procesu AppContainer na nativní odstavce, nadpisy a tabulky. Při selhání převodu žádá Graph o prostý text. Úplná detekce skrytého obsahu B12–B15 zatím chybí.
+
 ## Kontrola registrace
 
 Registrace je navržená pro osobní a organizační účty. Tento první test v klientu přijímá adresy @outlook.com. Hesla, klientské tajemství ani přístupové tokeny se nepředávají vývojáři.
@@ -46,3 +54,9 @@ Zavřete okno křížkem. Při dalším spuštění klient zkusí obnovu bez pro
 - Microsoft Learn · [Přidání návratové adresy](https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-redirect-uri) a [výjimky pro localhost](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#localhost-exceptions)
 - Microsoft Learn · [Delegovaná oprávnění Graphu](https://learn.microsoft.com/en-us/graph/permissions-reference) a [zásady souhlasu](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies)
 - Microsoft Learn · [Autorizační kód a PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) a [typ veřejného klienta](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest#isfallbackpublicclient-attribute)
+
+## Kontrola již vytvořených dat
+
+V běžném otevřeném klientu ponechte vybranou Doručenou a použijte PID jeho okna. V adresáři odpovídajícího balíčku spusťte ve Windows PowerShellu 5.1 příkaz `./Test-Mail.ps1 -Live -ProcessId 1234 -DeliveryTag 20260101-100000-000`. Obě hodnoty nahraďte skutečným PID a identifikátorem ze stavového řádku testu. Skript neodesílá, nemění účast ani nezadává přihlašovací údaje. Kontroluje syntetické zprávy v obou složkách, vyhledání HTML podle značky v těle a událost v aktuálním sedmidenním rozsahu. Vyžaduje viditelné složky v širokém okně a dostupnost obou zpráv mezi nejnovějšími řádky.
+
+Volitelně přidejte `-CheckNewsletter` pro kontrolu vzorové zprávy OneDrive z 15. listopadu. Vyžaduje český formát data v seznamu a přítomnost verze se dvěma tarify. Ověřuje strukturovaný text, nikoliv grafickou shodu.
