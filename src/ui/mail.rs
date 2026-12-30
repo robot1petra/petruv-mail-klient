@@ -185,7 +185,11 @@ impl Client {
             .margin(Thickness::xy(12., 0.))
             .min_height(50.)
             .children((
-                title(heading).automation_id(format!("PilotList{:?}", a.folder)),
+                title(heading).automation_id(if searching {
+                    "PilotResults".to_owned()
+                } else {
+                    format!("PilotList{:?}", a.folder)
+                }),
                 hbox(3.).grid_column(1).children((
                     toggle.tooltip(filter),
                     labeled(

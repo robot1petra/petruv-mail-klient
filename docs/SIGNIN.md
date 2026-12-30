@@ -54,3 +54,9 @@ Zavřete okno křížkem. Při dalším spuštění klient zkusí obnovu bez pro
 - Microsoft Learn · [Přidání návratové adresy](https://learn.microsoft.com/en-us/entra/identity-platform/how-to-add-redirect-uri) a [výjimky pro localhost](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#localhost-exceptions)
 - Microsoft Learn · [Delegovaná oprávnění Graphu](https://learn.microsoft.com/en-us/graph/permissions-reference) a [zásady souhlasu](https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/manage-app-consent-policies)
 - Microsoft Learn · [Autorizační kód a PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) a [typ veřejného klienta](https://learn.microsoft.com/en-us/entra/identity-platform/reference-microsoft-graph-app-manifest#isfallbackpublicclient-attribute)
+
+## Kontrola již vytvořených dat
+
+V běžném otevřeném klientu ponechte vybranou Doručenou a použijte PID jeho okna. V adresáři odpovídajícího balíčku spusťte ve Windows PowerShellu 5.1 příkaz `./Test-Mail.ps1 -Live -ProcessId 1234 -DeliveryTag 20260101-100000-000`. Obě hodnoty nahraďte skutečným PID a identifikátorem ze stavového řádku testu. Skript neodesílá, nemění účast ani nezadává přihlašovací údaje. Kontroluje syntetické zprávy v obou složkách, vyhledání HTML podle značky v těle a událost v aktuálním sedmidenním rozsahu. Vyžaduje viditelné složky v širokém okně a dostupnost obou zpráv mezi nejnovějšími řádky.
+
+Volitelně přidejte `-CheckNewsletter` pro kontrolu vzorové zprávy OneDrive z 15. listopadu. Vyžaduje český formát data v seznamu a přítomnost verze se dvěma tarify. Ověřuje strukturovaný text, nikoliv grafickou shodu.

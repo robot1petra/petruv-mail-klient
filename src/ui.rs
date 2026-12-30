@@ -778,7 +778,13 @@ impl Client {
             Symbol::Delete,
         ]) {
             let count = a.counts[f as usize];
-            let selected = f == a.folder && a.query.trim().is_empty();
+            let selected = f == a.folder
+                && a.query.trim().is_empty()
+                && !self
+                    .connection
+                    .account
+                    .as_ref()
+                    .is_some_and(|a| a.search.is_some());
             let caption = f.label(l);
             let name = if count == 0 {
                 caption.to_string()

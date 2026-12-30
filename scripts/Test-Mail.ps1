@@ -284,6 +284,18 @@ try {
         [void](Wait-PilotControl 'PilotListInbox')
     }
     if ($CheckNewsletter) { Assert-Newsletter }
+    if ($DeliveryTag -and (Get-PilotElements 'SearchServer')) {
+        $stage = 'searching mailbox for synthetic HTML marker'
+        $inputField = Wait-PilotControl 'Search'
+        $inputField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('KONEC-HTML')
+        Start-Sleep -Milliseconds 400
+        Invoke-PilotButton 'SearchServer'
+        [void](Wait-PilotControl 'PilotResults')
+        Assert-DeliveredMail 'HTML'
+        Write-Host 'PASS  Server search found delivered HTML by body marker.'
+        Invoke-PilotButton 'PilotFolderInbox'
+        [void](Wait-PilotControl 'PilotListInbox')
+    }
     Invoke-PilotButton 'PilotCalendar'
     [void](Wait-PilotControl 'PilotWeekDay0')
     if ($DeliveryTag) { Assert-DeliveredEvent }

@@ -11,10 +11,12 @@ Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sob�
 ## Co lze vyzkoušet
 
 - Připojte vyhrazený testovací účet Outlook.com. Po ověření primární adresy se načte nejvýše 50 nejnovějších zpráv v Doručené poště a sedm místních dní hlavního kalendáře včetně dneška.
-- V seznamu lze řadit, filtrovat nepřečtené a vyhledávat v načtených hlavičkách. Tělo se vyžádá až po otevření zprávy. Otevření ponechá stav přečtení beze změny. Tlačítko Obnovit načte data znovu.
-- Kalendář má agendu, týdenní zobrazení a detail události. Žádné pozvánky se nepřijímají ani nevytvářejí.
+- Seznam lze řadit a filtrovat podle přečtení. Tlačítko hledání ve schránce odešle dotaz na Graph a prohledá odesílatele, předmět a obsah. Další stránka načítá až 50 zpráv. Při 1 000 výsledcích zpřesněte dotaz. Tělo se vyžádá až po otevření zprávy. Otevření ponechá stav přečtení beze změny. Tlačítko Obnovit načte data znovu.
+- Kalendář má agendu, týden, denní spirálu a detail události. Spirála používá stejné sedmidenní období. Žádné pozvánky se nepřijímají ani nevytvářejí.
 - **Přihlásit a zapamatovat** obnoví přístup při dalším spuštění pod stejným účtem Windows. Okno zavřete křížkem. **Přihlásit jen jednou** neukládá novou relaci.
 - Odpojit zapomene místní přihlášení, odstraní data z rozhraní a ukončí relaci klienta. Při dalším spuštění se vybírá účet znovu. Přihlášení v prohlížeči a souhlas udělený v Microsoftu mohou zůstat platné.
+
+[Stav přejímky podle PRD](docs/ACCEPTANCE.md)
 
 ## Omezení testovacího sestavení
 

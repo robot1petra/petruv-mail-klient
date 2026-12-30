@@ -1,0 +1,39 @@
+# Stav přejímky klienta pro Windows 11
+
+Větev je určena pro vývojové ověření. Zelený běh sestavení nezastupuje přejímku PRD. Uvedené výsledky platí pro konkrétní zkoušku. Do veřejných protokolů nevkládejte poštu, adresy, autentizační data ani snímky živé schránky.
+
+## Doložené dílčí výsledky
+
+- [Běh 52849133589](https://github.com/robot1petra/petruv-mail-klient/actions/runs/52849133589) obsahuje české snímky sedmi syntetických zpráv při šířkách 465 a 1024 DIP. Ve všech 14 případech se našlo tělo i předmět. Vzor 5 má panel se třemi nálezy. Snímky zahrnují posun na konec.
+- [Běh 52849721496](https://github.com/robot1petra/petruv-mail-klient/actions/runs/52849721496) prošel 51 jednotkovými testy. Na Windows byla zkontrolována shoda SHA-256 a v samostatné schránce proběhla kontrola doručených i odeslaných zpráv, kalendáře, obnovení účtu a předvyplnění adresy. V referenční zprávě zůstalo 28 nativních odstavců a 14 obsahových kontrol.
+- Kontroly čtení neodesílají zprávy. Pouze explicitní režim `--test-delivery` po uživatelském souhlasu vytváří testovací data podle [návodu](SIGNIN.md). Opakovaně kontrolujte stejný identifikátor.
+
+## Otevřené podmínky vydání
+
+| Test | Aktuální pokrytí a zbývající práce |
+|---|---|
+| T01 | Lokální model odděluje účty. Zbývá práce se dvěma skutečnými schránkami, koncepty a návratem ke správnému odesílateli. |
+| T02 | Ověřeno osobní přihlášení a automatická obnova. Chybí Exchange Online, WAM, MFA, passkey a podnikové zásady. |
+| T03 | Odeslání sobě je samostatný test. Ověřit skutečné koncepty, odpovědi, odlišné Reply-To, souběh a výpadky. |
+| T04 | Hlášení funguje jen v místní simulaci. Ověřit skutečnou klasifikaci a opravy. |
+| T05 | Obsah je neaktivní. Zbývá nezávislé měření sítě pro všechny scénáře. |
+| T06 | Chybí úplná práce s přílohami, ověřený dekodér a testy rozhodnutí Windows. |
+| T07 | Ověřit zpracování pozvánek a všechny odpovědi. |
+| T08 | Založení testovací události bez hostů je ověřeno. Ověřit správu schůzek s hosty ve schváleném testovacím prostředí. |
+| T09 | Doplnit a ověřit správu sérií a výjimek přes změnu času. |
+| T10–T12 | Zatím bez úplné šifrované offline synchronizace, limitů jednotlivých účtů a obnovy. |
+| T13 | Zbývá průchod klávesnicí a čtečkou obrazovky. |
+| T14 | Ověřeno x64. Prověřit závislosti a dokumentační kontrolu ARM64. |
+| T15 | Ověřeny nativní odstavce a tabulka. Zbývá víceodstavcový výběr, schránka, ověření cíle a vložené obrázky. |
+| T16 | Modelový test s 10 000 položkami ověřuje identitu výběru a odstranění. Zbývá měření posunu v GUI a souběh přepnutí účtů. |
+| T17 | Ověřit Předčítání a NVDA ve třech měřítkách a vysokém kontrastu. |
+| T18 | Balíček je nepodepsaný. Zbývá podepsané nasazení a trasování na čistém spravovaném systému. |
+| T19 | Prošly přepínače cs a en. Zbývá kombinace systémových jazyků a regionů. |
+| T20 | Snímky samy nedokládají úplnost. Ověřit každý prvek, oba motivy, jazyky a dolní části zpráv po každé změně. |
+| T21 | Implementovány základní selektory a kontrola viditelnosti. Zbývá plná kaskáda a ověření neúplných stylů. |
+| T22 | U testovaných řídicích znaků se vypisují kódy. Ověřit všechny kontexty včetně příloh a legitimní kombinace napříč textovými uzly. |
+| T23 | Panel je oddělený od těla. Zbývá ověřit asistivní technologie, offline a přepnutí účtu. |
+| T24 | Oddělené nálezy se do běžného textu nepřenášejí. Ověřit skutečné formáty schránky a všechny cesty do návrhů a odeslaných dat. |
+| T25 | Ověřit výběr na obou závitech, překryvy, datum, půlnoc a změnu času v online i offline režimu. |
+
+Zbývá také uživatelská zkouška podle PRD se skupinou pěti nových uživatelů.
