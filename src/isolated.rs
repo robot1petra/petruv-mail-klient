@@ -131,11 +131,15 @@ pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
 }
 pub fn probe() -> i32 {
     let mut stage = 10;
-    if project("<h1>Reader</h1>".to_owned(), Language::En, &mut stage).is_some() {
-        0
-    } else {
-        stage
+    for (index, input) in html::safety::SAMPLES.iter().enumerate() {
+        let Some(blocks) = project((*input).to_owned(), Language::En, &mut stage) else {
+            return stage;
+        };
+        if !html::safety::passes(index, &blocks, Language::En) {
+            return 30 + index as i32;
+        }
     }
+    0
 }
 fn project(input: String, lang: Language, stage: &mut i32) -> Option<Vec<Block>> {
     if input.is_empty() || input.len() > LIMIT {

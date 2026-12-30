@@ -1,5 +1,7 @@
 //! Native document model. Live input is converted in the restricted worker.
 #![forbid(unsafe_code)]
+#[cfg(any(windows, test))]
+pub(crate) mod safety;
 use crate::language::Language;
 use scraper::{ElementRef as Element, Html, Node};
 use serde::{Deserialize, Serialize};
