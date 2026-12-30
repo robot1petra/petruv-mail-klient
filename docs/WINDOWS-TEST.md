@@ -50,3 +50,9 @@ Pokud systém blokuje nepodepsaný soubor nebo skript, respektujte místní prav
 Lokální test v obou jazycích kontroluje bílý text i bílý odkaz na bílém pozadí. Jejich popisky patří pouze do panelu nálezů. Bílý text na tmavém pozadí musí zůstat čitelný. U dvou viditelných odkazů ověřujeme popisky i skutečné cíle bez otevření. Jeden popisek záměrně ukazuje jinou doménu. Výběr pro kopírování nesmí obsahovat skryté části ani přidané cílové adresy.
 
 Stejný vzor obsahuje HTML zpráva při příštím testu odeslání sobě. Při kontrole nového identifikátoru použijte s parametry `-Live -ProcessId $processId -DeliveryTag $tag` také `-CheckWhiteLinks`, aby test selhal i při odstranění celého vzoru během doručení. Starší zprávy lze kontrolovat bez tohoto přepínače. Samotná kontrola nic neodesílá.
+
+## Ověření kopírování v automatickém sestavení
+
+Pouze při testu syntetických dat na dočasném stroji GitHubu v tomto repozitáři skript pracuje se schránkou Windows. Před otevřením panelu nálezů a po něm porovnává v poli pro kopírování výběr všeho i výběr od druhého znaku do konce. Kontroluje český a anglický běh, klávesovou zkratku a místní nabídku. Porovnává celý text Unicode po sjednocení konců řádků a kontroluje nežádoucí formáty včetně HTML a RTF. Do protokolu nevypisuje obsah. Lokální a živý test schránku Windows nepoužívají.
+
+Tento krok ověřuje pole pro výběr přes více odstavců. Nepokrývá kopírování ze všech samostatných prvků zprávy ani citace přidané serverem.

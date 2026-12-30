@@ -133,10 +133,8 @@ fn style_value<'a>(el: Element<'a>, key: &str) -> &'a str {
         .unwrap_or("")
 }
 fn hidden(el: Element<'_>) -> bool {
+    // Styles have already been resolved by inspection, including !important.
     el.attr("hidden").is_some()
-        || style_value(el, "display").eq_ignore_ascii_case("none")
-        || style_value(el, "visibility").eq_ignore_ascii_case("hidden")
-        || style_value(el, "mso-hide").eq_ignore_ascii_case("all")
 }
 fn attr_label(el: Element<'_>) -> String {
     visible_text(
@@ -243,7 +241,7 @@ impl Builder {
             if let Node::Text(t) = child.value() {
                 self.add(t, s);
             } else if let Some(node) = Element::wrap(child) {
-                if name(node) == "li" && !hidden(node) {
+                if name(node) == "li" && !self.suppression.contains(&crate::inspection::key(node)) {
                     self.flush();
                     let prefix = if name(el) == "ol" {
                         format!("{number}.")
@@ -537,10 +535,11 @@ impl Builder {
         let mut cols = 0;
         for (row, tr) in rows.iter().enumerate() {
             let mut col = 0;
-            for td in tr
-                .child_elements()
-                .filter(|e| matches!(name(*e), "td" | "th") && !hidden(*e))
-            {
+            for td in tr.child_elements().filter(|e| {
+                matches!(name(*e), "td" | "th")
+                    && !hidden(*e)
+                    && !omitted.contains(&crate::inspection::key(*e))
+            }) {
                 while col < busy.len() && busy[col] > row {
                     col += 1;
                 }

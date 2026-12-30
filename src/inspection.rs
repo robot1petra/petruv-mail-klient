@@ -50,7 +50,20 @@ pub(crate) fn mark(input: &str) -> String {
     out
 }
 type Props = HashMap<String, String>;
-fn declarations(css: &str, map: &mut Props) {
+// Compare importance, selector specificity, then source position.
+type Rules = HashMap<String, ((bool, u8, usize), String)>;
+fn cascade(dst: &mut Rules, src: &Rules, specificity: u8) {
+    for (prop, ((important, _, position), value)) in src {
+        let rank = (*important, specificity, *position);
+        if dst.get(prop).is_none_or(|(old, _)| rank >= *old) {
+            dst.insert(prop.clone(), (rank, value.clone()));
+        }
+    }
+}
+fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool) {
+    if css.contains("/*") || css.contains('\\') || css.to_ascii_lowercase().contains("@import") {
+        *incomplete = true;
+    }
     for entry in css.split(';') {
         if let Some((name, value)) = entry.split_once(':') {
             let k = name.trim().to_ascii_lowercase();
@@ -76,16 +89,28 @@ fn declarations(css: &str, map: &mut Props) {
                     | "overflow"
                     | "mso-hide"
             ) {
-                map.insert(
-                    k,
-                    value
-                        .split('!')
-                        .next()
-                        .unwrap_or_default()
-                        .split_whitespace()
-                        .collect::<String>()
-                        .to_ascii_lowercase(),
-                );
+                let value = value
+                    .split_whitespace()
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                let important = value.ends_with("!important");
+                let value = value.strip_suffix("!important").unwrap_or(&value);
+                let key = if k == "background" {
+                    "background-color".to_string()
+                } else {
+                    k
+                };
+                if value.len() > 1024 {
+                    *incomplete = true;
+                    continue;
+                }
+                if !value.is_empty()
+                    && map
+                        .get(&key)
+                        .is_none_or(|((old, _, _), _)| important || !*old)
+                {
+                    map.insert(key, ((important, 0, order), value.to_string()));
+                }
             }
         }
     }
@@ -99,7 +124,13 @@ fn colour(s: &str) -> &str {
 }
 fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
     let v = |k: &str| p.get(k).map(String::as_str).unwrap_or_default();
-    let zero = |s: &str| matches!(s, "0" | "0px" | "0%" | "0.0" | "0em" | "0pt");
+    let zero = |s: &str| {
+        let v = ["px", "%", "rem", "em", "pt"]
+            .into_iter()
+            .find_map(|unit| s.strip_suffix(unit))
+            .unwrap_or(s);
+        v.parse::<f32>() == Ok(0.)
+    };
     let far = |s: &str| {
         s.trim_end_matches("px")
             .parse::<f32>()
@@ -110,17 +141,24 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
         .strip_suffix("px")
         .and_then(|s| s.parse::<f32>().ok())
         .is_some_and(|x| x <= 1.)
+        || font
+            .strip_suffix("pt")
+            .and_then(|v| v.parse::<f32>().ok())
+            .is_some_and(|x| (0.0..=0.75).contains(&x))
         || zero(font);
     let fg = colour(v("color"));
     let bg = colour(v("background-color"));
     Some(if el.attr("hidden").is_some() {
-        "hidden"
+        lang.pick("Prvek má nastavené skrytí", "Element marked as hidden")
     } else if v("display") == "none" {
-        "display: none"
+        lang.pick(
+            "Styl vypíná zobrazení prvku",
+            "Style removes the element from view",
+        )
     } else if matches!(v("visibility"), "hidden" | "collapse") {
-        "visibility: hidden"
+        lang.pick("Styl skrývá obsah prvku", "Style hides the content")
     } else if v("mso-hide") == "all" {
-        "mso-hide: all"
+        lang.pick("Skryto pro Outlook", "Hidden in Outlook")
     } else if zero(v("opacity"))
         || fg == "transparent"
         || (fg.starts_with("rgba(") && fg.ends_with(",0)"))
@@ -166,7 +204,8 @@ impl Report {
 }
 pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
     let mut report = Report::default();
-    let mut rules = HashMap::<String, Props>::new();
+    let mut rules = HashMap::<String, Rules>::new();
+    let mut order = 0usize;
     for el in html.root_element().descendent_elements() {
         if el.value().name() == "link" {
             report.incomplete = true
@@ -175,17 +214,21 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             continue;
         }
         let css = el.text().collect::<String>();
+        if css.to_ascii_lowercase().contains("@import") {
+            report.incomplete = true;
+        }
         for rule in css.split('}') {
             let Some((selectors, body)) = rule.split_once('{') else {
                 continue;
             };
-            let mut props = Props::new();
-            declarations(body, &mut props);
+            order += 1;
+            let mut props = Rules::new();
+            declarations(body, &mut props, order, &mut report.incomplete);
             if props.is_empty() {
                 continue;
             }
             for selector in selectors.split(',').map(str::trim) {
-                let id = selector.trim_start_matches(['.', '#']);
+                let id = selector.strip_prefix(['.', '#']).unwrap_or(selector);
                 if rules.len() >= 512
                     || id.is_empty()
                     || !id
@@ -195,13 +238,16 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                     report.incomplete = true;
                     continue;
                 }
-                rules
-                    .entry(selector.to_owned())
-                    .or_default()
-                    .extend(props.clone());
+                let selector = if selector.starts_with(['.', '#']) {
+                    selector.to_owned()
+                } else {
+                    selector.to_ascii_lowercase()
+                };
+                cascade(rules.entry(selector).or_default(), &props, 0);
             }
         }
     }
+    let mut visible_body = false;
     let mut colours = HashMap::<usize, (String, String)>::new();
     for (pos, el) in html.root_element().descendent_elements().enumerate() {
         if pos > 40000 {
@@ -228,23 +274,34 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         if let Some(fg) = el.attr("color") {
             props.insert("color".into(), fg.to_ascii_lowercase());
         }
-        let mut apply = |s: &str| {
+        let mut selected = Rules::new();
+        let mut apply = |s: &str, specificity| {
             if let Some(values) = rules.get(s) {
-                props.extend(values.clone());
+                cascade(&mut selected, values, specificity);
             }
         };
-        apply(el.value().name());
+        apply(el.value().name(), 1);
         for class in el.value().classes() {
-            apply(&format!(".{class}"))
+            apply(&format!(".{class}"), 2)
         }
         if let Some(id) = el.attr("id") {
-            apply(&format!("#{id}"))
+            apply(&format!("#{id}"), 3)
         }
-        declarations(el.attr("style").unwrap_or_default(), &mut props);
-        if let Some(bg) = props.remove("background")
-            && bg != "transparent"
-        {
-            props.insert("background-color".into(), bg);
+        let mut inline = Rules::new();
+        declarations(
+            el.attr("style").unwrap_or_default(),
+            &mut inline,
+            order + 1,
+            &mut report.incomplete,
+        );
+        cascade(&mut selected, &inline, 4);
+        for (k, (_, value)) in selected {
+            if (k == "background-color" && value == "transparent")
+                || (matches!(k.as_str(), "color" | "background-color") && value == "inherit")
+            {
+                continue;
+            }
+            props.insert(k, value);
         }
         if props
             .values()
@@ -256,15 +313,27 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             report.suppressed.insert(key(el));
             let text = el.text().collect::<String>();
             if !text.trim().is_empty() {
-                let preview = pos < 30
+                let preview = !visible_body
+                    && pos < 30
+                    && el.attr("href").is_none()
                     && text.split_whitespace().count() >= 3
                     && text.len() <= 360
-                    && matches!(why, "display: none" | "visibility: hidden")
+                    && el.attr("hidden").is_none()
+                    && (props.get("display").is_some_and(|v| v == "none")
+                        || props.get("visibility").is_some_and(|v| v == "hidden"))
+                    && !el.descendent_elements().any(|e| e.attr("href").is_some())
                     && !text.contains("://")
                     && mark(&text) == text;
                 report.add(pos + 1, why, &text, preview)
             }
             continue;
+        }
+        if !matches!(el.value().name(), "title" | "meta" | "link")
+            && el
+                .children()
+                .any(|n| n.value().as_text().is_some_and(|v| !v.trim().is_empty()))
+        {
+            visible_body = true;
         }
         colours.insert(
             key(el),
@@ -294,6 +363,73 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn order_specificity_and_importance_determine_visibility() {
+        for lang in [Language::Cs, Language::En] {
+            let css = "<style>.show {display:block} .hide {display:none} #id{display:block} .force{display:none!important}</style>";
+            for attrs in [
+                "class='hide show'",
+                "class='show hide'",
+                "id='id' class='force' style='display:block'",
+                "style='display:none!important;display:block'",
+                "style='opacity:0.00'",
+                "style='font-size:0.75pt'",
+            ] {
+                let input = format!("{css}<p>A</p><p {attrs}>SECRET</p><p>B</p>");
+                let doc = crate::html::convert(&input, lang);
+                assert_eq!(crate::html::citation(&doc), "A\nB", "{attrs}");
+                let report = inspect(&Html::parse_document(&input), lang);
+                assert_eq!(report.entries.len(), 1);
+                assert_eq!(report.entries[0].text, "SECRET");
+            }
+            for attrs in [
+                "id='id' class='hide'",
+                "style='display:none;display:block'",
+                "style='display:block!important' class='force'",
+            ] {
+                let doc = crate::html::convert(&format!("{css}<p {attrs}>Visible</p>"), lang);
+                assert_eq!(crate::html::citation(&doc), "Visible");
+            }
+        }
+    }
+    #[test]
+    fn only_a_leading_non_link_preview_is_informational() {
+        let html = Html::parse_document(
+            "<div style='display:none'>A short preview</div><div style='display:none'><a href='https://example.test'>A hidden link</a></div><p>Main</p><p style='display:none'>Not a preview</p>",
+        );
+        let r = inspect(&html, Language::Cs);
+        assert_eq!(
+            r.entries.iter().map(|f| f.preview).collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        assert_eq!(r.entries[0].reason, "Styl vypíná zobrazení prvku");
+    }
+    #[test]
+    fn incomplete_css_blocks_quoting_and_hidden_cells_keep_word_boundaries() {
+        for lang in [Language::Cs, Language::En] {
+            for input in [
+                "<style>@import 'unavailable.css';</style><p>Text</p>",
+                "<p style='color:var(--ink)'>Text</p>",
+            ] {
+                let b = crate::html::convert(input, lang);
+                assert!(crate::html::citation(&b).is_empty());
+                assert!(matches!(
+                    b.last(),
+                    Some(crate::html::Block::Inspection {
+                        incomplete: true,
+                        ..
+                    })
+                ));
+            }
+            let doc = crate::html::convert(
+                "<style>.mask{display:none!important}</style><table><tr><th>A</th><td class='mask'>PRIVATE-CELL</td><td>B</td></tr></table><p>12<span class='mask'>PRIVATE-SUM</span>34</p>",
+                lang,
+            );
+            let citation = crate::html::citation(&doc);
+            assert!(!citation.contains("PRIVATE") && !citation.contains("1234"));
+            assert!(citation.contains("A | B") && citation.contains("12\n34"));
+        }
+    }
     #[test]
     fn unicode_context() {
         for s in ["Žluťoučký", "سلام", "می\u{200c}روم", "👨‍👩‍👧‍👦"] {

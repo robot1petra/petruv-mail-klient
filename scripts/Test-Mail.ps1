@@ -13,7 +13,8 @@
   For -Live, leave the signed-in client on its inbox. The test also starts a
   second copy to verify automatic restore and checks address prefill in a
   separate test window. It never submits that form and closes only its own copies.
-  Controls are located by automation ID. No screenshots, clipboard or keyboard input.
+  Local and Live checks use automation IDs without keyboard or clipboard access.
+  The disposable GitHub-hosted CI runner also checks copying from its synthetic field.
 #>
 [CmdletBinding(DefaultParameterSetName = 'SelfTest')]
 param(
@@ -180,10 +181,93 @@ function Assert-Newsletter {
     throw 'Newsletter incomplete or unavailable.'
 }
 
+# Only the disposable hosted Windows runner may replace its clipboard.
+# Never touch the clipboard in Live mode or on a developer's desktop.
+function Assert-HostedClipboard($Field, [string] $Expected, [string] $Phase) {
+    if ($Live -or !$owned -or $env:GITHUB_ACTIONS -ne 'true' -or
+        $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'robot1petra/petruv-mail-klient') { return }
+    $script:stage = "checking synthetic plain-text clipboard $Phase"
+    Add-Type -AssemblyName System.Windows.Forms
+    if ($Field.Current.ProcessId -ne $app.Id -or $Field.Current.AutomationId -ne 'SafeSelection') { throw 'Wrong copy field.' }
+    function Send-FieldKey([string] $Keys) {
+        $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($null -eq $focus -or $focus.Current.ProcessId -ne $app.Id -or $focus.Current.AutomationId -ne 'SafeSelection') {
+            throw 'Copy field does not own focus.'
+        }
+        [System.Windows.Forms.SendKeys]::SendWait($Keys)
+        Start-Sleep -Milliseconds 180
+    }
+    function Invoke-FieldCopyMenu {
+        Send-FieldKey '+{F10}'
+        $uia = [System.Windows.Automation.AutomationElement]
+        $pidFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ProcessIdProperty, $app.Id)
+        $menuFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $windows = $uia::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $pidFilter)
+            foreach ($window in $windows) {
+                foreach ($entry in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $menuFilter)) {
+                    $info = $entry.Current
+                    if ($info.ProcessId -eq $app.Id -and $info.IsEnabled -and !$info.IsOffscreen -and
+                        ($info.Name -match '^(Copy|Kop\u00edrovat)(\s|$)' -or $info.AutomationId -eq 'Copy')) {
+                        $entry.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                        Start-Sleep -Milliseconds 300
+                        return
+                    }
+                }
+            }
+            Start-Sleep -Milliseconds 150
+        } while ($timer.Elapsed.TotalSeconds -lt 4)
+        throw 'Copy menu item not available.'
+    }
+    function Assert-PlainResult([string] $Expected) {
+        $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+        if (!$data -or !$data.GetDataPresent('UnicodeText', $false)) { throw 'Missing Unicode text.' }
+        $formats = $data.GetFormats($false)
+        if ($formats -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich clipboard format.' }
+        $actual = [string]$data.GetData('UnicodeText', $false)
+        if (($actual -replace '\r\n?', "`n") -cne ($Expected -replace '\r\n?', "`n")) { throw 'Unexpected clipboard text.' }
+        [System.Windows.Forms.Clipboard]::Clear()
+    }
+    if (!$Expected.StartsWith('Pilot') -or !$Expected.Contains('KONEC-HTML')) { throw 'Synthetic markers missing.' }
+    foreach ($method in @('keyboard','menu')) {
+        foreach ($extent in @('all','partial')) {
+            $script:stage = "checking $method copy of $extent text $Phase"
+            $Field.SetFocus()
+            Start-Sleep -Milliseconds 200
+            if ($extent -eq 'all') {
+                Send-FieldKey '^a'
+                $reference = $Expected
+            } else {
+                # Start one character into the first paragraph. The selection crosses
+                # every omitted section and includes the end of the last paragraph.
+                Send-FieldKey '^{HOME}'
+                Send-FieldKey '{RIGHT}'
+                Send-FieldKey '^+{END}'
+                $reference = $Expected.Substring(1)
+            }
+            [System.Windows.Forms.Clipboard]::Clear()
+            if ($method -eq 'keyboard') { Send-FieldKey '^c' } else { Invoke-FieldCopyMenu }
+            Assert-PlainResult $reference
+            Write-Host "PASS  Plain text from $method copy of $extent text $Phase."
+        }
+    }
+}
+
 function Assert-WhiteLinks([switch] $LocalSample) {
     $panel = Wait-PilotControl 'InspectionPanel'
     $script:stage = 'checking separate hidden text findings'
     $disclosure = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($LocalSample -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        $earlyPanel = (Get-PilotElements 'CopyPanel').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+        $earlyPanel.Expand()
+        Start-Sleep -Milliseconds 500
+        $early = Get-PilotElements 'SafeSelection'
+        $before = $early.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($before -match 'PRIVATE-' -or $before -notmatch 'KONEC-HTML') { throw 'Unsafe selection.' }
+        Assert-HostedClipboard $early $before 'before inspection'
+        $earlyPanel.Collapse()
+    }
     $disclosure.Expand()
     Start-Sleep -Milliseconds 600
     $findings = @(Get-PilotElements 'InspectionFinding' | ForEach-Object { $_.Current.Name })
@@ -207,6 +291,10 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     $selectionField = Get-PilotElements 'SafeSelection'
     $selection = $selectionField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
     if (!$selection.IsReadOnly -or $selection.Value -match 'PRIVATE-' -or $selection.Value -match 'hidden\.example|target\.example|docs\.example' -or $selection.Value -notmatch 'VISIBLE-DARK' -or $selection.Value -notmatch 'TEST-LINK' -or ($LocalSample -and $selection.Value -notmatch 'Pilot') -or $selection.Value -notmatch 'KONEC-HTML') { throw 'Unexpected selection text.' }
+    if ($LocalSample -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+        if ($before -cne $selection.Value) { throw 'Inspection changed the selection.' }
+        Assert-HostedClipboard $selectionField $selection.Value 'after inspection'
+    }
     $expandCopy.Collapse()
     Write-Host 'PASS  Multi-paragraph selection surface contains only visible text.'
 }
