@@ -77,6 +77,7 @@ pub struct Item {
     pub mail: Message,
     pub folder: Folder,
     pub body: String,
+    pub html: Option<Rc<Vec<crate::html::Block>>>,
     pub to: String,
     pub quote: String,
     pub source: Option<usize>,
@@ -112,13 +113,37 @@ pub struct Mailbox {
     incoming: usize,
 }
 impl Mailbox {
-    fn new(snapshot: Snapshot) -> Self {
+    fn new(snapshot: Snapshot, lang: Language) -> Self {
         let items: Vec<_> = snapshot
             .messages
             .into_iter()
-            .map(|mail| {
+            .enumerate()
+            .map(|(index, mut mail)| {
+                let html = index
+                    .checked_sub(3)
+                    .filter(|n| snapshot.id == "work" && *n < crate::html::FIXTURES.len())
+                    .map(|n| {
+                        mail.subject = format!("HTML {} · {}", n + 1, crate::html::FIXTURES[n].0);
+                        mail.name = "Ateliér HTML".into();
+                        mail.from = "test@atelier.example".into();
+                        Rc::new(crate::html::document(n, lang))
+                    });
+                let body = if let Some(blocks) = &html {
+                    let plain = crate::html::plain(blocks);
+                    mail.preview = plain
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(100)
+                        .collect();
+                    plain
+                } else {
+                    demo::body(&snapshot.id, &mail.id)
+                };
                 let mut item = Item {
-                    body: demo::body(&snapshot.id, &mail.id),
+                    body,
+                    html,
                     mail,
                     folder: Folder::Inbox,
                     to: snapshot.address.clone(),
@@ -223,6 +248,7 @@ impl Mailbox {
             mail,
             folder: Folder::Drafts,
             body: String::new(),
+            html: None,
             to,
             quote,
             source,
@@ -355,8 +381,14 @@ pub struct Session {
 }
 impl Session {
     pub fn local() -> Self {
+        Self::localized(Language::Cs)
+    }
+    pub fn localized(lang: Language) -> Self {
         Self {
-            accounts: demo::accounts().into_iter().map(Mailbox::new).collect(),
+            accounts: demo::accounts()
+                .into_iter()
+                .map(|s| Mailbox::new(s, lang))
+                .collect(),
             current: 0,
             epoch: 0,
             revision: 0,

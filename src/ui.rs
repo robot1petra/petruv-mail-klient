@@ -1,16 +1,19 @@
 //! Windows Reactor shell. Only compiled for the local demo.
 //! Mail and calendar content is displayed as inert text, never as markup or URLs.
+use crate::options::Options;
 use crate::{
     calendar,
     language::Language,
     mailbox::{Action, Field, Folder, Item, Layout, Notice, Session},
 };
 use std::rc::Rc;
+mod document;
 use windows_reactor::{GridLength as G, *};
 
 #[derive(Clone)]
 pub enum Command {
     Resize(WindowSize),
+    Logo(u64, usize),
     Calendar(bool),
     Week(bool),
     Account(usize),
@@ -26,6 +29,7 @@ pub struct Client {
     lang: Language,
     session: Session,
     width: f64,
+    logo: bool,
     calendar: bool,
     week: bool,
     folded: bool,
@@ -112,13 +116,18 @@ fn tab(label: &str, symbol: Symbol, active: bool, callback: Callback<()>) -> Vie
 type Ctx = ViewContext<Client>;
 
 impl Component for Client {
-    type Input = Language;
+    type Input = Options;
     type Message = Command;
-    fn create(lang: &Language, _: &ComponentContext<Self>) -> Self {
+    fn create(options: &Options, _: &ComponentContext<Self>) -> Self {
+        let mut session = Session::localized(options.lang);
+        if let Some(n) = options.fixture {
+            session.dispatch(0, Action::Open(n + 3));
+        }
         Self {
-            lang: *lang,
-            session: Session::local(),
-            width: 1280.,
+            lang: options.lang,
+            logo: false,
+            session,
+            width: options.width as f64,
             calendar: false,
             week: false,
             folded: false,
@@ -131,6 +140,15 @@ impl Component for Client {
     }
     fn update(&mut self, cmd: Command, _: &ComponentContext<Self>) {
         match cmd {
+            Command::Logo(epoch, id) => {
+                if self.session.epoch == epoch
+                    && self.session.active().selected == Some(id)
+                    && self.session.current == 0
+                    && id == 3
+                {
+                    self.logo = true;
+                }
+            }
             Command::Resize(size) => self.width = size.width.max(360.),
             Command::Calendar(value) => {
                 if value && !self.calendar {
@@ -139,7 +157,10 @@ impl Component for Client {
                 self.calendar = value;
             }
             Command::Week(value) => self.week = value,
-            Command::Account(i) => self.session.switch(i),
+            Command::Account(i) => {
+                self.logo = false;
+                self.session.switch(i);
+            }
             Command::Fold => self.folded = !self.folded,
             Command::Addresses => self.addresses = !self.addresses,
             Command::Initials => self.initials = !self.initials,
@@ -150,24 +171,32 @@ impl Component for Client {
                 {
                     self.calendar = false;
                 }
+                let before = self.session.active().selected;
                 self.session.dispatch(epoch, action);
+                if self.session.active().selected != before {
+                    self.logo = false;
+                }
             }
             Command::Ignore => {}
         }
     }
 
-    fn view(&self, _: &Language, cx: &mut Ctx) -> View {
+    fn view(&self, options: &Options, cx: &mut Ctx) -> View {
         let l = self.lang;
         let a = self.session.active();
         let layout = Layout::new(self.width, self.folded);
         cx.on_window_size(cx.callback(Command::Resize));
         let name = l.pick("Pošta a kalendář", "Mail and Calendar");
-        cx.window_title(format!("{} · {} · Demo", name, a.address));
+        let suffix = options
+            .fixture
+            .map(|n| format!(" · HTML {}", n + 1))
+            .unwrap_or_default();
+        cx.window_title(format!("{} · {} · Demo{suffix}", name, a.address));
         cx.window_visuals(
             WindowVisuals::new()
                 .backdrop(SystemBackdrop::Mica)
                 .theme(self.theme)
-                .client_size(1280., 800.)
+                .client_size(options.width as f64, 800.)
                 .constraints(WindowConstraints {
                     min_width: Some(360.),
                     min_height: Some(380.),

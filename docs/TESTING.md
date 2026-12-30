@@ -23,3 +23,27 @@ Zaznamenejte commit, build Windows, nainstalovaný Windows App Runtime, měřít
 - [ ] Zopakujte při 1024, 800, 720, 680 a 465 DIP, změňte motiv i měřítko na 200 %. Zkontrolujte čitelnost adres, viditelnost fokusu, návrat z detailu a přístupnost pomocí Předčítání.
 - [ ] Sledujte procesy, moduly, DNS a síťové události při čtení, hledání, hlášení a simulaci odeslání. Ověřte absenci webového vykreslování a provozu vyvolaného obsahem.
 - [ ] Ukončete klienta a spusťte znovu. Zůstávají pouze původní testovací data.
+
+## Regrese HTML čtečky
+
+Sedm souborů v `fixtures/html` se kompiluje do pracovní schránky na pozice 4–10. Vyhledáním `HTML` je najdete pohromadě. Přímé otevření ukázkové faktury v užším okně zajistí `petr-mail-demo.exe --lang cs --fixture 2 --width 465`. Parametr přijímá jen čísla 1–7. Nepřijímá soubor nebo URL. Prototyp používá vlastní převod do nativních prvků jen pro tyto vzorky. Nezpracovávat takto cizí HTML bez izolace dle B06.
+
+| Číslo | Vzor | Co zkontrolovat ve snímcích |
+| --- | --- | --- |
+| 1 | Newsletter | Vnořené tabulky pro rozvržení se čtou po řádcích. Oba časy, názvy obrázků a odhlášení zůstávají. Ukázkové CID je nativní značka Lípa na vyžádání. |
+| 2 | Faktura | Sedm řádků, čtyři sloupce, společné nadpisy a částka 2 420,00 Kč. U úzké čtečky se posouvá vodorovně pouze tabulka. |
+| 3 | Vlákno z Wordu | Dvě úrovně citací, zvýraznění, adresa Evy a poslední podpis. Podtržení se zatím převádí na běžný text. |
+| 4 | Pozvánka | Čas, místo, organizátorka, číslovaný seznam, Teams a ICS včetně cílů. Odkazy jsou neaktivní. |
+| 5 | Aktivní obsah | Varování u obrázku, SVG, rámce, videa a formuláře. Text formuláře je neaktivní. Zobrazený text odkazu a cíl se liší. Žádné původní skripty, žádné načítání. |
+| 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. |
+| 7 | Tmavá šablona | Čitelný kontrast se systémovými barvami a zalomení dlouhé adresy. Ověřit i po přepnutí motivu. |
+
+Na interaktivní stanici s Windows 11 spusťte v 64bitovém Windows PowerShellu 5.1 z kořene repozitáře následující příkazy. Vyžadují prázdnou cílovou složku pro každou sadu.
+
+```powershell
+cargo build --locked --target x86_64-pc-windows-msvc --release --features demo
+.\scripts\Capture-Html.ps1 -Lang cs -FullScroll -OutputDir .\captures\cs
+.\scripts\Capture-Html.ps1 -Lang en -FullScroll -OutputDir .\captures\en
+```
+
+Skript ověřuje okno, přítomnost čtečky přes UI Automation, neprázdnost obrazové plochy, rozměry a postup svislého posunu. V GitHub Actions se do artefaktu `native-html-captures` ukládají PNG a `report.json`. Úspěšné pořízení snímku samo o sobě nepotvrzuje přijatelný vzhled. Porovnejte čitelnost a úplnost s tabulkou. Každý zcela chybějící viditelný prvek předložte k rozhodnutí s číslem vzorku, snímkem, důvodem a možnostmi bezpečné náhrady. Bez rozhodnutí se nesmí schválit změna referenčního výsledku.

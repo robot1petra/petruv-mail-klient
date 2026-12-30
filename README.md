@@ -19,6 +19,7 @@ Bez parametru rozhoduje první preferovaný jazyk rozhraní Windows. Čeština v
 ## Co lze vyzkoušet
 
 - Pracovní a osobní schránku přepnete vedle titulku. První má 10 000 zpráv a druhá tři. Zpráva se otevře teprve výběrem.
+- Vyhledejte `HTML` nebo použijte `--fixture 1` až `--fixture 7`. Návod a očekávané chování najdete v [testech čtečky](docs/TESTING.md).
 - Zkuste hledání, řazení, filtr nepřečtených, složky, adresy odesílatelů a motiv. Po zúžení okna na 680 DIP se seznam a otevřená zpráva střídají.
 - Otevřete „Porada ve čtvrtek“, odpovězte a přepněte účet. Vraťte se k rozepsané odpovědi. Druhá pracovní zpráva má odlišné Reply-To.
 - Tlačítka pro odeslání a hlášení spamu pracují pouze v paměti. Po ukončení zmizí koncepty i ostatní změny. Do ukázky nevkládejte skutečnou poštu ani důvěrné údaje.
@@ -38,4 +39,4 @@ Volba `demo` sestaví pouze ukázku. Volba `graph` zpřístupní oddělené knih
 
 ## Hranice první iterace
 
-Ukázka neumí synchronizovat účty, skutečně odesílat, hlásit spam Microsoftu, číst soubory příloh, vykreslovat HTML, používat šifrovanou offline kopii ani měnit schůzky. Poštu zobrazuje v prostém textu. Příloha je v testovací zprávě pouze popsaná. Režim týdne zatím neobsahuje úpravy, RSVP, Teams ani opakování. Přístupnost, vzhled a chování v reálném okně je nutné ověřit na Windows 11 před přijetím grafické knihovny pro distribuci.
+Ukázka neumí synchronizovat účty, skutečně odesílat, hlásit spam Microsoftu, číst soubory příloh, přijímat živé HTML, používat šifrovanou offline kopii ani měnit schůzky. Běžná ukázková pošta používá prostý text. Sedm zabudovaných HTML zpráv má nativní čtečku s omezeným formátováním. Příloha je v testovací zprávě pouze popsaná. Režim týdne zatím neobsahuje úpravy, RSVP, Teams ani opakování. Přístupnost, vzhled a chování v reálném okně je nutné ověřit na Windows 11 před přijetím grafické knihovny pro distribuci.

@@ -1,18 +1,19 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    use petr_mail::{language::Language, ui::Client};
+    use petr_mail::{language::Language, options::Options, ui::Client};
     use std::process::ExitCode;
     let system = Language::system();
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let Some(lang) = Language::resolve(&args, system) else {
+    let Some(options) = Options::parse(&args, system) else {
         alert(system.pick(
             "Použijte --lang cs, --lang en nebo --lang auto.",
             "Use --lang cs, --lang en or --lang auto.",
         ));
         return ExitCode::from(2);
     };
-    match windows_reactor::App::run_component::<Client>(lang) {
+    let lang = options.lang;
+    match windows_reactor::App::run_component::<Client>(options) {
         Ok(_) => ExitCode::SUCCESS,
         Err(_) => {
             alert(lang.pick(

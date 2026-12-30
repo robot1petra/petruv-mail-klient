@@ -344,6 +344,7 @@ impl Client {
         };
         let mut pieces: Vec<View> = vec![
             text(subject(item, l))
+                .automation_id("HtmlReady")
                 .font_size(21.)
                 .font_weight(FontWeight::SEMI_BOLD)
                 .automation_heading_level(AutomationHeadingLevel::Level1)
@@ -382,7 +383,16 @@ impl Client {
                 m.reply_to
             )));
         }
-        pieces.push(text(&item.body).font_size(14.).line_height(22.).into());
+        if let Some(blocks) = &item.html {
+            pieces.push(document::render(
+                blocks,
+                l,
+                self.logo,
+                cx.message(Command::Logo(self.session.epoch, i)),
+            ));
+        } else {
+            pieces.push(text(&item.body).font_size(14.).line_height(22.).into());
+        }
         if !item.quote.is_empty() {
             pieces.push(text(&item.quote).font_size(13.).into());
         }
@@ -494,6 +504,7 @@ fn pane(bar: View, content: StackPanel) -> View {
                 .margin(Thickness::xy(8., 0.))
                 .content(bar),
             ScrollViewer::new()
+                .automation_id("HtmlBody")
                 .grid_row(1)
                 .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
                 .content(content),

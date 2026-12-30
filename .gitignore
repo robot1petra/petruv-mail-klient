@@ -32,3 +32,5 @@ rustc-ice-*.txt
 *.pem
 *.log
 /local/
+/captures/
+/dist/

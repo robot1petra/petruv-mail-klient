@@ -12,3 +12,8 @@ pub mod mailbox;
 pub mod model;
 #[cfg(all(windows, feature = "demo"))]
 pub mod ui;
+
+#[cfg(feature = "demo")]
+pub mod html;
+#[cfg(feature = "demo")]
+pub mod options;

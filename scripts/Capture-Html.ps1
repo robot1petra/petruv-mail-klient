@@ -1,0 +1,314 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Capture local HTML fixtures in the native Windows demo, using Windows PowerShell 5.1.
+.EXAMPLE
+  .\scripts\Capture-Html.ps1 -Exe .\dist\petr-mail-demo.exe -OutputDir .\captures -FullScroll
+.EXAMPLE
+  .\scripts\Capture-Html.ps1 -Fixture 2,5 -Width 465 -Lang en
+.NOTES
+  Only PrintWindow is used on personal machines. -IsolatedRunner permits a cropped
+  client-area fallback exclusively on an otherwise idle GitHub-hosted desktop.
+  Use an empty output directory. Set a job timeout as UIA and PrintWindow are synchronous.
+#>
+[CmdletBinding()]
+param(
+    [string] $Exe = (Join-Path $PSScriptRoot '..\target\x86_64-pc-windows-msvc\release\petr-mail-demo.exe'),
+    [string] $OutputDir = (Join-Path $PSScriptRoot '..\captures'),
+    [ValidateSet('cs', 'en')][string] $Lang = 'cs',
+    [ValidateRange(1, 7)][int[]] $Fixture = (1..7),
+    [ValidateSet('1280', '465')][int[]] $Width = @(1280, 465),
+    [ValidateRange(5, 90)][int] $TimeoutSeconds = 20,
+    [switch] $FullScroll,
+    [switch] $IsolatedRunner
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
+[void][IO.Directory]::CreateDirectory($OutputDir)
+if ([IO.Directory]::GetFileSystemEntries($OutputDir).Length) {
+    throw 'Choose an empty capture directory so existing files cannot be overwritten or mistaken for new renders.'
+}
+$report = [ordered]@{
+    ok = $false
+    language = $Lang
+    fullScroll = [bool]$FullScroll
+    requested = $Fixture.Count * $Width.Count
+    windows = [Environment]::OSVersion.Version.ToString()
+    cases = @()
+    error = $null
+}
+function Write-Report {
+    $json = ConvertTo-Json -InputObject $report -Depth 7
+    [IO.File]::WriteAllText((Join-Path $OutputDir 'report.json'), $json, [Text.UTF8Encoding]::new($false))
+}
+
+function Initialize-Capture {
+    if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess) {
+        throw 'Run this script under 64-bit Windows PowerShell 5.1 (GitHub Actions shell: powershell).'
+    }
+    if (![Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
+        throw 'No interactive Windows desktop. Use an unlocked user session, not a service in session 0.'
+    }
+    if ($IsolatedRunner -and ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted')) {
+        throw 'The optional isolated desktop fallback is restricted to GitHub-hosted runners.'
+    }
+    Add-Type -AssemblyName WindowsBase, UIAutomationTypes, UIAutomationClient, System.Drawing
+    if ('DemoCapture' -as [type]) { return }
+    Add-Type -ReferencedAssemblies 'System.Drawing.dll' -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+
+public static class DemoCapture {
+    [StructLayout(LayoutKind.Sequential)] struct RECT {
+        public int Left, Top, Right, Bottom;
+        public Rectangle Bounds { get { return Rectangle.FromLTRB(Left,Top,Right,Bottom); } }
+    }
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref Point pt);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint flag);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+
+    public static bool Interactive() {
+        IntPtr d = OpenInputDesktop(0,false,1); // DESKTOP_READOBJECTS
+        return d != IntPtr.Zero && CloseDesktop(d);
+    }
+    static Rectangle Client(IntPtr hwnd, int owner) {
+        int pid; RECT client, window; Point origin = Point.Empty;
+        if (GetWindowThreadProcessId(hwnd,out pid)==0 || pid!=owner || !IsWindowVisible(hwnd)
+            || IsIconic(hwnd) || IsHungAppWindow(hwnd) || !GetWindowRect(hwnd,out window)
+            || !GetClientRect(hwnd,out client) || !ClientToScreen(hwnd,ref origin))
+            throw new InvalidOperationException("The selected demo window is unavailable.");
+        Rectangle r = new Rectangle(origin,client.Bounds.Size);
+        if (!window.Bounds.Contains(r) || r.Width<200 || r.Height<200 || r.Width>6144 || r.Height>4096)
+            throw new InvalidOperationException("Invalid demo client bounds.");
+        return r;
+    }
+    static bool Isolated(IntPtr hwnd, Rectangle client) {
+        if (!Interactive() || GetForegroundWindow()!=hwnd || client.Left<0 || client.Top<0
+            || client.Right>GetSystemMetrics(0) || client.Bottom>GetSystemMetrics(1)
+            || client.Size==new Size(GetSystemMetrics(0),GetSystemMetrics(1))) return false;
+        int guard=0;
+        for (IntPtr other=GetWindow(hwnd,3); other!=IntPtr.Zero; other=GetWindow(other,3)) {
+            if (++guard>512) return false; // GW_HWNDPREV, never read another window's pixels.
+            RECT r;
+            if (IsWindowVisible(other) && !IsIconic(other)
+                && (!GetWindowRect(other,out r) || r.Bounds.IntersectsWith(client))) return false;
+        }
+        return true;
+    }
+    // Count sharp horizontal contrast changes inside the body, excluding the window
+    // chrome, scrollbars and edges. A non-blank title bar alone must not pass.
+    static int Edges(Bitmap image, Rectangle body) {
+        body.Intersect(new Rectangle(Point.Empty,image.Size));
+        body.Inflate(-10,-5);
+        if (body.Width<40 || body.Height<10) return 0;
+        int edges=0, rows=0;
+        for (int y=body.Top; y<body.Bottom; y+=3) {
+            int previous=-1, changes=0;
+            for (int x=body.Left; x<body.Right; x+=2) {
+                Color c=image.GetPixel(x,y);
+                int luma=(c.R*3+c.G*6+c.B)/10;
+                if (previous>=0 && Math.Abs(luma-previous)>=40) changes++;
+                previous=luma;
+            }
+            if (changes>=4) { edges+=changes; rows++; }
+        }
+        return rows>=3 ? edges : 0;
+    }
+    public static int[] Save(IntPtr hwnd,int pid,Rectangle body,string path,bool fallback) {
+        DwmFlush();
+        Rectangle client=Client(hwnd,pid);
+        Rectangle area=client;
+        if (fallback) {
+            if (!Isolated(hwnd,client)) throw new InvalidOperationException("No unoccluded isolated demo surface. Capture refused.");
+            // Exclude rounded corners. Read only the interior of this client area.
+            area.Inflate(-12,-12);
+        }
+        using (Bitmap image=new Bitmap(area.Width,area.Height,PixelFormat.Format32bppRgb)) {
+            using (Graphics g=Graphics.FromImage(image)) {
+                if (fallback) {
+                    g.CopyFromScreen(area.Location,Point.Empty,area.Size,CopyPixelOperation.SourceCopy);
+                } else {
+                    IntPtr hdc=g.GetHdc();
+                    try {
+                        if (!PrintWindow(hwnd,hdc,3)) return null; // PW_CLIENTONLY | PW_RENDERFULLCONTENT
+                    } finally { g.ReleaseHdc(hdc); }
+                }
+            }
+            if (client!=Client(hwnd,pid) || (fallback && !Isolated(hwnd,client)))
+                throw new InvalidOperationException("Demo moved or lost isolation during capture.");
+            body.Offset(-area.X,-area.Y);
+            int edges=Edges(image,body);
+            if (edges<30) return null;
+            image.Save(path,ImageFormat.Png);
+            return new int[]{image.Width,image.Height,edges,client.Width,client.Height};
+        }
+    }
+}
+'@
+}
+
+function Get-Sentinel($Root, [string] $Id, [int] $Owner) {
+    $match = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    $node = $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
+    if ($null -eq $node) { return }
+    $info = $node.Current
+    if ($info.ProcessId -eq $Owner -and !$info.IsOffscreen -and !$info.BoundingRectangle.IsEmpty -and
+        $info.BoundingRectangle.Width -gt 0 -and $info.BoundingRectangle.Height -gt 0) {
+        return $node
+    }
+}
+
+function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
+    $arguments = "--lang $Lang --fixture $Number --width $Size"
+    $info = [Diagnostics.ProcessStartInfo]::new($binary, $arguments)
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = [IO.Path]::GetDirectoryName($binary)
+    $app = [Diagnostics.Process]::Start($info)
+    try {
+        $suffix = " $([char]0x00b7) HTML $Number"
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $body = $null
+        $ready = $null
+        $hwnd = [IntPtr]::Zero
+        do {
+            Start-Sleep -Milliseconds 180
+            $app.Refresh()
+            if ($app.HasExited) { throw "Demo exited ($($app.ExitCode)). Check Windows App Runtime 2.6.4 x64 and the demo CLI." }
+            $hwnd = $app.MainWindowHandle
+            if ($hwnd -eq [IntPtr]::Zero -or !$app.MainWindowTitle.EndsWith($suffix, [StringComparison]::Ordinal)) { continue }
+            $Case.titleMatched = $true
+            try {
+                $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+                $ready = Get-Sentinel $root 'HtmlReady' $app.Id
+                $body = Get-Sentinel $root 'HtmlBody' $app.Id
+                $Case.htmlReady = $null -ne $ready
+                $Case.htmlBody = $null -ne $body
+                if ($Case.htmlReady -and $Case.htmlBody) { break }
+            } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
+        } while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds)
+        if (!$Case.titleMatched) { throw 'Fixture window missing. Verify Windows App Runtime 2.6.4 x64, an unlocked desktop, and the HTML demo build.' }
+        if (!$Case.htmlReady -or !$Case.htmlBody) { throw 'Visible UI Automation sentinels HtmlReady and HtmlBody were not both found.' }
+
+        $Case.dpi = [DemoCapture]::GetDpiForWindow($hwnd)
+        if (!$Case.dpi) { throw 'Cannot determine window DPI.' }
+        $scale = $Case.dpi / 96.0
+        $scroll = $null
+        if ($FullScroll) {
+            $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        }
+        $page = 1
+        $lastPosition = -1.0
+        do {
+            Start-Sleep -Milliseconds 500
+            $app.Refresh()
+            if ($app.HasExited -or $app.MainWindowHandle -ne $hwnd -or
+                !$app.MainWindowTitle.EndsWith($suffix, [StringComparison]::Ordinal)) {
+                throw 'The expected demo window changed.'
+            }
+            $position = 0.0
+            if ($scroll -and $scroll.Current.VerticallyScrollable) {
+                $position = $scroll.Current.VerticalScrollPercent
+                if ($position -le $lastPosition) { throw 'Scrolling did not advance.' }
+            }
+            $rect = $body.Current.BoundingRectangle
+            $region = [Drawing.Rectangle]::FromLTRB([int]$rect.Left,[int]$rect.Top,[int]$rect.Right,[int]$rect.Bottom)
+            $name = "html-$Number-$Size"
+            if ($page -gt 1) { $name += "-p$page" }
+            $name += '.png'
+            $path = Join-Path $OutputDir $name
+            $method = 'PrintWindow'
+            $pixels = [DemoCapture]::Save($hwnd, $app.Id, $region, $path, $false)
+            if (!$pixels) {
+                Start-Sleep -Milliseconds 600
+                $pixels = [DemoCapture]::Save($hwnd, $app.Id, $region, $path, $false)
+            }
+            if (!$pixels -and $IsolatedRunner) {
+                $method = 'IsolatedClientCrop'
+                $pixels = [DemoCapture]::Save($hwnd, $app.Id, $region, $path, $true)
+            }
+            if (!$pixels) {
+                $Case.blank = $true
+                throw 'Blank, low-contrast or unavailable window surface. Verify an unlocked interactive desktop with working DWM.'
+            }
+            $Case.pages += [ordered]@{
+                file = $name; method = $method; widthPx = $pixels[0]; heightPx = $pixels[1]
+                bodyEdges = $pixels[2]; scrollPercent = $position
+                clientWidthDip = [Math]::Round($pixels[3]/$scale, 1)
+                clientHeightDip = [Math]::Round($pixels[4]/$scale, 1)
+            }
+            if ([Math]::Abs($pixels[3]/$scale-$Size) -gt 16 -or [Math]::Abs($pixels[4]/$scale-800) -gt 48) {
+                throw 'Client dimensions differ from requested size. Check desktop resolution, DPI and minimum window constraints.'
+            }
+            if (!$scroll -or !$scroll.Current.VerticallyScrollable -or $position -ge 99.95) { break }
+            if ($page -ge 32) { throw 'Reached the 32-page safety limit before the end of the fixture.' }
+            $view = $scroll.Current.VerticalViewSize
+            if ($view -le 0 -or $view -ge 100) { throw 'UI Automation returned an invalid scroll viewport.' }
+            $lastPosition = $position
+            $next = [Math]::Min(100.0, $position + 75.0*$view/(100.0-$view))
+            $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $next)
+            $page++
+        } while ($true)
+    } finally {
+        try {
+            if (!$app.HasExited) {
+                [void]$app.CloseMainWindow()
+                if (!$app.WaitForExit(1500) -and !$app.HasExited) { $app.Kill(); [void]$app.WaitForExit(3000) }
+            }
+        } finally { $app.Dispose() }
+    }
+}
+
+$previousDpi = [IntPtr]::Zero
+try {
+    Initialize-Capture
+    if (![DemoCapture]::Interactive()) { throw 'No accessible input desktop. Unlock the session before capture.' }
+    $binary = (Get-Item -LiteralPath $Exe -ErrorAction Stop).FullName
+    if ([IO.Path]::GetFileName($binary) -ne 'petr-mail-demo.exe') { throw 'Only the offline petr-mail-demo.exe is accepted.' }
+    $previousDpi = [DemoCapture]::SetThreadDpiAwarenessContext([IntPtr](-4))
+    if ($previousDpi -eq [IntPtr]::Zero) { throw 'Could not enable per-monitor DPI awareness.' }
+    foreach ($number in $Fixture) {
+        foreach ($size in $Width) {
+            $case = [ordered]@{
+                fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
+                titleMatched = $false; htmlReady = $false; htmlBody = $false
+                blank = $false; pages = @(); error = $null
+            }
+            try {
+                Invoke-CaptureCase $number $size $case
+                $case.ok = $true
+                Write-Host "HTML $number x $size - $($case.pages.Count) capture(s)"
+            } catch {
+                $case.error = $_.Exception.Message
+                Write-Warning "HTML $number x $size - $($case.error)"
+            }
+            $report.cases += $case
+            Write-Report
+            if (!$case.titleMatched) { throw $case.error }
+        }
+    }
+    $report.ok = $report.cases.Count -eq $report.requested -and !($report.cases | Where-Object { !$_.ok })
+    if (!$report.ok) { throw 'One or more HTML fixture captures failed. See report.json.' }
+} catch {
+    $report.error = $_.Exception.Message
+    throw
+} finally {
+    if ($previousDpi -ne [IntPtr]::Zero) { [void][DemoCapture]::SetThreadDpiAwarenessContext($previousDpi) }
+    Write-Report
+}

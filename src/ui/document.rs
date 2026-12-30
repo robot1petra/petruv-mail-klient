@@ -1,0 +1,121 @@
+//! Projection of inert runs. There is deliberately no hyperlink, URI, shell or encoded image sink.
+use super::*;
+use crate::html::Block;
+pub(super) fn render(blocks: &[Block], lang: Language, logo: bool, reveal: Callback<()>) -> View {
+    let mut result = Vec::new();
+    for b in blocks {
+        let v: View = match b {
+            Block::Paragraph {
+                runs,
+                quote,
+                heading,
+            } => {
+                let runs = runs.iter().map(|r| {
+                    RichTextInline::Run(RichTextRun {
+                        text: r.text.clone(),
+                        is_bold: r.bold,
+                        is_italic: r.italic,
+                    })
+                });
+                let rich = RichTextBlock::new()
+                    .paragraphs(RichText::single_paragraph(runs))
+                    .text_wrapping(TextWrapping::Wrap)
+                    .font_size(if *heading { 18. } else { 14. })
+                    .is_text_selection_enabled(true);
+                if *quote == 0 {
+                    rich.into()
+                } else {
+                    Border::new()
+                        .border_brush(ThemeBrush::Accent)
+                        .border_thickness(Thickness::new(2., 0., 0., 0.))
+                        .margin(Thickness::new(
+                            (quote.saturating_sub(1).min(4) * 14) as f64,
+                            0.,
+                            0.,
+                            0.,
+                        ))
+                        .padding(Thickness::new(10., 0., 0., 0.))
+                        .content(rich)
+                        .into()
+                }
+            }
+            Block::Table { rows, cols, cells } => {
+                let cells = cells
+                    .iter()
+                    .map(|c| {
+                        let cell = Border::new()
+                            .grid_row(c.row as i32)
+                            .grid_column(c.col as i32)
+                            .grid_row_span(c.down as i32)
+                            .grid_column_span(c.across as i32)
+                            .border_brush(ThemeBrush::CardStroke)
+                            .border_thickness(0.5)
+                            .padding(7.)
+                            .content(render(&c.content, lang, logo, reveal.clone()));
+                        if c.header {
+                            cell.background(ThemeBrush::CardBackground).into()
+                        } else {
+                            cell.into()
+                        }
+                    })
+                    .collect::<Vec<View>>();
+                let table = Grid::new()
+                    .rows(vec![G::Auto; *rows])
+                    .columns(vec![G::STAR; *cols])
+                    .min_width((*cols as f64) * 119.)
+                    .children(cells);
+                ScrollViewer::new()
+                    .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)
+                    .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+                    .content(table)
+                    .into()
+            }
+            Block::Link(target) => text(format!(
+                "{} · {target}",
+                lang.pick("Cíl odkazu", "Link target")
+            ))
+            .font_size(12.)
+            .foreground(ThemeBrush::AccentText)
+            .into(),
+            Block::Placeholder { label, logo: true } if logo => {
+                // The only bundled CID is an authored 96 x 32 wordmark, constructed with
+                // native elements. No bytes from mail ever reach the platform decoder.
+                Border::new()
+                    .width(96.)
+                    .height(32.)
+                    .horizontal_alignment(HorizontalAlignment::Left)
+                    .automation_name(label)
+                    .background(ThemeBrush::CardBackground)
+                    .corner_radius(6.)
+                    .content(
+                        title("L Í P A")
+                            .foreground(ThemeBrush::AccentText)
+                            .horizontal_alignment(HorizontalAlignment::Center),
+                    )
+                    .into()
+            }
+            Block::Placeholder { label, logo: true } => Button::new()
+                .on_click(reveal.clone())
+                .content(
+                    TextBlock::new()
+                        .text_wrapping(TextWrapping::Wrap)
+                        .text(format!("{} · {label}", lang.pick("Zobrazit", "Show"))),
+                )
+                .into(),
+            Block::Placeholder { label, .. } => Border::new()
+                .background(ThemeBrush::CardBackground)
+                .border_thickness(1.)
+                .border_brush(ThemeBrush::CardStroke)
+                .corner_radius(5.)
+                .padding(8.)
+                .content(text(label).font_size(12.))
+                .into(),
+            Block::Rule => Border::new()
+                .height(1.)
+                .background(ThemeBrush::CardStroke)
+                .into(),
+        };
+        result.push(v)
+    }
+    StackPanel::new().spacing(10.).children(result).into()
+}

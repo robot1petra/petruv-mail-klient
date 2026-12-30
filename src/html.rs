@@ -1,0 +1,613 @@
+//! Native document model for the *bundled fixtures only*. Do not feed real
+//! messages into this in-process parser. Production requires B06 isolation.
+use crate::language::Language;
+use scraper::{ElementRef as Element, Html, Node};
+
+pub const FIXTURES: [(&str, &str); 7] = [
+    (
+        "Jarní ateliér",
+        include_str!("../fixtures/html/01-newsletter.html"),
+    ),
+    (
+        "FV-2026-041",
+        include_str!("../fixtures/html/02-invoice.html"),
+    ),
+    (
+        "Tyrkysová obálka",
+        include_str!("../fixtures/html/03-thread.html"),
+    ),
+    (
+        "Schůzka u mapy",
+        include_str!("../fixtures/html/04-meeting.html"),
+    ),
+    (
+        "Cvičná zpráva Kapradina",
+        include_str!("../fixtures/html/05-risk.html"),
+    ),
+    (
+        "Łódź a přátelé",
+        include_str!("../fixtures/html/06-malformed.html"),
+    ),
+    (
+        "Noční čítárna",
+        include_str!("../fixtures/html/07-dark.html"),
+    ),
+];
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cell {
+    pub row: usize,
+    pub col: usize,
+    pub across: usize,
+    pub down: usize,
+    pub header: bool,
+    pub content: Vec<Block>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    Paragraph {
+        runs: Vec<Run>,
+        quote: usize,
+        heading: bool,
+    },
+    Table {
+        rows: usize,
+        cols: usize,
+        cells: Vec<Cell>,
+    },
+    Link(String),
+    Placeholder {
+        label: String,
+        logo: bool,
+    },
+    Rule,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Style {
+    bold: bool,
+    italic: bool,
+    heading: bool,
+    quote: usize,
+    pre: bool,
+    depth: usize,
+    list: usize,
+}
+struct Builder {
+    l: Language,
+    blocks: Vec<Block>,
+    runs: Vec<Run>,
+    quote: usize,
+    heading: bool,
+    space: bool,
+}
+fn visible_text(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}' => '�',
+            c if c.is_control() && !c.is_whitespace() => '�',
+            _ => c,
+        })
+        .collect()
+}
+fn name(el: Element<'_>) -> &str {
+    el.value().name()
+}
+fn style_value<'a>(el: Element<'a>, key: &str) -> &'a str {
+    el.attr("style")
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|line| line.split_once(':'))
+        .find_map(|(k, v)| {
+            k.trim()
+                .eq_ignore_ascii_case(key)
+                .then(|| v.split('!').next().unwrap_or("").trim())
+        })
+        .unwrap_or("")
+}
+fn hidden(el: Element<'_>) -> bool {
+    el.attr("hidden").is_some()
+        || style_value(el, "display").eq_ignore_ascii_case("none")
+        || style_value(el, "visibility").eq_ignore_ascii_case("hidden")
+        || style_value(el, "mso-hide").eq_ignore_ascii_case("all")
+}
+fn attr_label(el: Element<'_>) -> String {
+    visible_text(
+        ["alt", "aria-label", "title", "placeholder", "name"]
+            .into_iter()
+            .filter_map(|k| el.attr(k))
+            .find(|v| !v.trim().is_empty())
+            .unwrap_or(""),
+    )
+}
+impl Builder {
+    fn new(l: Language) -> Self {
+        Self {
+            l,
+            blocks: vec![],
+            runs: vec![],
+            quote: 0,
+            heading: false,
+            space: false,
+        }
+    }
+    fn flush(&mut self) {
+        if !self.runs.is_empty() {
+            self.blocks.push(Block::Paragraph {
+                runs: std::mem::take(&mut self.runs),
+                quote: self.quote,
+                heading: self.heading,
+            });
+        }
+        self.space = false;
+    }
+    fn push(&mut self, b: Block) {
+        self.flush();
+        self.blocks.push(b);
+    }
+    fn add(&mut self, raw: &str, s: Style) {
+        let mut value = String::new();
+        for c in visible_text(raw).chars() {
+            if !s.pre && c.is_ascii_whitespace() {
+                self.space = true;
+                continue;
+            }
+            if self.space
+                && (!value.is_empty() || self.runs.last().is_some_and(|r| !r.text.ends_with('\n')))
+            {
+                value.push(' ');
+            }
+            value.push(c);
+            self.space = false;
+        }
+        if value.is_empty() {
+            return;
+        }
+        self.quote = s.quote;
+        self.heading = s.heading;
+        self.runs.push(Run {
+            text: value,
+            bold: s.bold || s.heading,
+            italic: s.italic,
+        });
+    }
+    fn note(&mut self, label: &str, alt: &str, logo: bool) {
+        let label = if alt.is_empty() {
+            label.to_string()
+        } else {
+            format!("{label} · {alt}")
+        };
+        self.push(Block::Placeholder { label, logo });
+    }
+    fn children(&mut self, el: Element<'_>, s: Style) {
+        let mut number = el
+            .attr("start")
+            .and_then(|v| v.parse::<i32>().ok())
+            .unwrap_or(1);
+        for child in el.children() {
+            if let Node::Text(t) = child.value() {
+                self.add(t, s);
+            } else if let Some(node) = Element::wrap(child) {
+                if name(node) == "li" && !hidden(node) {
+                    self.flush();
+                    let prefix = if name(el) == "ol" {
+                        format!("{number}.")
+                    } else {
+                        "•".into()
+                    };
+                    self.add(
+                        &format!("{}{prefix} ", "\u{2003}".repeat(s.list.saturating_sub(1))),
+                        s,
+                    );
+                    number = number.saturating_add(1);
+                }
+                self.element(node, s);
+            }
+        }
+    }
+    fn element(&mut self, el: Element<'_>, mut s: Style) {
+        let l = self.l;
+        let tag = name(el);
+        if matches!(
+            tag,
+            "head" | "script" | "style" | "template" | "meta" | "link" | "base" | "title"
+        ) {
+            return;
+        }
+        if hidden(el) {
+            self.note(l.pick("Skrytý obsah", "Hidden content"), "", false);
+            return;
+        }
+        if s.depth >= 48 {
+            self.note(
+                l.pick("Příliš hluboké vnoření", "Nesting limit reached"),
+                "",
+                false,
+            );
+            return;
+        }
+        s.depth += 1;
+        s.bold |= matches!(tag, "b" | "strong" | "th")
+            || matches!(
+                style_value(el, "font-weight"),
+                "bold" | "600" | "700" | "800" | "900"
+            );
+        s.italic |= matches!(tag, "i" | "em" | "cite") || style_value(el, "font-style") == "italic";
+        s.heading |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        s.pre |= tag == "pre";
+        if tag == "blockquote" {
+            s.quote += 1;
+        }
+        if matches!(tag, "ul" | "ol") {
+            s.list += 1
+        }
+        let block = matches!(
+            tag,
+            "div"
+                | "p"
+                | "main"
+                | "blockquote"
+                | "section"
+                | "article"
+                | "header"
+                | "footer"
+                | "address"
+                | "pre"
+                | "ul"
+                | "ol"
+                | "dt"
+                | "dd"
+                | "td"
+                | "th"
+                | "tr"
+                | "table"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+                | "figure"
+                | "figcaption"
+                | "center"
+        );
+        if block {
+            self.flush()
+        }
+        let alt = attr_label(el);
+        match tag {
+            "br" => {
+                self.add("\n", Style { pre: true, ..s });
+            }
+            "hr" => self.push(Block::Rule),
+            "img" => {
+                let src = el.attr("src").unwrap_or("").trim();
+                let logo = src == "cid:logo";
+                let label = if logo {
+                    l.pick("Vložený obrázek", "Inline image")
+                } else if src.starts_with("cid:") {
+                    l.pick("Vložený obrázek není dostupný", "Inline image unavailable")
+                } else if src.starts_with("https://")
+                    || src.starts_with("http://")
+                    || src.starts_with("//")
+                {
+                    l.pick("Externí obrázek zablokován", "External image blocked")
+                } else {
+                    l.pick("Obrázek nelze bezpečně zobrazit", "Image unavailable")
+                };
+                self.note(label, &alt, logo);
+            }
+            "a" => {
+                self.children(el, s);
+                if let Some(href) = el.attr("href") {
+                    let target = visible_text(href.trim());
+                    if target.starts_with("https://")
+                        || target.starts_with("http://")
+                        || target.starts_with("mailto:")
+                    {
+                        self.push(Block::Link(target));
+                    } else {
+                        self.note(l.pick("Odkaz zablokován", "Link blocked"), &alt, false);
+                    }
+                }
+            }
+            "table"
+                if !matches!(el.attr("role"), Some("presentation" | "none"))
+                    && el
+                        .descendent_elements()
+                        .any(|e| name(e) == "th" || name(e) == "caption") =>
+            {
+                if let Some(table) = self.table(el, s) {
+                    self.push(table)
+                } else {
+                    self.children(el, s)
+                }
+            }
+            "form" | "button" | "select" | "textarea" | "input" => {
+                if el.attr("type") == Some("hidden") {
+                    return;
+                }
+                let label = if tag == "form" {
+                    l.pick("Formulář je neaktivní", "Form disabled")
+                } else {
+                    l.pick("Neaktivní ovládací prvek", "Disabled control")
+                };
+                self.note(label, &alt, false);
+                self.children(el, s);
+            }
+            "iframe" | "object" | "embed" | "svg" | "audio" | "video" | "canvas" | "math" => {
+                let title = if alt.is_empty() {
+                    el.child_elements()
+                        .find(|e| name(*e) == "title")
+                        .map(|e| visible_text(&e.text().collect::<String>()))
+                        .unwrap_or_default()
+                } else {
+                    alt
+                };
+                self.note(
+                    l.pick("Zablokovaný prvek", "Blocked element"),
+                    &format!("{tag} {title}"),
+                    false,
+                );
+                if matches!(tag, "video" | "audio" | "object" | "canvas") {
+                    self.children(el, s);
+                }
+            }
+            _ => self.children(el, s),
+        }
+        if block || tag == "li" {
+            self.flush()
+        }
+    }
+    fn table(&mut self, el: Element<'_>, s: Style) -> Option<Block> {
+        let mut rows = vec![];
+        for child in el.child_elements().filter(|e| !hidden(*e)) {
+            match name(child) {
+                "caption" => {
+                    self.children(child, Style { bold: true, ..s });
+                    self.flush();
+                }
+                "tr" => rows.push(child),
+                "thead" | "tbody" | "tfoot" => rows.extend(
+                    child
+                        .child_elements()
+                        .filter(|e| name(*e) == "tr" && !hidden(*e)),
+                ),
+                _ => {}
+            }
+        }
+        if rows.len() > 60 || rows.is_empty() {
+            return None;
+        }
+        let mut busy = [0usize; 12];
+        let mut cells = vec![];
+        let mut cols = 0;
+        for (row, tr) in rows.iter().enumerate() {
+            let mut col = 0;
+            for td in tr
+                .child_elements()
+                .filter(|e| matches!(name(*e), "td" | "th") && !hidden(*e))
+            {
+                while col < busy.len() && busy[col] > row {
+                    col += 1;
+                }
+                let span = |key| {
+                    td.attr(key)
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .unwrap_or(1)
+                        .max(1)
+                };
+                let across = span("colspan");
+                let down = span("rowspan").min(rows.len() - row);
+                if across > busy.len() - col || busy[col..col + across].iter().any(|n| *n > row) {
+                    return None;
+                }
+                busy[col..col + across].fill(row + down);
+                let mut builder = Self::new(self.l);
+                builder.element(td, s);
+                builder.flush();
+                cells.push(Cell {
+                    row,
+                    col,
+                    across,
+                    down,
+                    header: name(td) == "th",
+                    content: builder.blocks,
+                });
+                col += across;
+                cols = cols.max(col);
+            }
+        }
+        (cols > 0).then_some(Block::Table {
+            rows: rows.len(),
+            cols,
+            cells,
+        })
+    }
+}
+pub fn document(index: usize, l: Language) -> Vec<Block> {
+    let Some((_, input)) = FIXTURES.get(index) else {
+        return vec![];
+    };
+    convert(input, l)
+}
+fn convert(input: &str, l: Language) -> Vec<Block> {
+    let mut b = Builder::new(l);
+    if input.len() > 128 * 1024 {
+        b.note(
+            l.pick("Zpráva je příliš velká", "Message too large"),
+            "",
+            false,
+        );
+    } else {
+        let html = Html::parse_document(input);
+        b.element(html.root_element(), Style::default());
+        b.flush();
+    }
+    b.blocks
+}
+pub fn plain(blocks: &[Block]) -> String {
+    blocks
+        .iter()
+        .map(|b| match b {
+            Block::Paragraph { runs, .. } => runs.iter().map(|r| r.text.as_str()).collect(),
+            Block::Table { cells, .. } => cells
+                .iter()
+                .map(|c| plain(&c.content))
+                .collect::<Vec<_>>()
+                .join(" | "),
+            Block::Link(target) => target.clone(),
+            Block::Placeholder { label, .. } => format!("[{label}]"),
+            Block::Rule => "—".into(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Language::{Cs, En};
+    #[test]
+    fn each_message_has_a_start_middle_and_end_in_both_languages() {
+        let checkpoints = [
+            ["ruční tisk", "Odpoledne", "Spravovat odběr"],
+            ["Vazba V1", "2\u{a0}420,00 Kč", "Nic dalšího neplaťte."],
+            ["Kterou barvu", "matný papír", "Studio Lípa & partneři"],
+            [
+                "Praha, UTC+01:00",
+                "Připojit se ke schůzce",
+                "Na shledanou ve čtvrtek",
+            ],
+            ["Ověřovací pole", "Cvičný rámec", "Konec cvičné zprávy"],
+            [
+                "Zażółć gęślą jaźń",
+                "東京からこんにちは",
+                "Poslední řádek zápisu",
+            ],
+            ["23 hodin", "Večerní program", "Tým noční čítárny"],
+        ];
+        for (i, (start, _)) in FIXTURES.iter().enumerate() {
+            for l in [Cs, En] {
+                let body = plain(&document(i, l));
+                let mut tail = body.as_str();
+                for term in std::iter::once(*start).chain(checkpoints[i]) {
+                    tail = tail
+                        .split_once(term)
+                        .unwrap_or_else(|| panic!("Missing or misplaced {term} in {body}"))
+                        .1;
+                }
+            }
+        }
+    }
+    #[test]
+    fn invoice_preserves_cell_positions_and_spans() {
+        let doc = document(1, Cs);
+        let (rows, cols, cells) = doc
+            .iter()
+            .find_map(|b| {
+                if let Block::Table { rows, cols, cells } = b {
+                    Some((*rows, *cols, cells))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!((rows, cols), (7, 4));
+        let mut occupied = vec![vec![false; cols]; rows];
+        for cell in cells {
+            for row in &mut occupied[cell.row..cell.row + cell.down] {
+                for slot in &mut row[cell.col..cell.col + cell.across] {
+                    assert!(!*slot);
+                    *slot = true;
+                }
+            }
+        }
+        assert!(occupied.iter().flatten().all(|v| *v));
+        let total = cells.last().unwrap();
+        assert_eq!((total.row, total.col), (6, 3));
+        assert_eq!(plain(&total.content), "2\u{a0}420,00 Kč");
+    }
+    #[test]
+    fn decorations_links_and_nested_quotes_survive() {
+        let doc = document(2, Cs);
+        assert!(
+            doc.iter()
+                .any(|b| matches!(b, Block::Paragraph { quote: 2, .. }))
+        );
+        assert!(doc.iter().any(|b|matches!(b,Block::Paragraph{runs,..} if runs.iter().any(|r|r.italic && r.text.contains("vedle okna")))));
+        assert!(doc.iter().any(|b|matches!(b,Block::Paragraph{runs,..} if runs.iter().any(|r|r.bold && r.text.contains("Tyrkysová")))));
+        let meeting = document(3, En);
+        assert_eq!(
+            meeting
+                .iter()
+                .filter(|b| matches!(b, Block::Link(_)))
+                .count(),
+            3
+        );
+        assert!(plain(&meeting).contains("lang=cs&region=cz"));
+        assert!(plain(&document(5, Cs)).contains("3. Opravit popisky"));
+    }
+    #[test]
+    fn newsletter_separates_cid_and_remote_images() {
+        let doc = document(0, En);
+        assert_eq!(
+            doc.iter()
+                .filter(|b| matches!(b, Block::Placeholder { logo: true, .. }))
+                .count(),
+            1
+        );
+        assert!(!doc.iter().any(|b| matches!(b, Block::Table { .. })));
+        let body = plain(&doc);
+        assert!(body.contains("External image blocked · Dřevěný lis u okna"));
+        assert!(body.contains("Logo studia Lípa"));
+        assert!(!body.contains("lis.jpg"));
+    }
+    #[test]
+    fn hostile_markup_never_becomes_an_action() {
+        let doc = document(4, En);
+        let body = plain(&doc);
+        for term in [
+            "SKRYTO_",
+            "javascript:",
+            "pozadi.example",
+            "mereni.example",
+            "ramecek.example",
+            "obrazky.example",
+        ] {
+            assert!(!body.contains(term), "{term}");
+        }
+        for term in [
+            "External image blocked",
+            "Blocked element · svg",
+            "Form disabled",
+            "Ověřit",
+            "Link blocked",
+            "https://portal.example",
+            "https://jiny-cil.example/kontrola",
+            "Popis videa",
+        ] {
+            assert!(body.contains(term), "{term}");
+        }
+        assert_eq!(
+            doc.iter().filter(|b| matches!(b, Block::Link(_))).count(),
+            1
+        );
+    }
+    #[test]
+    fn invalid_tables_and_depth_have_bounded_fallbacks() {
+        let input = "<table><tr><th>Title</th><td colspan='999999999'>Keep this</td></tr></table>";
+        assert!(plain(&convert(input, En)).contains("Keep this"));
+        assert!(plain(&convert(&"<div>".repeat(90), En)).contains("Nesting limit reached"));
+        assert!(plain(&convert(&"x".repeat(131073), En)).contains("too large"));
+    }
+}
