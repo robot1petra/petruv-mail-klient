@@ -4,9 +4,9 @@
 
 ## Samostatný test doručení
 
-Pouze pro vyhrazený testovací účet. Spusťte `petr-mail.exe --test-delivery`, zadejte primární adresu a zvolte **Přihlásit a spustit test odeslání**. Po přihlášení se ověří adresa. Jediným příjemcem je ověřená adresa z profilu. Program odešle prostý text a HTML ukázku a vytvoří na zítřek od 10.15 do 10.35 místního času událost bez hostů a připomínky se stavem Volno. Testovací položky zůstanou v účtu.
+Pouze pro vyhrazený testovací účet. Spusťte `petr-mail.exe --test-delivery`, zkontrolujte předvyplněnou adresu (bez uloženého účtu ji zadejte) a zvolte **Přihlásit a spustit test odeslání**. Po přihlášení se ověří adresa. Jediným příjemcem je ověřená adresa z profilu. Program odešle prostý text a HTML ukázku a vytvoří na zítřek od 10.15 do 10.35 místního času událost bez hostů a připomínky se stavem Volno. Testovací položky zůstanou v účtu.
 
-Tento režim žádá samostatně o delegovaná oprávnění `User.Read`, `Mail.Read`, `Mail.Send` a `Calendars.ReadWrite`. Oprávnění Microsoftu jsou širší než samotné testovací operace. Souhlas u Microsoftu může zůstat platný. Test nežádá offline přístup, nepoužívá uložené pověření a neukládá novou relaci. Další části návodu popisují běžný režim čtení.
+Tento režim žádá samostatně o delegovaná oprávnění `User.Read`, `Mail.Read`, `Mail.Send` a `Calendars.ReadWrite`. Oprávnění Microsoftu jsou širší než samotné testovací operace. Souhlas u Microsoftu může zůstat platný. Test nežádá offline přístup, předvyplní pouze adresu uloženého účtu a neukládá novou relaci ani nepoužívá uložený obnovovací token pro odesílání. Další části návodu popisují běžný režim čtení.
 
 Stavový řádek ukazuje přijetí jednotlivých požadavků. Doručení ověřte nezávisle podle společného identifikátoru zpráv a události. Otazník znamená nepotvrzený výsledek. Použijte Obnovit, které jen čte. Nové spuštění testu vytváří další položky. Čtečka převádí HTML v odděleném procesu AppContainer na nativní odstavce, nadpisy a tabulky. Při selhání převodu žádá Graph o prostý text. Úplná detekce skrytého obsahu B12–B15 zatím chybí.
 

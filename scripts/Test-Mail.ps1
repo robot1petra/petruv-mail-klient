@@ -11,7 +11,8 @@
 .NOTES
   Use 64-bit Windows PowerShell. Default mode starts only the offline self-test.
   For -Live, leave the signed-in client on its inbox. The test also starts a
-  second copy to verify automatic restore, and closes only that copy.
+  second copy to verify automatic restore and checks address prefill in a
+  separate test window. It never submits that form and closes only its own copies.
   Controls are located by automation ID. No screenshots, clipboard or keyboard input.
 #>
 [CmdletBinding(DefaultParameterSetName = 'SelfTest')]
@@ -230,6 +231,17 @@ try {
         }
         [void](Wait-PilotControl @('PilotMessage0', 'PilotEmpty'))
         Write-Host 'PASS  Live sign-in restored in a fresh process without interaction.'
+        $stage = 'closing the restore check'
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+        $app.Dispose()
+        $app = $null
+        $app = Start-CheckedPilot @('--lang', 'cs', '--test-delivery')
+        Assert-Startup 'PilotSignIn'
+        $field = Wait-PilotControl 'TestAddress'
+        $stage = 'checking saved address in the delivery form without submitting'
+        $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        if ($value.Current.Value -ine $expectedAccount) { throw 'Address not restored.' }
+        Write-Host 'PASS  Delivery address prefilled without submitting the form.'
     }
     $completed = $true
 } catch {

@@ -147,7 +147,30 @@ fn project(input: String, lang: Language, stage: &mut i32) -> Option<Vec<Block>>
         .encode_utf16()
         .collect();
     let sys = std::env::var("SystemRoot").ok()?;
-    let env: Vec<_> = format!("SystemRoot={sys}\0\0").encode_utf16().collect();
+    // Userenv needs both local and roaming profile paths to initialize an
+    // AppContainer process. Never copy the caller's full environment.
+    let mut env = Vec::new();
+    for key in [
+        "ALLUSERSPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "SystemDrive",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "windir",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            env.extend(key.encode_utf16());
+            env.push(b'=' as u16);
+            env.extend(value.encode_wide());
+            env.push(0);
+        }
+    }
+    env.push(0);
     let cwd: Vec<_> = format!("{sys}\\System32\0").encode_utf16().collect();
     let (child_in, mut writer) = pipe()?;
     let (reader, child_out) = pipe()?;

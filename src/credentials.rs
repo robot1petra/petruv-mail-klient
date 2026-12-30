@@ -24,7 +24,29 @@ fn decode(blob: &[u8]) -> Result<(String, Zeroizing<String>), Failure> {
     Ok((address.to_owned(), Zeroizing::new(refresh.to_owned())))
 }
 
+// The delivery form needs only the validated address, never the saved grant.
+pub fn saved_address(options: Options) -> Option<String> {
+    if !options.delivery || options.offline_test || options.fixture.is_some() {
+        return None;
+    }
+    read_record(options, |bytes| {
+        let address = std::str::from_utf8(bytes.split(|c| *c == b'\n').next().unwrap_or_default())
+            .map_err(|_| Failure::Storage)?;
+        valid_address(address)
+            .then(|| address.to_owned())
+            .ok_or(Failure::Storage)
+    })
+    .ok()
+    .flatten()
+}
+
 pub fn load(options: Options) -> Result<Option<(String, Zeroizing<String>)>, Failure> {
+    read_record(options, decode)
+}
+fn read_record<T>(
+    options: Options,
+    parse: impl FnOnce(&[u8]) -> Result<T, Failure>,
+) -> Result<Option<T>, Failure> {
     let key = target(options)?;
     let mut raw = ptr::null_mut();
     // SAFETY: key is NUL terminated, raw is an output pointer. Only read the
@@ -45,7 +67,7 @@ pub fn load(options: Options) -> Result<Option<(String, Zeroizing<String>)>, Fai
                 cred.CredentialBlob,
                 cred.CredentialBlobSize as usize,
             );
-            let value = decode(bytes);
+            let value = parse(bytes);
             bytes.zeroize();
             value.map(Some)
         };

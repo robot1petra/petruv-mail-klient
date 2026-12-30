@@ -130,6 +130,9 @@ impl Component for Client {
             session.dispatch(0, Action::Open(n + 3));
         }
         let mut connection = connected::Connection::default();
+        if options.delivery {
+            connection.address = crate::credentials::saved_address(*options).unwrap_or_default();
+        }
         if !options.delivery
             && options.fixture.is_none()
             && (!options.offline_test || options.session_test.is_some())
