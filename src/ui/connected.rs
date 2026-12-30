@@ -417,8 +417,8 @@ impl Client {
             let b = Border::new().content(
                 tool(icon, label, self.width >= 470.)
                     .automation_id(id)
-                    .tooltip(label)
-                    .on_click(cx.message(Command::Calendar(cal))),
+                    .on_click(cx.message(Command::Calendar(cal)))
+                    .tooltip(label),
             );
             tabs.push(
                 if self.calendar == cal {

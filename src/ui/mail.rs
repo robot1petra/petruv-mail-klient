@@ -312,7 +312,17 @@ impl Client {
                         l.pick("Formátovaná zpráva", "Formatted message")
                     } else {
                         l.pick("Prostý text", "Plain text")
-                    }),
+                    })
+                    .automation_id(
+                        if item.html.is_some()
+                            && self.connection.body_task.is_none()
+                            && self.connection.error.is_none()
+                        {
+                            "PilotBody"
+                        } else {
+                            "ReaderMode"
+                        },
+                    ),
                 ))
                 .into()
         } else {
@@ -437,7 +447,7 @@ impl Client {
             if read_only {
                 pieces.push(
                     Border::new()
-                        .automation_id("PilotBody")
+                        .automation_id("FormattedDocument")
                         .max_width(680.)
                         .corner_radius(8.)
                         .padding(Thickness::xy(18., 18.))
