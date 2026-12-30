@@ -1076,6 +1076,22 @@ mod tests {
     fn white_on_white_and_hidden_link_stay_out_of_body_and_quote() {
         for lang in [Cs, En] {
             let mut blocks = convert(include_str!("../fixtures/white-links.html"), lang);
+            fn targets(blocks: &[Block]) -> Vec<&str> {
+                blocks
+                    .iter()
+                    .filter_map(|block| {
+                        if let Block::Link(s) = block {
+                            Some(s.as_str())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect()
+            }
+            assert_eq!(
+                targets(&blocks),
+                ["https://docs.example/help", "https://target.example/check"]
+            );
             assert!(validate(&mut blocks));
             for value in [plain(&blocks), citation(&blocks)] {
                 for visible in ["VISIBLE-DARK", "TEST-LINK", "https://label.example"] {
@@ -1083,20 +1099,7 @@ mod tests {
                 }
                 assert!(!value.contains("PRIVATE-") && !value.contains("hidden.example"));
             }
-            let targets: Vec<_> = blocks
-                .iter()
-                .filter_map(|block| {
-                    if let Block::Link(s) = block {
-                        Some(s.as_str())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            assert_eq!(
-                targets,
-                ["https://docs.example/help", "https://target.example/check"]
-            );
+            assert_eq!(targets(&blocks), ["docs.example", "target.example"]);
             assert!(
                 matches!(blocks.last(),Some(Block::Inspection{entries,..}) if entries.len()==2 && entries[0].text=="PRIVATE-WHITE" && entries[1].text=="PRIVATE-LINK")
             );

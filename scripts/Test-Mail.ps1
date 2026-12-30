@@ -143,7 +143,7 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     $labels = $paragraphs -join ' '
     $targets = @(Get-PilotElements 'HtmlLinkTarget' | ForEach-Object { $_.Current.Name })
     if ($labels -notmatch 'VISIBLE-DARK' -or $labels -notmatch 'TEST-LINK' -or !$labels.Contains('https://label.example')) { throw 'Visible controls missing.' }
-    if ($targets.Count -ne 2 -or !$targets[0].EndsWith('https://docs.example/help') -or !$targets[1].EndsWith('https://target.example/check')) { throw 'Unexpected link targets.' }
+    if ($targets.Count -ne 2 -or !$targets[0].EndsWith(' docs.example') -or !$targets[1].EndsWith(' target.example')) { throw 'Unexpected link targets.' }
     Write-Host 'PASS  White-on-white text, concealed link, contrasting text and two visible link targets.'
     Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
     $script:stage = 'checking copyable multi-paragraph text'
