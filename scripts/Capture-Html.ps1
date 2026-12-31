@@ -325,6 +325,14 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 $box = $meta.BoundingRectangle
                 if ($meta.IsOffscreen -or $box.IsEmpty -or $box.Width -le 0 -or $box.Height -le 0 -or
                     !$box.IntersectsWith($rect) -or $meta.ProcessId -ne $app.Id) { continue }
+                if ($Number -eq 8 -and $box.Top -gt $rect.Top -and $box.Bottom -lt $rect.Bottom) {
+                    # Compare the feature heading to the final three paragraphs.
+                    foreach ($slot in 2,-3,-2,-1) {
+                        if ($meta.Name -eq $markers[$slot]) {
+                            $Case.footerXs["$slot"] = [Math]::Round(($box.Left-$rect.Left)/$scale,1)
+                        }
+                    }
+                }
                 if ($Number -eq 8 -and $meta.Name -match '^(25 GB|2 TB) ') {
                     $Case.planXs[$Matches[1]] = [Math]::Round(($box.Left-$rect.Left)/$scale,1)
                 }
@@ -392,6 +400,10 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             throw 'Missing link target or disabled control notices.'
         }
         if ($FullScroll -and $Number -eq 8) {
+            if ($Case.footerXs.Count -ne 4) { throw 'Missing visible footer or feature heading.' }
+            foreach ($slot in '-3','-2','-1') {
+                if ([Math]::Abs($Case.footerXs[$slot]-$Case.footerXs['2']) -gt 2) { throw 'Incorrect footer margin.' }
+            }
             if ($Size -ge 1024 -and $Case.rowOffsets.Count -ne 3) { throw 'Missing aligned price, action or monthly link.' }
             $dx = $Case.planXs['2 TB'] - $Case.planXs['25 GB']
             if ($Case.planXs.Count -ne 2 -or ($Size -eq 465 -and [Math]::Abs($dx) -gt 30) -or ($Size -ge 1024 -and $dx -lt 140)) {
@@ -427,7 +439,7 @@ try {
         if ($palette -eq 'auto') { $mode = if ($number -eq 7) { 'dark' } else { 'light' } }
         foreach ($size in $Width) {
             $case = [ordered]@{
-                language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}
+                language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}; footerXs = @{}
                 imageWarning = $false; findings = 0; attachmentVerified = $false
                 target = $false; form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false

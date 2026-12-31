@@ -80,6 +80,7 @@ pub enum Block {
         large: bool,
         emphasis: bool,
         small: bool,
+        footer_note: bool,
         secondary: bool,
         compact_heading: bool,
     },
@@ -277,6 +278,7 @@ impl Builder {
                 large: self.large,
                 emphasis: self.emphasis,
                 small: self.small,
+                footer_note: false,
                 secondary: self.secondary,
                 compact_heading: self.compact_heading,
             });
@@ -1077,6 +1079,9 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                     content,
                 })
                 .collect();
+            // A short legal paragraph followed by two small print lines is
+            // outside the offers. Do not inherit centering from a layout table.
+            normalize_footer(&mut result[*left..]);
             result.insert(
                 *left,
                 Block::Table {
@@ -1088,6 +1093,38 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
         }
     }
     result
+}
+
+fn normalize_footer(tail: &mut [Block]) {
+    let mut paragraphs = Vec::new();
+    for (i, b) in tail.iter().enumerate() {
+        match b {
+            Block::Paragraph {
+                small,
+                heading: false,
+                large: false,
+                quote: 0,
+                emphasis: false,
+                ..
+            } => paragraphs.push((i, *small)),
+            Block::Paragraph { .. } | Block::Table { .. } => return,
+            _ => {}
+        }
+    }
+    let [(note, false), (privacy, true), (address, true)] = paragraphs.as_slice() else {
+        return;
+    };
+    for i in [*note, *privacy, *address] {
+        if let Block::Paragraph {
+            centered,
+            footer_note,
+            ..
+        } = &mut tail[i]
+        {
+            *centered = false;
+            *footer_note = i == *note;
+        }
+    }
 }
 
 /// Only visible content for a quote. UI metadata, hidden sections and
@@ -1287,6 +1324,44 @@ mod tests {
         assert!(
             matches!(b.first(), Some(Block::Table{cols:2,rows:1,cells}) if matches!(cells[0].content.first(),Some(Block::Paragraph{emphasis:true,..})))
         );
+    }
+    #[test]
+    fn paired_offers_do_not_center_the_legal_footer() {
+        for lang in [Cs, En] {
+            let doc = document(PLAN_FIXTURE, lang);
+            let mut rows = doc
+                .iter()
+                .rev()
+                .filter(|b| matches!(b, Block::Paragraph { .. }));
+            for _ in 0..2 {
+                assert!(matches!(
+                    rows.next(),
+                    Some(Block::Paragraph {
+                        small: true,
+                        centered: false,
+                        footer_note: false,
+                        ..
+                    })
+                ));
+            }
+            assert!(matches!(
+                rows.next(),
+                Some(Block::Paragraph {
+                    small: false,
+                    centered: false,
+                    footer_note: true,
+                    ..
+                })
+            ));
+            assert!(citation(&doc).contains("Platí pro členy klubu."));
+            let mut ordinary = convert(
+                "<center><p>First</p><p>Second</p><p>Third</p></center>",
+                lang,
+            );
+            let unchanged = ordinary.clone();
+            normalize_footer(&mut ordinary);
+            assert_eq!(ordinary, unchanged);
+        }
     }
     #[test]
     fn compact_newsletter_preserves_deep_calls_to_action_and_footer() {
