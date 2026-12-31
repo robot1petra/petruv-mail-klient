@@ -1,5 +1,11 @@
 # Ověření na místních vzorech
 
+## Výběr a citace po rozboru skrytého textu (část T24)
+
+Spusťte ve Windows PowerShellu 5.1 `scripts\Test-Mail.ps1 -Exe .\dist\petr-mail.exe -Lang cs` a zopakujte s `-Lang en`. Bez `-Live` test porovná obsah pole pro kopírování před prvním otevřením rozboru a po jeho zavření. Čte i pole mimo viditelnou část dokumentu. U vzoru 5 musí rozbor obsahovat bílý text a skrytý odkaz. Výběr má zachovat viditelné potomky skrytých prvků a popisek odkazu, vynechat skryté úseky a cílové adresy.
+
+V každém ze tří nových oken test po rozboru otevře odpověď, odpověď všem nebo přeposlání. V místním konceptu oddělí první řádek s autorem a předmětem a porovná zbytek s výběrem po přidání předpony `> ` na každý řádek a sjednocení konců řádků. Test nic neodešle. Místní běh nepoužívá schránku Windows. Formáty ve schránce, data k odeslání a změny konceptu na serveru vyžadují samostatné ověření.
+
 ## Klávesnice v seznamu · issue #55
 
 V odemčené interaktivní relaci bez jiných běžících testů spusťte ve Windows PowerShellu 5.1 x64 `scripts\Test-ListKeys.ps1 -Exe .\dist\petr-mail.exe -Lang cs` a potom stejný příkaz s `-Lang en`. Skript otevře vlastní okno `--fixture 1` s umělými daty. Během měření nechte toto okno v popředí. Před každou klávesou kontroluje okno, PID a zaměřený prvek. Při ztrátě zaměření test zastaví. Skript se nepřipojuje k živému účtu a nezapisuje do schránky Windows.

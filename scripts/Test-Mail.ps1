@@ -1201,11 +1201,47 @@ public static class PilotTextPointer {
     Write-Host 'PASS  Plain text from context menu in the formatted body.'
 }
 
+function Get-FixtureSelection {
+    if ($Live -or !$owned -or (Get-PilotElements 'PilotLive')) { throw 'Synthetic window required.' }
+    $panel = (Get-PilotElements 'CopyPanel').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $panel.Expand()
+    try {
+        Start-Sleep -Milliseconds 500
+        $field = Get-PilotElements 'SafeSelection'
+        $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current
+        if (!$value.IsReadOnly -or $field.Current.ProcessId -ne $app.Id) { throw 'Wrong selection field.' }
+        return ($value.Value -replace '\r\n?',"`n")
+    } finally { $panel.Collapse() }
+}
+
+function Test-FixtureCitationSource {
+    $before = Get-FixtureSelection
+    $script:stage = 'checking visible content of fixture 5'
+    if ($before -match 'SKRYTO_|javascript:|(?:hidden|jiny-cil|mereni|obrazky|ramecek)\.example|[\u202a-\u202e]') { throw 'Unsafe selection.' }
+    foreach ($marker in 'START-CHECK','VISIBLE-INK','VISIBLE-LAYER','END-CHECK','VISIBLE-DARK','https://portal.example','Konec') {
+        if (!$before.Contains($marker)) { throw 'Visible content missing.' }
+    }
+    $panel = (Get-PilotElements 'InspectionPanel').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $panel.Expand()
+    Start-Sleep -Milliseconds 600
+    $script:stage = 'checking white text and hidden link in fixture 5'
+    $details = @(Get-PilotElements 'InspectionFinding' | ForEach-Object {
+        $_.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+    }) -join ' '
+    if (!$details.Contains('SKRYTO_WHITE') -or !$details.Contains('SKRYTO_LINK')) { throw 'Missing findings.' }
+    $panel.Collapse()
+    $after = Get-FixtureSelection
+    $script:stage = 'comparing fixture 5 selection before and after inspection'
+    if (!$before.Equals($after,[StringComparison]::Ordinal)) { throw 'Changed selection.' }
+    return (($before.Split("`n") | ForEach-Object { "> $_" }) -join "`n")
+}
+
 function Assert-WhiteLinks([switch] $LocalSample) {
     $panel = Wait-PilotControl 'InspectionPanel'
     $script:stage = 'checking separate hidden text findings'
     $disclosure = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-    if ($LocalSample -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    if ($LocalSample) {
+        if ($Live -or !$owned) { throw 'Synthetic window required.' }
         $earlyPanel = (Get-PilotElements 'CopyPanel').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
         $earlyPanel.Expand()
         Start-Sleep -Milliseconds 500
@@ -1253,8 +1289,9 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     $selection = $selectionField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
     if (!$selection.IsReadOnly -or $selection.Value -match 'PRIVATE-' -or $selection.Value -match 'hidden\.example|target\.example|docs\.example' -or $selection.Value -notmatch 'VISIBLE-DARK' -or $selection.Value -notmatch 'TEST-LINK' -or ($LocalSample -and $selection.Value -notmatch 'Pilot') -or $selection.Value -notmatch 'KONEC-HTML') { throw 'Unexpected selection text.' }
     if ($LocalSample -and $selection.Value -notmatch '> QUOTE-A[\r\n]+> QUOTE-B[\r\n]+Plan \| Count[\r\n]+June \| 12') { throw 'Lost quote or table structure.' }
-    if ($LocalSample -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
-        if ($before -cne $selection.Value) { throw 'Inspection changed the selection.' }
+    if ($LocalSample) {
+        if (!$before.Equals($selection.Value,[StringComparison]::Ordinal)) { throw 'Inspection changed the selection.' }
+        Write-Host 'PASS  Identical full selection before and after inspection.'
         Assert-HostedClipboard $selectionField $selection.Value 'after inspection'
     }
     $expandCopy.Collapse()
@@ -1752,8 +1789,8 @@ try {
             $stage = 'checking synthetic attachment metadata'
             if (!$fileLabel.Current.Name.EndsWith('Program porady.pdf') -or !$fileSize.Current.Name.EndsWith(".pdf $([char]0x00b7) 184000 B") -or (Get-PilotElements 'AttachmentWarning')) { throw 'Bad attachment metadata.' }
             Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
-            Assert-FormattedSelection
             Assert-WhiteLinks -LocalSample
+            Assert-FormattedSelection
             if (@(Get-PilotElements 'BodyReview').Count -ne 2) { throw 'Expected two standalone links.' }
             Assert-BodyReview 'TEST-LINK' 'https://docs.example/help'
             Assert-BodyReview 'https://label.example' 'https://target.example/check'
@@ -2007,6 +2044,7 @@ try {
             $app = $null
             $app = Start-CheckedPilot @('--fixture','5','--width','1024','--lang',$Lang)
             [void](Wait-PilotControl 'HtmlReady')
+            $expectedBody = Test-FixtureCitationSource
             $stage = "opening synthetic $actionId"
             $button = Get-PilotElements $actionId
             if ($null -eq $button -or (Get-PilotElements 'PilotLive')) { throw 'Unexpected mode.' }
@@ -2023,7 +2061,11 @@ try {
             $quote = (Get-PilotElements 'DraftCitation').Current.Name
             if (!$quote.Contains('Konec') -or !$quote.Contains('https://portal.example') -or
                 $quote -match 'SKRYTO_|jiny-cil|javascript:|mereni\.example') { throw 'Unsafe quote.' }
+            $stage = "comparing every quoted line after inspection for $actionId"
+            $parts = ($quote -replace '\r\n?',"`n") -split "`n",2
+            if ($parts.Count -ne 2 -or !$expectedBody.Equals($parts[1],[StringComparison]::Ordinal)) { throw 'Quote differs.' }
             Write-Host "PASS  Synthetic $actionId has visible text and the expected recipient set."
+            Write-Host "PASS  $actionId matches every visible line before and after inspection."
         }
         $stage = 'opening narrow synthetic reply test'
         if ($Live -or !$owned -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
