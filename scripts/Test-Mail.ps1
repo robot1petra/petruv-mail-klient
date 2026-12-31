@@ -412,6 +412,31 @@ function Assert-HostedClipboard($Field, [string] $Expected, [string] $Phase) {
     }
 }
 
+function Show-ReaderControl([string] $Id) {
+    $script:stage = "locating $Id in the reader"
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $element = Get-PilotElements $Id
+        $body = Get-PilotElements 'HtmlBody'
+        if ($element -and $body) { break }
+        Start-Sleep -Milliseconds 150
+    } while ($timer.Elapsed.TotalSeconds -lt 10)
+    if (!$body -or !$element) { throw 'Reader control missing.' }
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    foreach ($percent in -1,100,90,80,70,60,50,40,30,20,10,0) {
+        if ($percent -ge 0 -and $scroll.Current.VerticallyScrollable) {
+            $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$percent)
+            Start-Sleep -Milliseconds 350
+        }
+        $element = Get-PilotElements $Id
+        $r = $element.Current.BoundingRectangle
+        $view = $body.Current.BoundingRectangle
+        if (!$element.Current.IsOffscreen -and !$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0 -and
+            $r.Top -ge $view.Top -and $r.Bottom -le $view.Bottom) { return }
+    }
+    throw 'Reader control never became visible.'
+}
+
 function Assert-WhiteLinks([switch] $LocalSample) {
     $panel = Wait-PilotControl 'InspectionPanel'
     $script:stage = 'checking separate hidden text findings'
@@ -614,6 +639,7 @@ try {
             Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
             Assert-WhiteLinks -LocalSample
             foreach ($n in 0,1) {
+                Show-ReaderControl "ReviewLink$n"
                 Invoke-PilotButton "ReviewLink$n"
                 [void](Wait-PilotControl 'ReviewOffline')
                 $stage = 'checking isolated address review and cancellation'
@@ -625,7 +651,8 @@ try {
                     !$domain.EndsWith(@(' docs.example',' target.example')[$n]) -or
                     (Get-PilotElements 'ConfirmLink')) { throw 'Incorrect review or external action available.' }
                 Invoke-PilotButton 'CancelLink'
-                [void](Wait-PilotControl 'ReviewLink0' -Absent 'ReviewAddress')
+                [void](Wait-PilotControl 'PilotBody' -Absent 'ReviewAddress')
+                Write-Host "PASS  Reviewed and cancelled synthetic link $n."
             }
             if (Get-PilotElements 'ReviewLink2') { throw 'Unexpected hidden link.' }
             Write-Host 'PASS  Two exact labels, HTTPS addresses and hosts reviewed and cancelled offline.'
