@@ -90,14 +90,19 @@ pub(super) fn explain(error: Failure, l: Language) -> &'static str {
             "Could not access saved sign-in in Windows Credential Manager. Try signing in just once.",
         ),
         Address => l.pick(
-            "Zadejte testovací adresu @outlook.com.",
-            "Enter the test @outlook.com address.",
+            "Zadejte platnou e-mailovou adresu nebo přihlašovací jméno Microsoft 365.",
+            "Enter a valid email address or Microsoft 365 sign-in name.",
         ),
         Read(GraphError::WrongAccount) => l.pick(
-            "Jiný účet. Vyberte zadanou primární adresu. Pošta se nenačetla.",
-            "Account mismatch. Select the specified primary address. No mail was loaded.",
+            "Jiný účet. Vyberte účet odpovídající zadané adrese. Pošta se nenačetla.",
+            "Account mismatch. Select the account matching the address. No mail was loaded.",
         ),
         Login(AuthError::Cancelled) => l.pick("Přihlášení bylo zrušeno.", "Sign-in cancelled."),
+        Login(AuthError::AdminApproval) => l.pick("Je potřeba schválení IT. Obraťte se na správce organizace.", "IT approval is required. Contact your organization’s administrator."),
+        Login(AuthError::DeviceCompliance) => l.pick("Zařízení nesplňuje požadavky organizace. Obraťte se na IT.", "This device does not meet your organization’s requirements. Contact IT."),
+        Login(AuthError::OrganizationPolicy) => l.pick("Přístup blokují zásady organizace. Obraťte se na IT.", "Your organization’s policy blocks access. Contact IT."),
+        Login(AuthError::Reauthenticate) => l.pick("Přihlaste se znovu a dokončete ověření.", "Sign in again and complete verification."),
+        Read(GraphError::MailboxUnavailable) => l.pick("Schránka není dostupná. Ověřte s IT přístup k Exchange Online.", "Mailbox unavailable. Check your Exchange Online access with IT."),
         Login(AuthError::Timeout) => l.pick(
             "Čas vypršel. Zkuste to znovu.",
             "Sign-in timed out. Try again.",
@@ -409,7 +414,13 @@ impl Client {
             }
             Connect(remember) if link.account.is_none() => {
                 let address = link.address.trim().to_owned();
-                if !options.offline_test && !crate::connection::valid_address(&address) {
+                if !options.offline_test
+                    && !(if options.delivery {
+                        crate::connection::valid_delivery_address(&address)
+                    } else {
+                        crate::connection::valid_address(&address)
+                    })
+                {
                     link.error = Some(Failure::Address);
                     return;
                 }
@@ -577,8 +588,8 @@ impl Client {
                 l.pick("Načítám…", "Loading…")
             } else {
                 l.pick(
-                    "Dokončete přihlášení v prohlížeči. Čekám na návrat a načtení dat…",
-                    "Finish sign-in in your browser. Waiting for sign-in and data…",
+                    "Dokončete přihlášení v prohlížeči. Pokud žádá o schválení správcem, obraťte se na IT.",
+                    "Finish sign-in in your browser. If admin approval is required, contact your IT team.",
                 )
             };
             items.push(text(status).automation_id("PilotBusy").into());
@@ -593,16 +604,24 @@ impl Client {
                     )).into());
                 } else {
                     items.push(text(l.pick(
-                    "Pouze pro čtení · Zadejte primární adresu testovací schránky Outlook.com. Heslo zadávejte jen na stránce Microsoftu.",
-                    "Read only · Enter the primary test Outlook.com address. Enter your password only on Microsoft's site.",
+                    "Pouze pro čtení · Zadejte adresu Outlook.com nebo adresu či přihlašovací jméno pracovního nebo školního účtu Microsoft 365. Heslo zadávejte jen na stránce Microsoftu.",
+                    "Read only · Enter your Outlook.com address or your Microsoft 365 work or school email or sign-in name. Enter your password only on Microsoft's site.",
                 )).into());
                 }
-                let name = l.pick("Testovací e-mail", "Test email");
+                let name = if delivery {
+                    l.pick("Testovací e-mail", "Test email")
+                } else {
+                    l.pick("E-mail nebo přihlašovací jméno", "Email or sign-in name")
+                };
                 items.push(
                     TextBox::new()
                         .automation_id("TestAddress")
                         .automation_name(name)
-                        .placeholder_text("…@outlook.com")
+                        .placeholder_text(if delivery {
+                            "…@outlook.com"
+                        } else {
+                            l.pick("jmeno@firma.example", "name@company.example")
+                        })
                         .text(&self.connection.address)
                         .on_text_changed(cx.callback(|s: Rc<str>| {
                             Command::Network(Request::Address(s.to_string()))
@@ -626,7 +645,15 @@ impl Client {
                 }
             };
             if let Some(error) = self.connection.error {
-                items.push(text(explain(error, l)).automation_id("PilotError").into());
+                let message = if delivery && matches!(error, Failure::Address) {
+                    l.pick(
+                        "Pro test odeslání použijte primární adresu @outlook.com.",
+                        "Use the primary @outlook.com address for the delivery test.",
+                    )
+                } else {
+                    explain(error, l)
+                };
+                items.push(text(message).automation_id("PilotError").into());
             }
             items.push(
                 Button::new()

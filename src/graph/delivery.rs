@@ -57,8 +57,8 @@ pub(crate) fn send(token: &str, expected: &str) -> Result<Report, GraphError> {
         None,
         64 * 1024,
     )?;
-    let own = profile.verify(expected)?;
-    if !crate::connection::valid_address(&own) {
+    let own = profile.verify(super::Identity::Primary(expected, None))?;
+    if !crate::connection::valid_delivery_address(&own) {
         return Err(GraphError::WrongAccount);
     }
     let now = Local::now();

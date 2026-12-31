@@ -27,6 +27,10 @@ pub enum AuthError {
     InvalidClientId,
     Browser,
     Cancelled,
+    AdminApproval,
+    DeviceCompliance,
+    OrganizationPolicy,
+    Reauthenticate,
     Timeout,
     Network,
     Rejected,
@@ -216,6 +220,12 @@ fn checked_token(
                 if remember && name.eq_ignore_ascii_case("offline_access") {
                     return false;
                 }
+                if ["openid", "profile", "email"]
+                    .iter()
+                    .any(|id| scope.as_str().eq_ignore_ascii_case(id))
+                {
+                    return false;
+                }
                 !allowed
                     .split_whitespace()
                     .any(|allowed| name.eq_ignore_ascii_case(allowed))
@@ -339,15 +349,29 @@ fn parse_callback(request: &str, host: &str, expected: &CsrfToken) -> Callback {
     let mut state = None;
     let mut code = None;
     let mut error = None;
+    let mut hint = None;
     for (name, value) in form_urlencoded::parse(query.as_bytes()) {
         match name.as_ref() {
             "state" if state.is_none() => state = Some(CsrfToken::new(value.into_owned())),
             "code" if code.is_none() => code = Some(value),
             "error" if error.is_none() => error = Some(value),
+            "error_description" => {
+                if hint.is_some() {
+                    return None;
+                }
+                // This optional prefix only selects a local error message.
+                // It never changes authentication or authorizes a retry.
+                hint = Some(match value.split_once(':').map(|(code, _)| code) {
+                    Some("AADSTS90094" | "AADSTS90095") => Some(AuthError::AdminApproval),
+                    Some("AADSTS53000" | "AADSTS53001") => Some(AuthError::DeviceCompliance),
+                    Some("AADSTS53002" | "AADSTS53003") => Some(AuthError::OrganizationPolicy),
+                    _ => None,
+                });
+            }
             "code" | "state" | "error" | "access_token" | "id_token" | "refresh_token" => {
                 return None;
             }
-            _ => {} // Ignore optional provider metadata, including error descriptions.
+            _ => {} // Ignore other optional provider metadata.
         }
     }
     if &state? != expected {
@@ -356,6 +380,10 @@ fn parse_callback(request: &str, host: &str, expected: &CsrfToken) -> Callback {
     match (code, error.as_deref()) {
         (Some(code), None) if !code.is_empty() && code.bytes().all(|b| b.is_ascii_graphic()) => {
             Some(Ok(AuthorizationCode::new(code.into_owned())))
+        }
+        (None, Some(_)) if hint.flatten().is_some() => Some(Err(hint.flatten()?)),
+        (None, Some("login_required" | "interaction_required")) => {
+            Some(Err(AuthError::Reauthenticate))
         }
         (None, Some("access_denied")) => Some(Err(AuthError::Cancelled)),
         (None, Some(_)) => Some(Err(AuthError::Rejected)),
@@ -416,6 +444,30 @@ mod tests {
     }
 
     #[test]
+    fn managed_sign_in_only_reports_local_error_categories() {
+        for (number, expected) in [
+            ("90094", AuthError::AdminApproval),
+            ("90095", AuthError::AdminApproval),
+            ("53000", AuthError::DeviceCompliance),
+            ("53001", AuthError::DeviceCompliance),
+            ("53002", AuthError::OrganizationPolicy),
+            ("53003", AuthError::OrganizationPolicy),
+            ("530035", AuthError::Rejected),
+        ] {
+            let query = format!(
+                "state=one&error=invalid_request&error_description=AADSTS{number}%3A+ignored"
+            );
+            assert_eq!(callback(&query).unwrap().err(), Some(expected));
+            assert!(callback(&query.replace("state=one", "state=other")).is_none());
+            assert!(callback(&format!("{query}&code=abc")).is_none());
+        }
+        assert_eq!(
+            callback("state=one&error=login_required").unwrap().err(),
+            Some(AuthError::Reauthenticate)
+        );
+    }
+
+    #[test]
     fn only_unambiguous_callbacks_can_complete_the_flow() {
         for query in [
             "code=x",
@@ -470,6 +522,32 @@ mod tests {
             wait_for_code(listener, &state, Instant::now()),
             Err(AuthError::Timeout)
         ));
+    }
+
+    #[test]
+    fn identity_scopes_do_not_authorize_additional_graph_access() {
+        let mut response = BasicTokenResponse::new(
+            AccessToken::new("fixture".into()),
+            BasicTokenType::Bearer,
+            EmptyExtraTokenFields {},
+        );
+        let mut scopes: Vec<_> = "User.Read Mail.Read Calendars.Read openid profile email"
+            .split_whitespace()
+            .map(|s| Scope::new(s.to_owned()))
+            .collect();
+        response.set_scopes(Some(scopes.clone()));
+        assert!(read_only_token(response.clone(), false).is_ok());
+        for extra in [
+            "Mail.ReadWrite",
+            "Mail.Send",
+            "Files.Read",
+            "Calendars.ReadWrite",
+        ] {
+            scopes.push(Scope::new(extra.into()));
+            response.set_scopes(Some(scopes.clone()));
+            assert!(read_only_token(response.clone(), false).is_err());
+            scopes.pop();
+        }
     }
 
     #[test]

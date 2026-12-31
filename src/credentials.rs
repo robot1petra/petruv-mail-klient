@@ -1,5 +1,5 @@
 //! A single generic credential, local to this Windows user and computer.
-use crate::connection::{Failure, valid_address};
+use crate::connection::{Failure, valid_address, valid_delivery_address};
 use crate::options::Options;
 use std::ptr;
 use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
@@ -19,13 +19,26 @@ fn target(options: Options) -> Result<Vec<u16>, Failure> {
     Ok(name.encode_utf16().collect())
 }
 
-fn decode(blob: &[u8]) -> Result<(String, Zeroizing<String>), Failure> {
-    let (address, refresh) = std::str::from_utf8(blob)
+type Record = (String, Option<String>, Zeroizing<String>);
+fn decode(blob: &[u8]) -> Result<Record, Failure> {
+    let (address, fields) = std::str::from_utf8(blob)
         .ok()
         .and_then(|s| s.split_once('\n'))
-        .filter(|(a, r)| valid_address(a) && !r.is_empty() && !r.contains(char::is_whitespace))
+        .filter(|(a, _)| valid_address(a))
         .ok_or(Failure::Storage)?;
-    Ok((address.to_owned(), Zeroizing::new(refresh.to_owned())))
+    let (id, refresh) = match fields.split_once('\n') {
+        Some((tag, token)) => {
+            let id = tag.strip_prefix("v2:").ok_or(Failure::Storage)?;
+            crate::graph::validate_id(id).map_err(|_| Failure::Storage)?;
+            (Some(id.to_owned()), token)
+        }
+        None if valid_delivery_address(address) && !fields.starts_with("v2:") => (None, fields),
+        _ => return Err(Failure::Storage),
+    };
+    if refresh.is_empty() || refresh.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(Failure::Storage);
+    }
+    Ok((address.to_owned(), id, Zeroizing::new(refresh.to_owned())))
 }
 
 // The delivery form needs only the validated address, never the saved grant.
@@ -36,7 +49,7 @@ pub fn saved_address(options: Options) -> Option<String> {
     read_record(options, |bytes| {
         let address = std::str::from_utf8(bytes.split(|c| *c == b'\n').next().unwrap_or_default())
             .map_err(|_| Failure::Storage)?;
-        valid_address(address)
+        valid_delivery_address(address)
             .then(|| address.to_owned())
             .ok_or(Failure::Storage)
     })
@@ -44,7 +57,7 @@ pub fn saved_address(options: Options) -> Option<String> {
     .flatten()
 }
 
-pub fn load(options: Options) -> Result<Option<(String, Zeroizing<String>)>, Failure> {
+pub fn load(options: Options) -> Result<Option<Record>, Failure> {
     read_record(options, decode)
 }
 fn read_record<T>(
@@ -80,48 +93,77 @@ fn read_record<T>(
     }
 }
 
-pub fn save(options: Options, address: &str, refresh: &str) -> Result<(), Failure> {
+pub fn save(options: Options, address: &str, id: &str, refresh: &str) -> Result<(), Failure> {
     let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
-    write_record(options, address, refresh)
+    write_record(options, address, id, refresh)
 }
 pub fn rotate(
     options: Options,
     address: &str,
+    id: &str,
     previous: &str,
     next: Option<&str>,
 ) -> Result<(), Failure> {
     let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
-    check_rotation(load(options)?, address, previous)?;
-    if let Some(value) = next {
-        write_record(options, address, value)?;
+    let legacy = check_rotation(load(options)?, address, id, previous)?;
+    if next.is_some() || legacy {
+        write_record(options, address, id, next.unwrap_or(previous))?;
     }
     Ok(())
 }
 fn check_rotation(
-    record: Option<(String, Zeroizing<String>)>,
+    record: Option<Record>,
     address: &str,
+    id: &str,
     previous: &str,
-) -> Result<(), Failure> {
-    let (owner, saved) = record.ok_or(Failure::Storage)?;
-    if !owner.eq_ignore_ascii_case(address) || saved.as_str() != previous {
+) -> Result<bool, Failure> {
+    let (owner, pinned, saved) = record.ok_or(Failure::Storage)?;
+    if !owner.eq_ignore_ascii_case(address)
+        || pinned.as_deref().is_some_and(|p| p != id)
+        || saved.as_str() != previous
+    {
         return Err(Failure::Storage);
     }
-    Ok(())
+    Ok(pinned.is_none())
 }
 #[test]
 fn rotation_cannot_recreate_forgotten_or_replaced_record() {
-    let record = || Some(("test@outlook.com".into(), Zeroizing::new("old".into())));
-    assert!(check_rotation(None, "test@outlook.com", "old").is_err());
-    assert!(check_rotation(record(), "other@outlook.com", "old").is_err());
-    assert!(check_rotation(record(), "test@outlook.com", "different").is_err());
-    assert!(check_rotation(record(), "Test@outlook.com", "old").is_ok());
+    let record = || {
+        Some((
+            "test@outlook.com".into(),
+            Some("id".into()),
+            Zeroizing::new("old".into()),
+        ))
+    };
+    assert!(check_rotation(None, "test@outlook.com", "id", "old").is_err());
+    assert!(check_rotation(record(), "other@outlook.com", "id", "old").is_err());
+    assert!(check_rotation(record(), "test@outlook.com", "id", "different").is_err());
+    assert!(check_rotation(record(), "test@outlook.com", "other", "old").is_err());
+    assert_eq!(
+        check_rotation(record(), "Test@outlook.com", "id", "old"),
+        Ok(false)
+    );
+    assert_eq!(
+        check_rotation(
+            decode(b"test@outlook.com\nold").ok(),
+            "test@outlook.com",
+            "id",
+            "old"
+        ),
+        Ok(true)
+    );
 }
-fn write_record(options: Options, address: &str, refresh: &str) -> Result<(), Failure> {
-    let mut key = target(options)?;
-    let mut bytes = Zeroizing::new(format!("{address}\n{refresh}").into_bytes());
+fn encode(address: &str, id: &str, refresh: &str) -> Result<Zeroizing<Vec<u8>>, Failure> {
+    let bytes = Zeroizing::new(format!("{address}\nv2:{id}\n{refresh}").into_bytes());
     if bytes.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
         return Err(Failure::Storage);
     }
+    decode(&bytes)?;
+    Ok(bytes)
+}
+fn write_record(options: Options, address: &str, id: &str, refresh: &str) -> Result<(), Failure> {
+    let mut key = target(options)?;
+    let mut bytes = encode(address, id, refresh)?;
     let cred = CREDENTIALW {
         Type: CRED_TYPE_GENERIC,
         TargetName: key.as_mut_ptr(),
@@ -154,6 +196,10 @@ pub fn forget(options: Options) -> Result<(), Failure> {
 fn validate_saved_record_without_accessing_the_windows_vault() {
     assert!(decode(b"sample@outlook.com\nfixture").is_ok());
     assert!(decode(b"sample@example.test\nfixture").is_err());
+    assert!(decode(b"sample@example.test\nv2:abc\nfixture").is_ok());
+    assert!(decode(b"sample@example.test\nv2:\nfixture").is_err());
+    assert!(decode(b"sample@outlook.com\nv2:abc").is_err());
+    assert!(encode("sample@example.test", "abc", &"x".repeat(2560)).is_err());
     assert!(decode(b"sample@outlook.com\n").is_err());
     assert!(decode(b"sample@outlook.com\nfixture\nextra").is_err());
     assert!(decode(&[0xff]).is_err());
