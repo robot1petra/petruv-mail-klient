@@ -496,6 +496,14 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $next)
             $page++
         } while ($true)
+        if ($FullScroll -and $Number -eq 12) {
+            foreach ($index in 0,1) {
+                $review = Get-Sentinel $body "ReviewLink$index" $app.Id
+                if (!$review -or !$review.Current.Name.EndsWith($markers[2*$index],[StringComparison]::Ordinal)) {
+                    throw 'Missing or misplaced image description in link review.'
+                }
+            }
+        }
         if ($FullScroll -and $Number -eq 9 -and !($Case.target -and $Case.mismatch -and $Case.asciiHost -and $Case.unicodeHost -and $Case.domainWeights.Count -eq 2 -and $Case.form -and $Case.button)) {
             throw 'Missing link target or disabled control notices.'
         }
