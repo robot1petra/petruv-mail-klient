@@ -671,11 +671,19 @@ function Assert-FormattedSelection {
     $script:stage = 'reading the native range spanning two paragraphs'
     $tp = [System.Windows.Automation.TextPattern]
     $pattern = $element.GetCurrentPattern($tp::Pattern)
-    $start = $pattern.DocumentRange.FindText('HTML',$false,$false)
-    $end = $pattern.DocumentRange.FindText('END-PASSAGE',$false,$false)
+    $script:stage = 'locating formatted markers'
+    $start = $pattern.DocumentRange.Clone()
     $ep = [System.Windows.Automation.Text.TextPatternRangeEndpoint]
-    $start.MoveEndpointByRange($ep::End,$end,$ep::End)
+    $unit = [System.Windows.Automation.Text.TextUnit]::Character
+    $raw = $start.GetText(-1)
+    $offset = $raw.IndexOf('HTML',[StringComparison]::Ordinal)
+    if ($offset -lt 1 -or !$raw.Contains('END-PASSAGE')) {throw 'No markers.'}
+    $script:stage = 'selecting the first bold run through the second paragraph'
+    [void]$start.MoveEndpointByUnit($ep::Start,$unit,$offset)
+    if ($raw.EndsWith("`r`n")) { [void]$start.MoveEndpointByUnit($ep::End,$unit,-1) }
     $expected = $start.GetText(-1)
+    $script:stage = 'validating the native line break'
+
     if ($expected -notmatch '^HTML .+test\.[\r\n\u2029]+SECOND-PARAGRAPH .+ END-PASSAGE$' -or
         $expected -match 'PRIVATE-|https:|QUOTE-A') { throw 'Wrong paragraph boundary.' }
     $script:stage = 'selecting across formatted paragraphs'
@@ -744,6 +752,7 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     $selectionField = Get-PilotElements 'SafeSelection'
     $selection = $selectionField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
     if (!$selection.IsReadOnly -or $selection.Value -match 'PRIVATE-' -or $selection.Value -match 'hidden\.example|target\.example|docs\.example' -or $selection.Value -notmatch 'VISIBLE-DARK' -or $selection.Value -notmatch 'TEST-LINK' -or ($LocalSample -and $selection.Value -notmatch 'Pilot') -or $selection.Value -notmatch 'KONEC-HTML') { throw 'Unexpected selection text.' }
+    if ($LocalSample -and $selection.Value -notmatch '> QUOTE-A[\r\n]+> QUOTE-B[\r\n]+Plan \| Count[\r\n]+June \| 12') { throw 'Lost quote or table structure.' }
     if ($LocalSample -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
         if ($before -cne $selection.Value) { throw 'Inspection changed the selection.' }
         Assert-HostedClipboard $selectionField $selection.Value 'after inspection'
@@ -907,6 +916,7 @@ try {
             $stage = 'checking synthetic attachment metadata'
             if (!$fileLabel.Current.Name.EndsWith('Program porady.pdf') -or !$fileSize.Current.Name.EndsWith(".pdf $([char]0x00b7) 184000 B") -or (Get-PilotElements 'AttachmentWarning')) { throw 'Bad attachment metadata.' }
             Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
+            Assert-FormattedSelection
             Assert-WhiteLinks -LocalSample
             if (@(Get-PilotElements 'BodyReview').Count -ne 2) { throw 'Expected two standalone links.' }
             Assert-BodyReview 'TEST-LINK' 'https://docs.example/help'
