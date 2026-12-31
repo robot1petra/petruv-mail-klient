@@ -69,6 +69,26 @@ pub struct Cell {
     pub content: Vec<Block>,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub target: String,
+    pub label: String,
+    // Only the parent process can mint reviewable destinations.
+    #[serde(skip)]
+    pub reviews: Vec<Review>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Review {
+    pub label: String,
+    pub address: String,
+}
+impl std::fmt::Debug for Review {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Review([redacted])")
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Block {
     Inspection {
         entries: Vec<crate::inspection::Finding>,
@@ -91,7 +111,7 @@ pub enum Block {
         cols: usize,
         cells: Vec<Cell>,
     },
-    Link(String),
+    Link(Link),
     Placeholder {
         label: String,
         image: bool,
@@ -123,13 +143,14 @@ struct Joins {
     confirmed: std::cell::RefCell<std::collections::HashSet<usize>>,
 }
 struct Builder {
+    link_label: Option<String>,
     joins: std::rc::Rc<Joins>,
     pending_joins: Vec<(usize, usize)>,
     boundary: usize,
     suppression: std::rc::Rc<std::collections::HashSet<usize>>,
     l: Language,
     blocks: Vec<Block>,
-    pending_links: Vec<String>,
+    pending_links: Vec<Link>,
     runs: Vec<Run>,
     quote: usize,
     heading: bool,
@@ -182,6 +203,7 @@ impl Builder {
             suppression: Default::default(),
             blocks: vec![],
             pending_links: vec![],
+            link_label: None,
             runs: vec![],
             quote: 0,
             heading: false,
@@ -314,6 +336,11 @@ impl Builder {
         }
         if value.is_empty() || (!s.pre && value.trim().is_empty()) {
             return;
+        }
+        if let Some(label) = &mut self.link_label
+            && label.len() < 1024
+        {
+            label.extend(value.chars().take(256));
         }
         self.quote = s.quote;
         self.heading = s.heading;
@@ -536,12 +563,16 @@ impl Builder {
             }
             "a" => {
                 self.finish_joins();
+                let previous = self.link_label.replace(String::new());
                 self.children(el, s);
                 self.finish_joins();
+                let label = std::mem::replace(&mut self.link_label, previous).unwrap_or_default();
+                let label = visible_text(label.trim());
                 if let Some(href) = el.attr("href") {
-                    let target = visible_text(href.trim());
-                    if target.starts_with("https://")
-                        || target.starts_with("http://")
+                    let target = href.trim();
+                    let scheme = target.split_once("://").map(|(s, _)| s).unwrap_or_default();
+                    if scheme.eq_ignore_ascii_case("https")
+                        || scheme.eq_ignore_ascii_case("http")
                         || target.starts_with("mailto:")
                     {
                         if self.runs.len() == 1 && self.runs[0].text == target {
@@ -549,7 +580,11 @@ impl Builder {
                             self.runs.clear();
                             self.boundary = 0;
                         }
-                        self.pending_links.push(target);
+                        self.pending_links.push(Link {
+                            target: target.to_owned(),
+                            label,
+                            reviews: Vec::new(),
+                        });
                     } else {
                         self.note(l.pick("Odkaz zablokován", "Link blocked"), &alt, None);
                     }
@@ -769,7 +804,7 @@ pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
     b.blocks
 }
 /// Recheck even successfully decoded IPC. Keep the fixture-only image action
-/// and raw tracking URLs out of the live reader.
+/// and raw tracking URLs out of plain text, previews and citations.
 #[cfg(any(windows, test))]
 pub(crate) fn validate(blocks: &mut [Block]) -> bool {
     fn check(blocks: &mut [Block], depth: usize, remaining: &mut usize) -> bool {
@@ -829,8 +864,16 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                     *label = visible_text(label);
                     *logo = false;
                 }
-                Block::Link(target) => {
-                    *target = url::Url::parse(target)
+                Block::Link(link) => {
+                    link.reviews.clear();
+                    if link.label.len() > 16384 {
+                        return false;
+                    }
+                    let label = visible_text(&std::mem::take(&mut link.label));
+                    if let Some(address) = domains::https(&link.target) {
+                        link.reviews.push(Review { label, address });
+                    }
+                    link.target = url::Url::parse(&link.target)
                         .ok()
                         .filter(|url| {
                             matches!(url.scheme(), "http" | "https")
@@ -926,7 +969,7 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
         return blocks;
     }
     let mut result: Vec<Block> = Vec::new();
-    let mut hosts = std::collections::HashSet::new();
+    let mut hosts = std::collections::HashMap::<String, usize>::new();
     let image = l.pick("Externí obrázek zablokován", "External image blocked");
     let hidden = l.pick("Skrytý obsah", "Hidden content");
     let mut align = true;
@@ -951,7 +994,12 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                     *emphasis = true;
                     *centered = align;
                 }
-                if hosts.insert(host.clone()) {
+                if let Some(&index) = hosts.get(&host.target) {
+                    if let Block::Link(existing) = &mut result[index] {
+                        existing.reviews.extend(host.reviews);
+                    }
+                } else {
+                    hosts.insert(host.target.clone(), result.len());
                     result.push(Block::Link(host))
                 }
             }
@@ -1195,7 +1243,7 @@ pub fn plain(blocks: &[Block]) -> String {
                 .map(|c| plain(&c.content))
                 .collect::<Vec<_>>()
                 .join(" | "),
-            Block::Link(target) => target.clone(),
+            Block::Link(target) => visible_text(&target.target),
             Block::Placeholder { label, .. } => format!("[{label}]"),
             Block::Rule => "—".into(),
             Block::Inspection { .. } => String::new(),
@@ -1669,7 +1717,7 @@ mod tests {
                     .iter()
                     .filter_map(|block| {
                         if let Block::Link(s) = block {
-                            Some(s.as_str())
+                            Some(s.target.as_str())
                         } else {
                             None
                         }

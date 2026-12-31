@@ -75,4 +75,10 @@ Volba `Test-Mail.ps1 -Live -ProcessId 1234 -CheckNewsletterRows` vyžaduje širo
 
 ### B03 – zobrazení hostitelů
 
-Vzorek 9 obsahuje rozdílný popisek a cíl, zavádějící subdomény a mezinárodní název. Capture-Html.ps1 kontroluje v panelu za tělem oba zápisy mezinárodního jména a přes TextPattern měří, že example.org je tučnější než microsoft v předchozí části názvu. Testy html::domains pokrývají také veřejné a privátní přípony, IP adresy, odkaz v tabulce a skrytý odkaz. Seznam hostitelů zachovává pořadí prvního výskytu. Je společný pro celou zprávu. Přípony se vyhodnocují místně pomocí verze psl připnuté v Cargo.lock. Seznam vyžaduje průběžnou aktualizaci. Odkazy zůstávají neaktivní. Individuální přiřazení cílů ke konkrétním popiskům, úplná adresa a potvrzené otevření HTTPS zůstávají k doplnění.
+Vzorek 9 obsahuje rozdílný popisek a cíl, zavádějící subdomény a mezinárodní název. Capture-Html.ps1 kontroluje v panelu za tělem oba zápisy mezinárodního jména a přes TextPattern měří, že example.org je tučnější než microsoft v předchozí části názvu. Testy html::domains pokrývají také veřejné a privátní přípony, IP adresy, odkaz v tabulce a skrytý odkaz. Seznam hostitelů zachovává pořadí prvního výskytu. Je společný pro celou zprávu. Přípony se vyhodnocují místně pomocí verze psl připnuté v Cargo.lock. Seznam vyžaduje průběžnou aktualizaci.
+
+### Kontrola odkazů ve zprávě
+
+Po ověření dat převodníku nese každý platný odkaz HTTPS samostatný viditelný popisek a adresu. Přehled pod tělem seskupuje položky podle hostitele. Nad třemi položkami je seznam rozbalovací. Kontrola ukáže normalizovanou adresu včetně cesty a parametrů. Stejná adresa se po dalším výslovném potvrzení předává výchozímu prohlížeči. Přepis Safe Links se nerozbaluje. Údaje z kontroly se nepřidávají do prostého textu ani citace.
+
+Test-Mail.ps1 v obou jazycích otevře a zruší dvě kontroly na místních datech. Ověří přesný popisek, doménu a adresu, nepřítomnost skrytého cíle i absenci potvrzovacího tlačítka. Simulace a ukázky nikdy nespouštějí prohlížeč. V živé schránce je k předání potřeba aktuální zpráva, stejná adresa, aktivní účet a jednorázové potvrzení. Do protokolů nevypisujte cílové adresy. Ověření předání výchozímu prohlížeči vyžaduje samostatný test s kontrolovaným cílem. Tato změna nepřidává akce pro pozvánky v kalendáři.

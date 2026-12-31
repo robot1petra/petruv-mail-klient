@@ -16,7 +16,7 @@ pub(crate) fn passes(index: usize, blocks: &[Block], lang: Language) -> bool {
                 && text.contains(lang.pick("Neaktivní tlačítko", "Disabled button"))
                 && quote.contains("https://label.example")
                 && !quote.contains("destination.example")
-                && matches!(blocks.iter().find(|b|matches!(b,Block::Link(_))),Some(Block::Link(host)) if host=="destination.example")
+                && matches!(blocks.iter().find(|b|matches!(b,Block::Link(_))),Some(Block::Link(host)) if host.target=="destination.example")
                 && quote.ends_with("END-NOTICE")
         }
         1 => {

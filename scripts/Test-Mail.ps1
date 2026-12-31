@@ -613,6 +613,22 @@ try {
             if (!$fileLabel.Current.Name.EndsWith('Program porady.pdf') -or !$fileSize.Current.Name.EndsWith(".pdf $([char]0x00b7) 184000 B") -or (Get-PilotElements 'AttachmentWarning')) { throw 'Bad attachment metadata.' }
             Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
             Assert-WhiteLinks -LocalSample
+            foreach ($n in 0,1) {
+                Invoke-PilotButton "ReviewLink$n"
+                [void](Wait-PilotControl 'ReviewOffline')
+                $stage = 'checking isolated address review and cancellation'
+                $address = (Get-PilotElements 'ReviewAddress').Current.Name
+                $caption = (Get-PilotElements 'ReviewLabel').Current.Name
+                $domain = (Get-PilotElements 'ReviewHost').Current.Name
+                if ($address -cne @('https://docs.example/help','https://target.example/check')[$n] -or
+                    $caption -cne @('TEST-LINK','https://label.example')[$n] -or
+                    !$domain.EndsWith(@(' docs.example',' target.example')[$n]) -or
+                    (Get-PilotElements 'ConfirmLink')) { throw 'Incorrect review or external action available.' }
+                Invoke-PilotButton 'CancelLink'
+                [void](Wait-PilotControl 'ReviewLink0' -Absent 'ReviewAddress')
+            }
+            if (Get-PilotElements 'ReviewLink2') { throw 'Unexpected hidden link.' }
+            Write-Host 'PASS  Two exact labels, HTTPS addresses and hosts reviewed and cancelled offline.'
             Invoke-PilotButton 'PilotMessage1'
             [void](Wait-PilotControl 'PilotBodyLoading')
             $notice = Wait-PilotControl 'IncompleteInspection'

@@ -1,15 +1,49 @@
-//! Offline disclosure of host names only. No path, query or navigation capability.
+//! Offline disclosure of host names only. HTTPS addresses are kept separate for explicit review.
 use super::Block;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Destination {
     pub ascii: String,
+    pub reviews: Vec<super::Review>,
     pub unicode: Option<String>,
     pub bold_from: Option<usize>,
 }
 
-fn destination(value: &str) -> Destination {
+/// Parse before displaying, and again immediately before dispatch. The
+/// canonical HTTPS serialization shown in the confirmation is the only
+/// value passed to the OS. Never unwrap redirectors or resolve DNS here.
+pub(crate) fn https(value: &str) -> Option<String> {
+    if value.len() > 8192
+        || value.contains('\\')
+        || value.chars().any(|c| c.is_control() || c.is_whitespace())
+        || super::visible_text(value) != value
+    {
+        return None;
+    }
+    let (scheme, tail) = value.split_once("://")?;
+    let authority = tail.split(['/', '?', '#']).next()?;
+    if !scheme.eq_ignore_ascii_case("https")
+        || authority.is_empty()
+        || authority.contains(['@', '%'])
+    {
+        return None;
+    }
+    let url = url::Url::parse(value).ok()?;
+    let host = url.host_str()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || host.starts_with('.')
+        || host.contains("..")
+        || url.as_str().len() > 8192
+    {
+        return None;
+    }
+    Some(url.into())
+}
+
+pub(crate) fn destination(value: &str) -> Destination {
     // Older local demonstrations carry full URLs. Live IPC has already
     // discarded everything except the parsed host or the blocked marker.
     let ascii = if value.contains("://") {
@@ -43,6 +77,7 @@ fn destination(value: &str) -> Destination {
         None
     };
     Destination {
+        reviews: Vec::new(),
         ascii,
         unicode,
         bold_from,
@@ -50,14 +85,16 @@ fn destination(value: &str) -> Destination {
 }
 
 pub(crate) fn collect(blocks: &[Block]) -> Vec<Destination> {
-    fn walk(blocks: &[Block], seen: &mut HashSet<String>, out: &mut Vec<Destination>) {
+    fn walk(blocks: &[Block], seen: &mut HashMap<String, usize>, out: &mut Vec<Destination>) {
         for block in blocks {
             match block {
                 Block::Link(host) => {
-                    let d = destination(host);
-                    if seen.insert(d.ascii.clone()) {
+                    let d = destination(&host.target);
+                    let index = *seen.entry(d.ascii.clone()).or_insert_with(|| {
                         out.push(d);
-                    }
+                        out.len() - 1
+                    });
+                    out[index].reviews.extend(host.reviews.iter().cloned());
                 }
                 Block::Table { cells, .. } => {
                     for cell in cells {
@@ -69,13 +106,61 @@ pub(crate) fn collect(blocks: &[Block]) -> Vec<Destination> {
         }
     }
     let mut out = Vec::new();
-    walk(blocks, &mut HashSet::new(), &mut out);
+    walk(blocks, &mut HashMap::new(), &mut out);
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_explicit_https_survives_and_safe_links_stay_wrapped() {
+        for value in [
+            "http://example.org",
+            "mailto:u@example.org",
+            "file:///c:/demo",
+            "//example.org",
+            "https:///example.org",
+            "https://@example.org",
+            "https://user:pass@example.org",
+            "https://ex\nample.org",
+            "https://bad\\path",
+            "https://a\u{202e}.example",
+            "https://a.example:99999",
+            "https://a..example/",
+        ] {
+            assert!(https(value).is_none());
+        }
+        let wrapped = "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.org&data=1#test";
+        assert_eq!(https(wrapped).as_deref(), Some(wrapped));
+        assert_eq!(
+            https("HTTPS://bücher.example/a").as_deref(),
+            Some("https://xn--bcher-kva.example/a")
+        );
+    }
+    #[test]
+    fn separate_labels_survive_newsletter_compaction_and_never_quote_targets() {
+        use crate::html::{Language, citation, convert, newsletter, plain, validate};
+        let raw = r#"<h1>Title</h1><h2>Section</h2><p>Read <a href="https://docs.example/a"><b>First</b> guide<span hidden>SECRET</span></a>, <a href="https://docs.example/b?private=1">Second</a>.</p><a href="https://u@docs.example/bad">Bad</a>"#;
+        let mut blocks = convert(raw, Language::En);
+        assert!(validate(&mut blocks));
+        let doc = newsletter(blocks, Language::En);
+        let destinations = collect(&doc);
+        let entries = &destinations[0].reviews;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].label, "First guide");
+        assert_eq!(entries[0].address, "https://docs.example/a");
+        assert_eq!(entries[1].label, "Second");
+        assert_eq!(entries[1].address, "https://docs.example/b?private=1");
+        assert_eq!(
+            destinations.iter().map(|d| d.reviews.len()).sum::<usize>(),
+            2
+        );
+        assert!(!citation(&doc).contains("private"));
+        assert!(!plain(&doc).contains("private"));
+        assert!(!format!("{doc:?}").contains("private"));
+        assert!(!serde_json::to_string(&doc).unwrap().contains("private"));
+    }
     #[test]
     fn registrable_suffix_ignores_misleading_prefix_and_respects_private_suffixes() {
         for (host, expected) in [

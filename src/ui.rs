@@ -17,6 +17,9 @@ pub enum Command {
     Network(connected::Request),
     Resize(WindowSize),
     Logo(u64, usize),
+    CheckLink(u64, usize, crate::html::Review),
+    CancelLink,
+    ConfirmLink(std::sync::Arc<crate::html::Review>),
     Calendar(bool),
     Week(bool),
     Day(u8),
@@ -36,6 +39,8 @@ pub struct Client {
     lang: Language,
     session: Session,
     width: f64,
+    live_links: bool,
+    review: Option<(std::sync::Arc<crate::html::Review>, bool)>,
     logo: bool,
     calendar: bool,
     week: bool,
@@ -154,6 +159,8 @@ impl Component for Client {
         Self {
             connection,
             lang: options.lang,
+            live_links: !options.offline_test && options.fixture.is_none(),
+            review: None,
             logo: false,
             session,
             width: options.width as f64,
@@ -178,6 +185,12 @@ impl Component for Client {
         }
     }
     fn update(&mut self, cmd: Command, cx: &ComponentContext<Self>) {
+        if !matches!(
+            &cmd,
+            Command::Resize(_) | Command::ConfirmLink(_) | Command::Ignore | Command::Clock
+        ) {
+            self.review = None;
+        }
         match cmd {
             Command::Resize(size) => self.width = size.width.max(360.),
             Command::Network(request) => {
@@ -186,6 +199,48 @@ impl Component for Client {
                 }
             }
             _ if self.session.accounts.is_empty() || self.connection.task.is_some() => {}
+            Command::CancelLink => {}
+            Command::CheckLink(epoch, index, choice) => {
+                let a = self.session.active();
+                if epoch == self.session.epoch
+                    && a.selected == Some(index)
+                    && !self.calendar
+                    && self.connection.body_task.is_none()
+                    && self.connection.error.is_none()
+                    && let Some(doc) = a.items.get(index).and_then(|item| item.html.as_ref())
+                    && crate::html::domains::collect(doc)
+                        .iter()
+                        .any(|d| d.reviews.contains(&choice))
+                {
+                    self.review = Some((std::sync::Arc::new(choice), false));
+                }
+            }
+            Command::ConfirmLink(ticket) => {
+                if let Some((current, false)) = self.review.take()
+                    && std::sync::Arc::ptr_eq(&current, &ticket)
+                    && !self.calendar
+                    && self.connection.error.is_none()
+                    && self.connection.body_task.is_none()
+                    && !cx.input().offline_test
+                    && cx.input().fixture.is_none()
+                    && self.connection.account.is_some()
+                    && self.session.active().read_only
+                    && let Some(doc) = self
+                        .session
+                        .active()
+                        .selected
+                        .and_then(|i| self.session.active().items.get(i))
+                        .and_then(|item| item.html.as_ref())
+                    && crate::html::domains::collect(doc)
+                        .iter()
+                        .any(|d| d.reviews.contains(&current))
+                    && let Some(url) = crate::html::domains::https(&current.address)
+                    && url == current.address
+                    && open::that(url).is_err()
+                {
+                    self.review = Some((current, true));
+                }
+            }
             Command::Logo(epoch, id) => {
                 if self.session.epoch == epoch
                     && self.session.active().selected == Some(id)
