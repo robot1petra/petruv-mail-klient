@@ -94,7 +94,7 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
             ) {
                 let value = if matches!(
                     k.as_str(),
-                    "clip-path" | "color" | "background-color" | "background"
+                    "clip" | "clip-path" | "color" | "background-color" | "background"
                 ) {
                     value.trim().to_ascii_lowercase()
                 } else {
@@ -139,11 +139,11 @@ fn colour(s: &str) -> Option<([u8; 3], f64)> {
         v.is_finite().then(|| v.clamp(0., 1.))
     }
     let s = s.trim();
-    match s {
-        "white" => return Some(([255; 3], 1.)),
-        "black" => return Some(([0; 3], 1.)),
-        "transparent" => return Some(([0; 3], 0.)),
-        _ => {}
+    if s == "transparent" {
+        return Some(([0; 3], 0.));
+    }
+    if let Ok((r, g, b)) = cssparser::color::parse_named_color(s) {
+        return Some(([r, g, b], 1.));
     }
     if let Some(hex) = s.strip_prefix('#') {
         if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -158,10 +158,7 @@ fn colour(s: &str) -> Option<([u8; 3], f64)> {
         let [r, g, b, a] = bytes;
         return Some(([r, g, b], f64::from(a) / 255.));
     }
-    let args = s
-        .strip_prefix("rgb(")
-        .or_else(|| s.strip_prefix("rgba("))?
-        .strip_suffix(')')?;
+    let (function, args) = s.strip_suffix(')')?.split_once('(')?;
     let (channels, alpha) = if args.contains(',') {
         let mut values = args.split(',');
         let channels = [values.next()?, values.next()?, values.next()?];
@@ -179,8 +176,38 @@ fn colour(s: &str) -> Option<([u8; 3], f64)> {
         }
         (channels, alpha)
     };
-    let byte = |v| Some((component(v, 255.)? * 255.).round() as u8);
     let [r, g, b] = channels;
+    if matches!(function, "hsl" | "hsla") {
+        let angle = r.trim();
+        let (number, period) = [
+            ("deg", 360.),
+            ("grad", 400.),
+            ("turn", 1.),
+            ("rad", std::f64::consts::TAU),
+        ]
+        .into_iter()
+        .find_map(|(unit, period)| angle.strip_suffix(unit).map(|n| (n, period)))
+        .unwrap_or((angle, 360.));
+        let hue = number.parse::<f64>().ok()?;
+        if !hue.is_finite() || !g.trim().ends_with('%') || !b.trim().ends_with('%') {
+            return None;
+        }
+        let sector = hue.rem_euclid(period) / period * 12.;
+        let light = component(b, 1.)?;
+        let amplitude = component(g, 1.)? * light.min(1. - light);
+        let channel = |offset: f64| {
+            let k = (sector + offset) % 12.;
+            ((light - amplitude * (k - 3.).min(9. - k).clamp(-1., 1.)) * 255.).round() as u8
+        };
+        return Some((
+            [channel(0.), channel(8.), channel(4.)],
+            component(alpha, 1.)?,
+        ));
+    }
+    if !matches!(function, "rgb" | "rgba") {
+        return None;
+    }
+    let byte = |v| Some((component(v, 255.)? * 255.).round() as u8);
     Some(([byte(r)?, byte(g)?, byte(b)?], component(alpha, 1.)?))
 }
 fn same_colour(fg: &str, bg: &str) -> bool {
@@ -224,6 +251,40 @@ fn clipped(value: &str) -> Option<bool> {
         4 => t + b >= 100. || r + l >= 100.,
         _ => return None,
     })
+}
+// Legacy rect() specifies edge coordinates, not inset distances.
+fn empty_rect(value: &str) -> Option<bool> {
+    if matches!(value, "" | "auto") {
+        return Some(false);
+    }
+    let args = value.strip_prefix("rect(")?.strip_suffix(')')?;
+    let mut edges = [0.; 4];
+    let mut count = 0;
+    let separated = args.contains(',');
+    for token in args.split(|c: char| {
+        if separated {
+            c == ','
+        } else {
+            c.is_ascii_whitespace()
+        }
+    }) {
+        if !separated && token.is_empty() {
+            continue;
+        }
+        let token = token.trim();
+        let number = token
+            .strip_suffix("px")
+            .unwrap_or(token)
+            .parse::<f64>()
+            .ok()?;
+        if !number.is_finite() || (number != 0. && !token.ends_with("px")) {
+            return None;
+        }
+        *edges.get_mut(count)? = number;
+        count += 1;
+    }
+    let [top, right, bottom, left] = edges;
+    (count == 4).then_some(bottom <= top || right <= left)
 }
 fn transparent(fg: &str) -> bool {
     matches!(colour(fg), Some((_, 0.)))
@@ -271,10 +332,7 @@ fn subtree_reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static
         && ["width", "height", "max-width", "max-height"]
             .iter()
             .any(|k| zero(v(k))))
-        || matches!(
-            v("clip").replace("px", "").as_str(),
-            "rect(0,0,0,0)" | "rect(0000)"
-        )
+        || empty_rect(v("clip")) == Some(true)
         || clipped(v("clip-path")) == Some(true)
     {
         lang.pick("Úplné oříznutí", "Fully clipped")
@@ -458,11 +516,9 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         if ["color", "background-color"]
             .iter()
             .filter_map(|k| props.get(*k))
-            .any(|v| {
-                (v.starts_with("rgb(") || v.starts_with("rgba(") || v.starts_with('#'))
-                    && colour(v).is_none()
-            })
+            .any(|v| (v.contains('(') || v.starts_with('#')) && colour(v).is_none())
             || props.get("clip-path").is_some_and(|v| clipped(v).is_none())
+            || props.get("clip").is_some_and(|v| empty_rect(v).is_none())
             || props
                 .values()
                 .any(|v| v.contains("var(") || v.contains("calc("))
@@ -568,6 +624,55 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn equivalent_colours_and_alpha_are_checked_before_quoting() {
+        for (a, b) in [
+            ("hsla(120deg,100%,50%,.5)", "lime"),
+            ("hsl(-120 100% 50%)", "#00f"),
+            ("hsl(.5turn 100% 50%)", "cyan"),
+            ("hsl(200grad 100% 50%)", "#0ff"),
+            ("rebeccapurple", "#663399"),
+        ] {
+            assert!(same_colour(a, b), "{a}");
+        }
+        assert!(transparent("hsl(120 20% 30% / 0%)"));
+        assert!(!same_colour("hsl(0 100% 50%)", "blue"));
+        for lang in [Language::Cs, Language::En] {
+            for style in [
+                "color:hsl(0 20%)",
+                "color:unknown(0)",
+                "clip:rect(0,auto,1em,0)",
+            ] {
+                let html = format!("<p style='{style}'>Unknown</p>");
+                assert!(inspect(&Html::parse_document(&html), lang).incomplete);
+                assert!(crate::html::citation(&crate::html::convert(&html, lang)).is_empty());
+            }
+            let html = "<div style='background:navy;color:#000080'>Hidden<span style='color:hsl(0 0% 100%)'>Visible</span></div>";
+            assert_eq!(
+                crate::html::citation(&crate::html::convert(html, lang)),
+                "Visible"
+            );
+        }
+    }
+    #[test]
+    fn rectangle_edges_keep_partial_content_visible() {
+        for rect in [
+            "rect(0 0 0 0)",
+            "rect(-1px, 2px, -1px, 0)",
+            "rect(0 9px 10px 10px)",
+        ] {
+            assert_eq!(empty_rect(rect), Some(true));
+        }
+        assert_eq!(empty_rect("rect(-1px, 2px, 0, 0)"), Some(false));
+        for unknown in [
+            "rect(0000)",
+            "rect(0,0,0)",
+            "rect(0,,0,0)",
+            "rect(0 0 0 0 0)",
+        ] {
+            assert_eq!(empty_rect(unknown), None);
+        }
+    }
     #[test]
     fn full_and_partial_clipping_are_distinct() {
         for value in [
