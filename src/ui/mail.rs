@@ -581,17 +581,28 @@ impl Client {
                                 } else {
                                     l.pick("Upozornění", "Warning")
                                 };
-                                text(format!(
-                                    "{kind} · {} {} · {}\n{}",
+                                let description = format!(
+                                    "{kind} · {} {} · {}",
                                     l.pick("Prvek", "Element"),
                                     e.position,
                                     e.reason,
-                                    e.text
-                                ))
-                                .is_text_selection_enabled(true)
-                                .automation_id("InspectionFinding")
-                                .font_size(15.)
-                                .into()
+                                );
+                                // Keep trusted metadata outside the selectable value.
+                                // TextBox supports keyboard navigation and plain copy.
+                                TextBox::new()
+                                    .automation_id("InspectionFinding")
+                                    .automation_name(&description)
+                                    .header(
+                                        text(&description)
+                                            .font_size(14.)
+                                            .is_text_selection_enabled(false),
+                                    )
+                                    .text(&e.text)
+                                    .is_read_only(true)
+                                    .accepts_return(true)
+                                    .text_wrapping(TextWrapping::Wrap)
+                                    .max_height(240.)
+                                    .into()
                             })
                             .collect::<Vec<View>>();
                         pieces.push(
