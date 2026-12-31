@@ -14,6 +14,10 @@ pub(crate) fn passes(index: usize, blocks: &[Block], lang: Language) -> bool {
         0 => {
             text.contains(lang.pick("Formulář je neaktivní", "Form disabled"))
                 && text.contains(lang.pick("Neaktivní tlačítko", "Disabled button"))
+                && text.contains("POTVRDIT-TEST")
+                && !text.contains("TEST-OMIT")
+                && !quote.contains("POTVRDIT-TEST")
+                && quote.contains("Ráno\nVečer")
                 && quote.contains("https://label.example")
                 && !quote.contains("destination.example")
                 && matches!(blocks.iter().find(|b|matches!(b,Block::Link(_))),Some(Block::Link(host)) if host.target=="destination.example")
