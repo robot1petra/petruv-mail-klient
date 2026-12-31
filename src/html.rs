@@ -2166,7 +2166,7 @@ mod tests {
             }
             assert_eq!(targets(&blocks), ["docs.example", "target.example"]);
             assert!(
-                matches!(blocks.last(),Some(Block::Inspection{entries,..}) if entries.len()==2 && entries[0].text=="PRIVATE-WHITE" && entries[1].text=="PRIVATE-LINK")
+                matches!(blocks.last(),Some(Block::Inspection{entries,..}) if entries.iter().map(|e| e.text.as_str()).eq(["PRIVATE-WHITE","PRIVATE-LINK","PRIVATE-HSL","PRIVATE-NAMED","PRIVATE-CLIP"]))
             );
         }
     }

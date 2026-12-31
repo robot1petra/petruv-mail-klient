@@ -899,7 +899,7 @@ function Assert-FormattedSelection {
         Start-Sleep -Milliseconds 650
         $findings = @(Get-PilotElements 'InspectionFinding')
         $values = @($findings | ForEach-Object { $_.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value })
-        if ($values.Count -ne 4 -or $values -cnotcontains 'PRIVATE-A[U+202E]X') { throw 'Expected findings missing.' }
+        if ($values.Count -ne 7 -or $values -cnotcontains 'PRIVATE-A[U+202E]X') { throw 'Expected findings missing.' }
         $selection = @($pattern.GetSelection())
         if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected) { throw 'Selection changed on expand.' }
     } finally { $toggle.Collapse() }
@@ -1120,8 +1120,11 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     })
     $details = $findings -join ' '
     if ($details -notmatch 'PRIVATE-WHITE' -or $details -notmatch 'PRIVATE-LINK') { throw 'Missing white text or hidden link.' }
-    if ($LocalSample -and ($findings.Count -ne 4 -or $details -notmatch 'PRIVATE-A' -or $details -notmatch 'PRIVATE-B')) { throw 'Missing local details.' }
+    if ($LocalSample -and ($findings.Count -ne 7 -or $details -notmatch 'PRIVATE-A' -or $details -notmatch 'PRIVATE-B')) { throw 'Missing local details.' }
     if ($LocalSample) {
+        foreach ($marker in 'PRIVATE-HSL','PRIVATE-NAMED','PRIVATE-CLIP') {
+            if ($marker -cnotin $findings) { throw "Missing local finding $marker." }
+        }
         $idx = [Array]::IndexOf($findings,'PRIVATE-A[U+202E]X')
         if ($idx -lt 0 -or $details -match '[\u202a-\u202e]|hidden\.example') { throw 'Unsafe inspection text.' }
         Assert-HostedClipboard $findingFields[$idx] $findings[$idx] 'from a marked finding' -Finding
