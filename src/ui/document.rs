@@ -637,7 +637,10 @@ pub(super) fn render(
                 // Reserve the minimum width for the narrowest actual cell.
                 // A six-column span needs one readable label, not six.
                 let narrowest = cells.iter().map(|c| c.across).min().unwrap_or(1).max(1);
-                let table_width = available.max(92. * *cols as f64 / narrowest as f64);
+                let compact = cells.iter().any(|c| c.header) && available < 102. * *cols as f64;
+                let inset = if compact { 4. } else { 7. };
+                let minimum = if compact { 86. } else { 92. };
+                let table_width = available.max(minimum * *cols as f64 / narrowest as f64);
                 let columns = table_columns(cells, *cols, table_width);
                 let cells = cells
                     .iter()
@@ -646,7 +649,7 @@ pub(super) fn render(
                         let content = render(
                             &c.content,
                             lang,
-                            width - 16.,
+                            width - 2. * (inset + 1.),
                             logo,
                             true,
                             reveal.clone(),
@@ -667,7 +670,7 @@ pub(super) fn render(
                             .grid_column_span(c.across as i32)
                             .border_brush(ThemeBrush::CardStroke)
                             .border_thickness(if pair { 0. } else { 0.5 })
-                            .padding(7.)
+                            .padding(Thickness::xy(inset, 7.))
                             .content(content);
                         if c.header {
                             cell.background(ThemeBrush::CardBackground).into()

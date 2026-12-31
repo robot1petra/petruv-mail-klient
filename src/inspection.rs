@@ -181,6 +181,9 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
 }
 // Compare opaque colours by their components, never by concatenating
 // whitespace-separated channels. Keep alpha separate from the RGB bytes.
+pub(crate) fn opaque_colour(s: &str) -> bool {
+    !s.is_empty() && matches!(colour(&s.to_ascii_lowercase()), Some((_, 1.)))
+}
 fn colour(s: &str) -> Option<([u8; 3], f64)> {
     fn component(value: &str, scale: f64) -> Option<f64> {
         let v = match value.trim().strip_suffix('%') {
