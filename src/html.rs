@@ -1611,6 +1611,50 @@ mod tests {
         );
     }
     #[test]
+    fn inspection_matrix_keeps_each_finding_out_of_quotes() {
+        for lang in [Cs, En] {
+            let mut blocks = document(4, lang);
+            assert!(validate(&mut blocks));
+            let quote = citation(&blocks);
+            assert!(
+                quote.contains("START-CHECK")
+                    && quote.contains("END-CHECK")
+                    && !quote.contains("SKRYTO_")
+            );
+            let Some(Block::Inspection {
+                entries,
+                incomplete: false,
+            }) = blocks.last()
+            else {
+                panic!("missing inspection")
+            };
+            let names = [
+                "HIDDEN",
+                "DISPLAY",
+                "VISIBILITY",
+                "WHITE",
+                "LINK",
+                "OPACITY",
+                "SMALL",
+                "CLIP",
+                "OUTSIDE",
+                "CLASS",
+                "PARENT",
+                "ALPHA",
+            ];
+            assert_eq!(entries.len(), names.len());
+            for (e, name) in entries.iter().zip(names) {
+                assert_eq!(e.text, format!("SKRYTO_{name}"));
+                assert!(!e.preview && !e.reason.is_empty() && e.position > 0);
+            }
+            assert!(
+                entries
+                    .windows(2)
+                    .all(|pair| pair[0].position < pair[1].position)
+            );
+        }
+    }
+    #[test]
     fn disabled_content_keeps_labels_and_alternatives_with_reasons() {
         let body = plain(&document(4, Cs));
         for phrase in [

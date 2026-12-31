@@ -116,7 +116,7 @@ fn calendar_page(client: &Client, token: &str, today: NaiveDate) -> Result<Vec<E
 
 #[derive(Clone)]
 pub enum Reading {
-    Text(String),
+    UnverifiedText(String),
     Document(Vec<crate::html::Block>),
 }
 
@@ -131,7 +131,7 @@ pub fn reading(
     match result {
         Ok(row) if row.id != id => return Err(InvalidData),
         Ok(row) if row.body.content_type.eq_ignore_ascii_case("text") => {
-            return row.plain_text(id).map(Reading::Text);
+            return row.plain_text(id).map(Reading::UnverifiedText);
         }
         Ok(row) if row.body.content_type.eq_ignore_ascii_case("html") => {
             if let Some(blocks) = crate::isolated::read(row.body.content, lang) {
@@ -141,7 +141,7 @@ pub fn reading(
         Err(e) if e != InvalidData => return Err(e),
         _ => {}
     }
-    body(token, id).map(Reading::Text)
+    body(token, id).map(Reading::UnverifiedText)
 }
 
 /// Request the selected message only. This never changes isRead.

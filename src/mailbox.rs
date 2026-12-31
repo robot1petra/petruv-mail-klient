@@ -83,6 +83,7 @@ pub struct Item {
     pub mail: Message,
     pub folder: Folder,
     pub body: String,
+    unverified_text: bool,
     pub attachments: Option<Result<crate::graph::attachments::List, crate::graph::GraphError>>,
     pub html: Option<Rc<Vec<crate::html::Block>>>,
     pub to: String,
@@ -104,7 +105,7 @@ impl Item {
             self.to,
             self.cc,
             self.mail.subject,
-            self.body,
+            if self.unverified_text { "" } else { &self.body },
             self.quote
         )
         .to_lowercase();
@@ -209,6 +210,9 @@ fn reply_targets(item: &Item, me: &str, all: bool) -> (String, String, bool) {
 }
 
 fn safe_quote(original: &Item) -> String {
+    if original.unverified_text {
+        return String::new();
+    }
     let body = original
         .html
         .as_ref()
@@ -289,6 +293,7 @@ impl Mailbox {
                     .then(|| crate::graph::attachments::sample(unicode));
                 let mut item = Item {
                     attachments,
+                    unverified_text: read_only,
                     body,
                     html,
                     to: mail.to_recipients.join("; "),
@@ -390,6 +395,7 @@ impl Mailbox {
             mail,
             folder: Folder::Drafts,
             body: String::new(),
+            unverified_text: false,
             html: None,
             attachments: None,
             to,
@@ -641,6 +647,7 @@ impl Session {
         if a.read_only && a.selected == Some(index) {
             let item = a.item_mut(index);
             item.body.clear();
+            item.unverified_text = false;
             item.mail.preview = crate::html::citation(&doc)
                 .split_whitespace()
                 .collect::<Vec<_>>()
@@ -656,7 +663,12 @@ impl Session {
         if a.read_only && a.selected == Some(index) {
             let item = a.item_mut(index);
             item.html = None;
-            item.body = body;
+            // Graph may have generated this text from an HTML body which
+            // could not be inspected. It is for the open reader only.
+            item.unverified_text = true;
+            item.mail.preview.clear();
+            item.body = crate::inspection::mark(&body);
+            item.index();
         }
     }
     pub fn local() -> Self {
@@ -736,6 +748,27 @@ impl Layout {
 mod tests {
     use super::*;
     use Action::{Cancel, Confirm, Edit, Open, Reply, Report, Search, Send};
+    #[test]
+    fn unverified_text_cannot_leak_into_previews_search_or_quotes() {
+        let mut session = Session::default();
+        let mut snapshot = demo::accounts().remove(0);
+        snapshot.messages.truncate(1);
+        session.replace_inbox(snapshot, Language::Cs);
+        session.dispatch(session.epoch, Open(0));
+        session.set_document(0, crate::html::convert("<p>VISIBLE-OLD</p>", Language::Cs));
+        assert!(safe_quote(&session.active().items[0]).contains("VISIBLE-OLD"));
+        session.set_body(0, "UNVERIFIED-\u{200b}TEXT".into());
+        let item = &session.active().items[0];
+        assert_eq!(item.body, "UNVERIFIED-[U+200B]TEXT");
+        assert!(item.html.is_none() && item.mail.preview.is_empty());
+        assert!(!item.search.contains("unverified"));
+        assert!(safe_quote(item).is_empty());
+        session.set_document(0, crate::html::convert("<p>VISIBLE-NEW</p>", Language::Cs));
+        let item = &session.active().items[0];
+        assert_eq!(item.mail.preview, "VISIBLE-NEW");
+        assert!(safe_quote(item).contains("VISIBLE-NEW"));
+    }
+
     #[test]
     fn attachment_metadata_stays_with_its_message_and_account() {
         let mut session = Session::default();

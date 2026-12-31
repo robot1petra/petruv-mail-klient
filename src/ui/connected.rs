@@ -194,7 +194,9 @@ impl Client {
                     return;
                 }
                 match result {
-                    Ok(crate::graph::Reading::Text(body)) => self.session.set_body(index, body),
+                    Ok(crate::graph::Reading::UnverifiedText(body)) => {
+                        self.session.set_body(index, body)
+                    }
                     Ok(crate::graph::Reading::Document(doc)) => {
                         self.session.set_document(index, doc)
                     }

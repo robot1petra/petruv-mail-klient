@@ -91,12 +91,19 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
                     | "overflow"
                     | "mso-hide"
             ) {
-                let value = value
-                    .split_whitespace()
-                    .collect::<String>()
-                    .to_ascii_lowercase();
+                let value = if k == "clip-path" {
+                    value.trim().to_ascii_lowercase()
+                } else {
+                    value
+                        .split_whitespace()
+                        .collect::<String>()
+                        .to_ascii_lowercase()
+                };
                 let important = value.ends_with("!important");
-                let value = value.strip_suffix("!important").unwrap_or(&value);
+                let value = value
+                    .strip_suffix("!important")
+                    .unwrap_or(&value)
+                    .trim_end();
                 let key = if k == "background" {
                     "background-color".to_string()
                 } else {
@@ -123,6 +130,49 @@ fn colour(s: &str) -> &str {
         "#000" | "#000000" | "rgb(0,0,0)" | "rgba(0,0,0,1)" => "black",
         s => s,
     }
+}
+// Percentage offsets that consume an entire axis leave no visible area.
+fn clipped(value: &str) -> Option<bool> {
+    if value.is_empty() || value == "none" {
+        return Some(false);
+    }
+    let mut offsets = [0.; 4];
+    let mut count = 0;
+    for part in value
+        .strip_prefix("inset(")?
+        .strip_suffix(')')?
+        .split_whitespace()
+    {
+        let n = match part {
+            "0" | "0px" => 0.,
+            _ => part.strip_suffix('%')?.parse::<f64>().ok()?,
+        };
+        if !n.is_finite() {
+            return None;
+        }
+        *offsets.get_mut(count)? = n;
+        count += 1;
+    }
+    let [t, r, b, l] = offsets;
+    Some(match count {
+        1 => t >= 50.,
+        2 => t >= 50. || r >= 50.,
+        3 => t + b >= 100. || r >= 50.,
+        4 => t + b >= 100. || r + l >= 100.,
+        _ => return None,
+    })
+}
+fn transparent(fg: &str) -> bool {
+    if let Some(hex) = fg.strip_prefix('#') {
+        return hex.bytes().all(|b| b.is_ascii_hexdigit())
+            && ((hex.len() == 4 && hex.ends_with('0')) || (hex.len() == 8 && hex.ends_with("00")));
+    }
+    fg == "transparent"
+        || fg
+            .strip_prefix("rgba(")
+            .and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| s.rsplit_once(','))
+            .is_some_and(|(_, a)| a.strip_suffix('%').unwrap_or(a).parse::<f64>() == Ok(0.))
 }
 fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
     let v = |k: &str| p.get(k).map(String::as_str).unwrap_or_default();
@@ -161,10 +211,7 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
         lang.pick("Styl skrývá obsah prvku", "Style hides the content")
     } else if v("mso-hide") == "all" {
         lang.pick("Skryto pro Outlook", "Hidden in Outlook")
-    } else if zero(v("opacity"))
-        || fg == "transparent"
-        || (fg.starts_with("rgba(") && fg.ends_with(",0)"))
-    {
+    } else if zero(v("opacity")) || transparent(fg) {
         lang.pick("Nulová neprůhlednost", "Zero opacity")
     } else if small {
         lang.pick("Písmo do 1 px", "Font size up to 1 px")
@@ -178,7 +225,7 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
             v("clip").replace("px", "").as_str(),
             "rect(0,0,0,0)" | "rect(0000)"
         )
-        || matches!(v("clip-path"), "inset(50%)" | "inset(100%)")
+        || clipped(v("clip-path")) == Some(true)
     {
         lang.pick("Úplné oříznutí", "Fully clipped")
     } else if far(v("text-indent"))
@@ -305,9 +352,10 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             }
             props.insert(k, value);
         }
-        if props
-            .values()
-            .any(|v| v.contains("var(") || v.contains("calc("))
+        if props.get("clip-path").is_some_and(|v| clipped(v).is_none())
+            || props
+                .values()
+                .any(|v| v.contains("var(") || v.contains("calc("))
         {
             report.incomplete = true
         }
@@ -377,6 +425,32 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_and_partial_clipping_are_distinct() {
+        for value in [
+            "inset(50% 0)",
+            "inset(0 60% 0 40%)",
+            "inset(80% 0px 20%)",
+            "inset(100%)",
+        ] {
+            assert_eq!(clipped(value), Some(true));
+        }
+        for value in ["inset(49% 0)", "inset(0 40% 0 55%)", "none"] {
+            assert_eq!(clipped(value), Some(false));
+        }
+        for value in ["inset(4px)", "circle(25%)", "inset(100% 0 0 0 0)"] {
+            let html = format!("<p style='clip-path:{value}'>UNKNOWN</p>");
+            let doc = crate::html::convert(&html, Language::En);
+            assert!(crate::html::citation(&doc).is_empty());
+            assert!(inspect(&Html::parse_document(&html), Language::En).incomplete);
+        }
+        for fg in ["rgba(0,0,0,0.00)", "#fff0", "#eeeeee00"] {
+            assert!(transparent(fg));
+        }
+        for fg in ["#ff0", "#000000", "#000000ff", "rgba(0,0,0,0.4)"] {
+            assert!(!transparent(fg));
+        }
+    }
     #[test]
     fn order_specificity_and_importance_determine_visibility() {
         for lang in [Language::Cs, Language::En] {

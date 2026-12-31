@@ -243,9 +243,30 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $Case.attachmentVerified = $true
         }
         if ($Number -in 5,6,8) {
-            $count = if ($Number -eq 5) { 5 } elseif ($Number -eq 6) { 3 } else { 1 }
+            $count = if ($Number -eq 5) { 12 } elseif ($Number -eq 6) { 3 } else { 1 }
             $panel = Get-Sentinel $root 'InspectionPanel' $app.Id
             if (!$panel -or !$panel.Current.Name.EndsWith("($count)")) { throw 'Unexpected hidden content count.' }
+        }
+        if ($Number -eq 5 -and $FullScroll) {
+            $disclosure = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $disclosure.Expand()
+            Start-Sleep -Milliseconds 550
+            $filter = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'InspectionFinding')
+            $findings = $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)
+            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA')
+            if ($findings.Count -ne $tokens.Count) { throw 'Missing inspection entries.' }
+            $expectedPrefix = if ($Case.language -eq 'cs') { 'Upozorn' } else { 'Warning' }
+            foreach ($token in $tokens) {
+                $matchesForToken = @($findings | Where-Object {
+                    $_.Current.ProcessId -eq $app.Id -and $_.Current.Name.StartsWith($expectedPrefix) -and
+                    $_.Current.Name.EndsWith("SKRYTO_$token")
+                })
+                if ($matchesForToken.Count -ne 1) { throw "Missing or duplicate hidden sample $token." }
+            }
+            $Case.findings = $findings.Count
+            $disclosure.Collapse()
+            Start-Sleep -Milliseconds 450
         }
         $Case.dpi = [DemoCapture]::GetDpiForWindow($hwnd)
         if (!$Case.dpi) { throw 'Cannot determine window DPI.' }
@@ -305,6 +326,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                         $tops[$Matches[1]] = ($box.Top - $rect.Top) / $scale
                     }
                 }
+                if ($Number -eq 5 -and $meta.Name.Contains('SKRYTO_')) { throw 'Hidden content reached the body.' }
                 foreach ($marker in $markers) {
                     if ($meta.Name.Contains($marker)) { $seen[$marker] = $true }
                 }
@@ -399,7 +421,7 @@ try {
         foreach ($size in $Width) {
             $case = [ordered]@{
                 language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}
-                attachmentVerified = $false
+                findings = 0; attachmentVerified = $false
                 target = $false; form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false
