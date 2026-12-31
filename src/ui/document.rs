@@ -215,6 +215,59 @@ pub(super) fn render(
             );
         let v: View = match b {
             Block::Inspection { .. } => continue,
+            Block::Paragraph { link_row, .. }
+                if !link_row.is_empty()
+                    && let Some(context) = images =>
+            {
+                let mut children = Vec::<View>::new();
+                let mut columns = Vec::new();
+                for (i, choice) in link_row.iter().enumerate() {
+                    if i != 0 {
+                        columns.push(G::Auto);
+                        children.push(
+                            Border::new()
+                                .grid_column((2 * i - 1) as i32)
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .content(text(" · ").is_text_selection_enabled(false))
+                                .into(),
+                        );
+                    }
+                    columns.push(G::STAR);
+                    let name = format!(
+                        "{} · {}",
+                        lang.pick("Zkontrolovat odkaz", "Review link"),
+                        choice.label
+                    );
+                    // RichTextHyperlink installs a NavigateUri. Route activation
+                    // exclusively through the client's own review and confirmation.
+                    children.push(
+                        Button::new()
+                            .grid_column((2 * i) as i32)
+                            .automation_id("BodyReview")
+                            .automation_name(name)
+                            .style(ButtonStyle::Subtle)
+                            .min_width(0.)
+                            .min_height(36.)
+                            .padding(Thickness::xy(3., 4.))
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .content(
+                                text(&choice.label)
+                                    .automation_id("HtmlParagraph")
+                                    .font_size(16.)
+                                    .text_alignment(TextAlignment::Center)
+                                    .foreground(ThemeBrush::AccentText)
+                                    .is_text_selection_enabled(false),
+                            )
+                            .on_click(context.cx.message(Command::CheckLink(
+                                context.epoch,
+                                context.index,
+                                choice.clone(),
+                            )))
+                            .into(),
+                    );
+                }
+                Grid::new().columns(columns).children(children).into()
+            }
             Block::Paragraph {
                 runs,
                 quote,
