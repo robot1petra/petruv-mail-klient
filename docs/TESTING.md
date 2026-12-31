@@ -119,6 +119,10 @@ Pro regresní test platí průměrná absolutní odchylka nejvýše 4 DIP a jedn
 
 Test dále porovnává všech 28 odstavců. Počet řádků musí odpovídat PDF, střed prvního řádku u centrovaných odstavců nebo levý okraj u ostatních se může lišit nejvýše o 10 DIP vůči středu čtečky. Nejméně 25 odstavců má mít odchylku velikosti písma do 1 DIP a nejméně 25 šířku prvního řádku do 10 % předlohy. Odlišnost očekáváme u tří nejmenších textů zvětšených kvůli čitelnosti. Tato měření předpokládají výchozí fonty a velikost textu Windows.
 
+Samotný počet řádků nerozliší posun slova na další řádek. Proto měření počítá také délky všech 16 řádků v sedmi víceřádkových odstavcích předlohy. Z rozsahu UI Automation vybírá po řádcích text, odstraňuje bílé znaky a po normalizaci Unicode porovnává jen délky. Výpis neobsahuje tělo zprávy. Shoda délek sama o sobě nedokazuje shodu textu, barev ani vzhledu. Pro porovnání používejte stejný výtisk, běžnou velikost textu a šířku čtečky 702,4 DIP.
+
+U širokého newsletteru s více nadpisy má textový sloupec nejvýše 600 DIP. Při šířce sazby alespoň 580 DIP používá nativní text mírně užší mezery mezi písmeny. U ovládacích prvků a drobného písma zůstávají výchozí. Na úzké ploše ověřte, že se nabídky poskládají pod sebe a žádné tlačítko ani odstavec nevyžaduje vodorovný posun.
+
 ## Písmo a ovládací prvky v referenční zprávě
 
 Při -MeasureNewsletter se porovnají také řezy písma a role barev. Pro běžný text se očekává váha 400, pro nadpisy a hlavní i měsíční volby 600. V obou smíšených cenových odstavcích musí být částka tučnější než název a podmínky. Alespoň 23 odstavců má mít písmo Segoe UI. U smíšeného textu používá RichTextBlock systémové písmo. Odkazy musí mít jinou barvu než běžný text při standardním světlém či tmavém motivu. Konkrétní barvu volí Windows. Šedá z tiskového náhledu se nepřebírá.
