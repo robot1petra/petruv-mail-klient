@@ -263,12 +263,17 @@ pub(super) fn render(
                     continue;
                 }
                 let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+                // Use a fixed caption style only for wide newsletter copy.
+                // Never pass through a sender-specified font size.
+                let caption = newsletter && available >= 580. && *small && *quote == 0;
                 let size = if *large {
                     (available * 0.071).clamp(26., 42.)
                 } else if *heading && *compact_heading {
                     21.
                 } else if *heading {
                     (available * 0.054).clamp(21., 32.)
+                } else if caption {
+                    10.5
                 } else if *small {
                     13.
                 } else if *footer_note {
@@ -439,8 +444,9 @@ pub(super) fn render(
                             .character_spacing(if control.is_some() { 0 } else { tracking })
                             .line_height(if outlined {
                                 24.
+                            } else if fine_print && caption {
+                                14.
                             } else if fine_print {
-                                // Keep small text at 13 DIP; reduce only excess leading.
                                 17.
                             } else {
                                 (size * 1.35).max(if *small { 18. } else { 24. })
