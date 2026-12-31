@@ -226,6 +226,9 @@ fn events(account: &str, today: NaiveDate) -> Vec<Event> {
                 all_day: start == 0 && end == 1440,
                 location: place.into(),
                 organizer: organizer.into(),
+                attendance: crate::model::Attendance::Unknown,
+                original_start_zone: None,
+                original_end_zone: None,
             })
         })
         .collect();

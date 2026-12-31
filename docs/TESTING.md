@@ -172,3 +172,15 @@ Seznam kalendáře neobsahuje těla událostí. Po otevření konkrétního term
 V režimu --self-test otevře Test-Mail.ps1 místní ukázku z agendy a ze spirály. V obou případech musí čtečka zobrazit začátek a konec programu, samostatný cíl neaktivního odkazu a popisek blokovaného obrázku. Bílý text na bílém podkladu má být pouze v rozbalitelném přehledu. Po návratu do agendy nesmí zůstat panel ani jeho nálezy. Akce pro otevírání odkazů a obrázků z pošty se v popisu nepoužívají.
 
 V živém režimu s -DeliveryTag se kontroluje výsledek načtení existující události bez výpisu těla. Původní zkušební událost nemá popis. Ověření jejího načtení proto samo nedokládá vykreslení neprázdného popisu ze serveru.
+
+## K01 · Účast a časová pásma
+
+V češtině i angličtině kontroluje Test-Mail.ps1 v týdnu, agendě i spirále
+přijatou schůzku v 09.00 a předběžnou v 11.30. Detail ověřuje stav účasti,
+účet, místní čas s posunem vůči UTC a dvě různá původní pásma cesty.
+Jednotkové testy pokrývají také opakovanou hodinu při návratu na zimní čas,
+celodenní událost bez převodu data a vynechání shodného místního pásma.
+
+Živá kontrola s parametrem `-DeliveryTag` používá existující vlastní událost
+z testu odeslání. Kontroluje organizátora a shodu účtu bez výpisu adresy.
+Mimo místní zónu UTC očekává v detailu také původní pásmo UTC.

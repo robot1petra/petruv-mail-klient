@@ -320,7 +320,7 @@ pub(crate) fn more_messages(
 fn calendar_url(date: NaiveDate) -> Result<Url, GraphError> {
     let mut url = endpoint(
         &["calendar", "calendarView"],
-        "id,subject,start,end,isAllDay,isCancelled,location,organizer",
+        "id,subject,start,end,isAllDay,isCancelled,location,organizer,isOrganizer,responseStatus,originalStartTimeZone,originalEndTimeZone",
     )?;
     // Resolve each boundary independently. A week spanning a DST change
     // may contain 167 or 169 hours.
@@ -579,6 +579,23 @@ struct EventRow {
     is_cancelled: bool,
     location: Option<Location>,
     organizer: Option<Recipient>,
+    is_organizer: Option<bool>,
+    response_status: Option<ResponseStatus>,
+    original_start_time_zone: Option<String>,
+    original_end_time_zone: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ResponseStatus {
+    response: Option<String>,
+}
+
+fn original_zone(raw: Option<String>) -> Option<String> {
+    let value = raw.as_deref()?.trim();
+    if value.is_empty() || value.len() > 128 {
+        return None;
+    }
+    Some(display_text(value, false))
 }
 
 #[derive(Deserialize)]
@@ -638,6 +655,20 @@ impl Page<EventRow> {
 
 impl EventRow {
     fn event(self) -> Result<Event, GraphError> {
+        use crate::model::Attendance;
+        let response = self.response_status.and_then(|s| s.response);
+        let attendance = if self.is_organizer == Some(true) {
+            Attendance::Organizer
+        } else {
+            match response.as_deref() {
+                Some("organizer") => Attendance::Organizer,
+                Some("accepted") => Attendance::Accepted,
+                Some("tentativelyAccepted") => Attendance::Tentative,
+                Some("declined") => Attendance::Declined,
+                Some("notResponded") => Attendance::Pending,
+                _ => Attendance::Unknown,
+            }
+        };
         validate_id(&self.id)?;
         let start = self.start.local(self.is_all_day)?;
         let end = self.end.local(self.is_all_day)?;
@@ -656,6 +687,9 @@ impl EventRow {
             all_day: self.is_all_day,
             location: display_text(&place, false),
             organizer: self.organizer.unwrap_or_default().address(),
+            attendance,
+            original_start_zone: original_zone(self.original_start_time_zone),
+            original_end_zone: original_zone(self.original_end_time_zone),
         })
     }
 }
@@ -905,6 +939,54 @@ mod tests {
     }
 
     #[test]
+    fn calendar_preserves_response_and_zone_metadata_without_changing_instants() {
+        use crate::model::Attendance;
+        let url = calendar_url(NaiveDate::from_ymd_opt(2026, 10, 25).unwrap()).unwrap();
+        let select = url.query_pairs().find(|(k, _)| k == "$select").unwrap().1;
+        for field in [
+            "responseStatus",
+            "isOrganizer",
+            "originalStartTimeZone",
+            "originalEndTimeZone",
+        ] {
+            assert!(select.split(',').any(|name| name == field));
+        }
+        for (response, organizer, expected) in [
+            ("accepted", false, Attendance::Accepted),
+            ("tentativelyAccepted", false, Attendance::Tentative),
+            ("declined", false, Attendance::Declined),
+            ("notResponded", false, Attendance::Pending),
+            ("organizer", false, Attendance::Organizer),
+            ("none", true, Attendance::Organizer),
+            ("none", false, Attendance::Unknown),
+            ("newValue", false, Attendance::Unknown),
+        ] {
+            let row: EventRow = serde_json::from_value(json!({
+                "id":"a","subject":"Update","isCancelled":false,"isAllDay":false,
+                "start":{"dateTime":"2026-10-25T00:30:00","timeZone":"UTC"},
+                "end":{"dateTime":"2026-10-25T01:30:00","timeZone":"UTC"},
+                "responseStatus":{"response":response},"isOrganizer":organizer,
+                "originalStartTimeZone":"Pacific Standard Time",
+                "originalEndTimeZone":"Eastern\u{202e} Standard Time"
+            }))
+            .unwrap();
+            let event = row.event().unwrap();
+            assert_eq!(event.attendance, expected);
+            assert_eq!(
+                event.original_start_zone.as_deref(),
+                Some("Pacific Standard Time")
+            );
+            assert_eq!(
+                event.original_end_zone.as_deref(),
+                Some("Eastern[U+202E] Standard Time")
+            );
+            assert_eq!((event.end - event.start).num_minutes(), 60);
+        }
+        assert!(original_zone(Some(" ".into())).is_none());
+        assert!(original_zone(Some("x".repeat(129))).is_none());
+    }
+
+    #[test]
     fn agenda_preserves_all_day_dates_and_omits_cancellations() {
         let event = |id: &str, cancelled: bool| {
             json!({
@@ -920,6 +1002,8 @@ mod tests {
         let events = page.events().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id, "b");
+        assert_eq!(events[0].attendance, crate::model::Attendance::Unknown);
+        assert!(events[0].original_start_zone.is_none());
         assert_eq!(events[0].start.date_naive().to_string(), "2026-03-29");
         assert_eq!(events[0].end.date_naive().to_string(), "2026-03-30");
         let partial: Page<EventRow> = serde_json::from_value(json!({
