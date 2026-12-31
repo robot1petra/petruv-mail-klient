@@ -256,6 +256,27 @@ function Measure-NewsletterSpacing {
     $sizes = @(10,42,16,18,32,16,32,32,16,18,32,16,18,32,16,18,32,21,16,18,16,21,16,18,16,14,10,10)
     $wraps = @(1,1,2,1,1,1,1,1,2,1,1,1,1,1,2,1,2,1,3,1,1,1,3,1,1,2,1,1)
     $widths = @(67.24,416.27,587.06,168.72,502.28,400.98,459.12,364.66,581.19,104.27,536.29,453.45,133.83,512.53,570.39,175.94,576.43,216.78,131.41,127.08,169.82,191.25,154.61,110.63,172.32,598.88,78.55,273.68)
+    # Action rectangles in print include the outline. UI Automation measures
+    # the native control inside that one-DIP outline, so compare interior sizes.
+    $rectWidths = @{4=208;10=144;13=174;16=216;20=167;24=151}
+    $links = @(1,4,10,13,16,20,21,24,25,27)
+    $strong = @(2,4,5,7,8,10,11,13,14,16,17,18,20,21,22,24,25)
+    $buttons = @(Get-PilotElements 'BodyReview')
+    $paragraphs = @(Get-PilotElements 'HtmlParagraph')
+    $script:stage = 'matching ten native actions to their paragraphs'
+    if ($buttons.Count -ne $links.Count -or $paragraphs.Count -ne 28) { throw 'Reference controls changed.' }
+    $byIndex = @{}
+    foreach ($n in $links) {
+        $label = ($paragraphs[$n-1].Current.Name -replace '\s+',' ').Trim()
+        $matched = @($buttons | Where-Object { $_.Current.Name.EndsWith(" $label",[StringComparison]::Ordinal) })
+        if (!$label -or $matched.Count -ne 1 -or $matched[0].Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) {
+            throw 'Unexpected action.'
+        }
+        $byIndex[$n] = $matched[0]
+    }
+    $buttonMetrics = @{}
+    $styles = @{}
+    $tp = [System.Windows.Automation.TextPattern]
     $geometry = @{}
     $measured = @{}
     try {
@@ -276,6 +297,21 @@ function Measure-NewsletterSpacing {
                 $lines = @($pattern.DocumentRange.GetBoundingRectangles() | Where-Object Width -gt 0)
                 if (!$lines.Count) { continue }
                 $tops[$n] = $lines[0].Top
+                if (!$styles.ContainsKey($n)) {
+                    $range = $pattern.DocumentRange
+                    $styles[$n] = @{
+                        family=$range.GetAttributeValue($tp::FontNameAttribute)
+                        weight=$range.GetAttributeValue($tp::FontWeightAttribute)
+                        color=$range.GetAttributeValue($tp::ForegroundColorAttribute)
+                    }
+                }
+                if ($rectWidths.ContainsKey($n)) {
+                    $target = $byIndex[$n].Current.BoundingRectangle
+                    if (!$target.IsEmpty -and $target.Top -gt $rect.Top -and $target.Bottom -lt $rect.Bottom -and
+                        (!$buttonMetrics.ContainsKey($n) -or $target.Height -gt $buttonMetrics[$n].Height)) {
+                        $buttonMetrics[$n] = $target
+                    }
+                }
                 $font = [double]$pattern.DocumentRange.GetAttributeValue([System.Windows.Automation.TextPattern]::FontSizeAttribute)
                 $geometry[$n] = @{
                     font=$font; count=$lines.Count; width=$lines[0].Width*96/$dpi
@@ -314,6 +350,31 @@ function Measure-NewsletterSpacing {
         $script:stage = "checking font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP"
         if ($fontMatches -lt 25 -or $widthMatches -lt 25 -or $wrapMatches -ne 28 -or $maxDx -gt 10) { throw 'Geometry regression.' }
         Write-Host "PASS  Reference font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP."
+        $script:stage = 'checking native action sizes'
+        foreach ($n in ($rectWidths.Keys | Sort-Object)) {
+            if (!$buttonMetrics.ContainsKey($n)) { throw 'No full target available.' }
+            $button = $buttonMetrics[$n]
+            $w = [Math]::Round($button.Width*96/$dpi,1)
+            $h = [Math]::Round($button.Height*96/$dpi,1)
+            $script:stage = "checking P$n action width $w and height $h DIP"
+            if ([Math]::Abs($w - $rectWidths[$n]) -gt 6 -or [Math]::Abs($h - 40) -gt 2) { throw 'Action size mismatch.' }
+            Write-Host "P$n native action $w x $h DIP."
+        }
+        $familyMatches = 0
+        foreach ($n in 1..28) {
+            $script:stage = "checking typeface and text role in paragraph $n"
+            $style = $styles[$n]
+            if ($style.family -eq 'Segoe UI') { $familyMatches++ }
+            if ($n -notin 19,23) {
+                $weight = if ($n -in $strong) { 600 } else { 400 }
+                if ($style.weight -ne $weight) { throw 'Unexpected font weight.' }
+            }
+            $role = if ($n -in $links) { 4 } else { 2 }
+            if ($style.color -isnot [int] -or $style.color -ne $styles[$role].color) { throw 'Unexpected text role.' }
+        }
+        $script:stage = "checking native text roles and reference font ($familyMatches of 28)"
+        if ($familyMatches -lt 23 -or $styles[2].color -eq $styles[4].color) { throw 'Font or color mismatch.' }
+        Write-Host "PASS  Segoe UI $familyMatches/28, text weights, separate link color, six action sizes."
         $sum = 0.0
         $worst = 0.0
         foreach ($n in ($expectedGap.Keys | Sort-Object)) {
@@ -472,10 +533,16 @@ function Assert-Newsletter {
                 Assert-NewsletterRows
                 Assert-ReferenceLayout $expected
                 if ($MeasureNewsletter) { Measure-NewsletterSpacing }
-                foreach ($label in 'Go to your OneDrive','Get more space','Upgrade now') {
-                    Assert-BodyReview $label
+                if ($MeasureNewsletter) {
+                    $items = @(Get-PilotElements 'HtmlParagraph')
+                    $labels = foreach ($position in 1,4,10,13,16,20,21,24,25,27) {
+                        ($items[$position-1].Current.Name -replace '\s+',' ').Trim()
+                    }
+                } else {
+                    $labels = @('Go to your OneDrive','Get more space','Upgrade now')
                 }
-                Write-Host 'PASS  Three native newsletter actions reviewed and cancelled from the body.'
+                foreach ($label in $labels) { Assert-BodyReview $label }
+                Write-Host "PASS  $($labels.Count) native newsletter actions reviewed and cancelled from the body."
             }
             Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
             return

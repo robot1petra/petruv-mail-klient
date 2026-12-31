@@ -24,6 +24,13 @@ pub(super) fn render(
     // Keep the footer together without moving a warning across any text.
     let mut previous_action = None;
     let roomy = available >= 480.;
+    // Use the same native typeface for plain copy and display text. A
+    // RichTextBlock still owns mixed styles, quotes and multiline plan terms.
+    let newsletter = blocks
+        .iter()
+        .filter(|b| matches!(b, Block::Paragraph { heading: true, .. }))
+        .nth(1)
+        .is_some();
     let mut after_note = false;
     let mut previous_fine_print = false;
     for b in blocks {
@@ -110,6 +117,11 @@ pub(super) fn render(
                 } else {
                     FontWeight::NORMAL
                 };
+                let simple_copy = newsletter
+                    && uniform
+                    && runs.len() == 1
+                    && !runs[0].bold
+                    && !accessible.contains('\n');
                 let runs = runs.iter().map(|r| {
                     RichTextInline::Run(RichTextRun {
                         text: r.text.clone(),
@@ -127,6 +139,7 @@ pub(super) fn render(
                 let control = action.as_ref().filter(|_| uniform && !*footer_note);
                 if *footer_note && uniform && *quote == 0 {
                     text(accessible)
+                        .font_family("Segoe UI")
                         .automation_id("HtmlParagraph")
                         .is_text_selection_enabled(true)
                         .font_weight(weight)
@@ -190,7 +203,7 @@ pub(super) fn render(
                                 )
                             },
                         );
-                    if *secondary {
+                    if *secondary || (control.is_some() && !outlined) {
                         box_view = box_view
                             .border_brush(ThemeBrush::Accent)
                             .border_thickness(Thickness::new(0., 0., 0., 1.));
@@ -207,6 +220,7 @@ pub(super) fn render(
                     }
                     if uniform {
                         let label = text(accessible)
+                            .font_family("Segoe UI")
                             .automation_id("HtmlParagraph")
                             .is_text_selection_enabled(control.is_none())
                             .text_alignment(if *centered {
@@ -268,6 +282,14 @@ pub(super) fn render(
                     } else {
                         box_view.content(rich).into()
                     }
+                } else if *quote == 0 && simple_copy {
+                    text(accessible)
+                        .font_family("Segoe UI")
+                        .automation_id("HtmlParagraph")
+                        .is_text_selection_enabled(true)
+                        .font_size(size)
+                        .line_height(24.)
+                        .into()
                 } else if *quote == 0 {
                     rich.into()
                 } else {
