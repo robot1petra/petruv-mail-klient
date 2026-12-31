@@ -180,7 +180,7 @@ fn project(row: Row) -> Result<Entry, GraphError> {
             label.push(c)
         }
     }
-    let name = crate::inspection::mark(&label);
+    let name = crate::inspection::mark_identifier(&label);
     let parts = raw.rsplit_once('.');
     // A standalone suffix has a fixed reading order. Do not copy ambiguous
     // punctuation or directional characters into that separate field.
@@ -324,6 +324,14 @@ pub(crate) fn mixed_sample() -> Result<List, GraphError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn emoji_tag_exception_does_not_apply_to_attachment_names() {
+        let row:Row=serde_json::from_value(serde_json::json!({"id":"A","name":"\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}.txt","size":1,"isInline":false})).unwrap();
+        let entry = project(row).unwrap();
+        assert!(entry.suspicious);
+        assert_eq!(entry.name.matches("[U+").count(), 6);
+        assert_eq!(entry.extension.as_deref(), Some(".txt"));
+    }
     #[test]
     fn only_metadata_for_one_opaque_message() {
         let u = url("aa/BB==").unwrap();

@@ -17,7 +17,7 @@ pub(crate) fn https(value: &str) -> Option<String> {
     if value.len() > 8192
         || value.contains('\\')
         || value.chars().any(|c| c.is_control() || c.is_whitespace())
-        || super::visible_text(value) != value
+        || crate::inspection::mark_identifier(value) != value
     {
         return None;
     }

@@ -33,16 +33,42 @@ fn pict(c: char) -> bool {
     matches!(c,'\u{1f000}'..='\u{1faff}'|'\u{2600}'..='\u{27ff}'|'\u{fe0f}')
 }
 pub(crate) fn mark(input: &str) -> String {
-    mark_with(input, |_, _| {})
+    mark_with(input, true, |_, _| {})
 }
-fn mark_with(input: &str, mut found: impl FnMut(usize, char)) -> String {
+pub(crate) fn mark_identifier(input: &str) -> String {
+    mark_with(input, false, |_, _| {})
+}
+pub(crate) fn join_edge(c: char) -> bool {
+    matches!(c, '\u{200c}' | '\u{200d}' | '\u{e0000}'..='\u{e007f}')
+}
+// Unicode emoji-sequences.txt, RGI_Emoji_Tag_Sequence. Match the complete
+// suffix including CANCEL TAG. Never extend the exception to adjacent tags.
+const FLAG_TAGS: [&str; 3] = [
+    "\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+fn mark_with(input: &str, prose: bool, mut found: impl FnMut(usize, char)) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.char_indices().peekable();
     let mut prev = '\0';
+    let mut flag_end = 0;
     while let Some((offset, c)) = chars.next() {
+        if prose && c == '\u{1f3f4}' {
+            let start = offset + c.len_utf8();
+            if let Some(tags) = FLAG_TAGS
+                .iter()
+                .find(|tags| input[start..].starts_with(**tags))
+            {
+                flag_end = start + tags.len();
+            }
+        }
         let next = chars.peek().map(|&(_, c)| c).unwrap_or_default();
-        let legitimate = matches!(c, '\u{200c}' | '\u{200d}')
-            && ((joining(prev) && joining(next)) || (c == '\u{200d}' && pict(prev) && pict(next)));
+        let legitimate = offset < flag_end
+            || prose
+                && matches!(c, '\u{200c}' | '\u{200d}')
+                && ((joining(prev) && joining(next))
+                    || (c == '\u{200d}' && pict(prev) && pict(next)));
         if !legitimate
             && matches!(c,'\u{00ad}'|'\u{061c}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{e0000}'..='\u{e007f}'|'\u{feff}')
         {
@@ -78,7 +104,7 @@ impl From<&str> for PlainText {
             .replace(['\r', '\u{2028}', '\u{2029}'], "\n");
         let mut locations = Locations::default();
         let (mut line, mut column, mut start) = (1, 1, 0);
-        let text = mark_with(&normalized, |offset, c| {
+        let text = mark_with(&normalized, true, |offset, c| {
             locations.total += 1;
             if locations.entries.len() < 128 {
                 for ch in normalized[start..offset].chars() {
@@ -795,7 +821,6 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                     .as_text()
                     .map(|t| (t.as_ref(), Some(std::ptr::from_ref(t).addr())))
             })
-            .chain(el.attr("href").map(|v| (v, None)))
             .chain(el.attr("alt").map(|v| (v, None)))
         {
             if mark(raw) != raw {
@@ -808,11 +833,24 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                 );
                 if let Some(id) = node
                     && report.entries.len() > index
-                    && (raw.starts_with(['\u{200c}', '\u{200d}'])
-                        || raw.ends_with(['\u{200c}', '\u{200d}']))
+                    && (raw.starts_with(join_edge) || raw.ends_with(join_edge))
                 {
                     report.joins.insert(id, index);
                 }
+            }
+        }
+        if let Some(href) = el.attr("href") {
+            let marked = mark_identifier(href);
+            if marked != href {
+                report.add(
+                    pos + 1,
+                    lang.pick(
+                        "Neviditelné znaky v cíli odkazu",
+                        "Invisible characters in link target",
+                    ),
+                    &marked,
+                    false,
+                );
             }
         }
     }
@@ -821,6 +859,66 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_complete_regional_flags_are_prose() {
+        for tags in FLAG_TAGS {
+            let flag = format!("\u{1f3f4}{tags}");
+            let p = PlainText::from(format!("{flag}\u{e0041}").as_str());
+            assert_eq!(p.text, format!("{flag}[U+E0041]"));
+            assert_eq!(p.locations.entries, [(1, 8, 0xe0041)]);
+            assert_eq!(mark_identifier(&flag).matches("[U+").count(), 6);
+            assert_eq!(mark(tags).matches("[U+").count(), 6);
+            assert_eq!(
+                mark(flag.trim_end_matches('\u{e007f}'))
+                    .matches("[U+")
+                    .count(),
+                5
+            );
+        }
+        assert_eq!(
+            mark("\u{1f3f4}\u{e0041}\u{e007f}"),
+            "\u{1f3f4}[U+E0041][U+E007F]"
+        );
+    }
+
+    #[test]
+    fn flag_split_by_inline_emphasis_survives_validation_and_quotation() {
+        use crate::html::{Block, citation, convert, validate};
+        for tags in FLAG_TAGS {
+            let flag = format!("\u{1f3f4}{tags}");
+            for cut in (4..flag.len()).step_by(4) {
+                let input = format!("<p>Test {}<b>{}</b> text</p>", &flag[..cut], &flag[cut..]);
+                let mut blocks = convert(&input, Language::Cs);
+                assert!(validate(&mut blocks));
+                assert_eq!(citation(&blocks), format!("Test {flag} text"));
+                assert!(!blocks.iter().any(|b| matches!(b, Block::Inspection { .. })));
+            }
+        }
+    }
+
+    #[test]
+    fn prose_exceptions_never_authorize_invisible_characters_in_urls() {
+        use crate::html::{Block, citation, convert, validate};
+        for (text, code) in [
+            ("👩‍💻", "[U+200D]"),
+            ("می‌روم", "[U+200C]"),
+            (
+                "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+                "[U+E0067]",
+            ),
+        ] {
+            let input = format!("<p><a href='https://studio.example/{text}'>{text}</a></p>");
+            let mut blocks = convert(&input, Language::En);
+            assert!(validate(&mut blocks));
+            assert_eq!(citation(&blocks), text);
+            assert!(
+                blocks
+                    .iter()
+                    .any(|b| matches!(b,Block::Link(link) if link.reviews.is_empty()))
+            );
+            assert!(blocks.iter().any(|b|matches!(b,Block::Inspection{entries,..} if entries.len()==1 && entries[0].text.contains(code))));
+        }
+    }
     #[test]
     fn plain_locations_use_original_columns_and_ignore_literal_labels() {
         let p = PlainText::from("č😀\u{200b}\u{202e}\r\ně\u{e0041}\u{2028}\u{2060}\r[U+200B]");
