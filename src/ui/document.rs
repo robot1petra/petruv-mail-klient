@@ -138,7 +138,10 @@ pub(super) fn render(
                 }
                 // ScrollViewer measures in infinite horizontal space. Constrain the
                 // star columns so long labels wrap and totals stay in view when possible.
-                let table_width = available.max(92. * *cols as f64);
+                // Reserve the minimum width for the narrowest actual cell.
+                // A six-column span needs one readable label, not six.
+                let narrowest = cells.iter().map(|c| c.across).min().unwrap_or(1).max(1);
+                let table_width = available.max(92. * *cols as f64 / narrowest as f64);
                 let cells = cells
                     .iter()
                     .map(|c| {

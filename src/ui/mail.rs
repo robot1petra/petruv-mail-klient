@@ -570,9 +570,7 @@ impl Client {
                     }
                 }
             }
-            let framed = read_only
-                || (i == crate::html::PLAN_FIXTURE + 3
-                    && cx.input().fixture == Some(crate::html::PLAN_FIXTURE));
+            let framed = read_only || i == crate::html::PLAN_FIXTURE + 3;
             let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
             let content = document::render(
                 blocks,

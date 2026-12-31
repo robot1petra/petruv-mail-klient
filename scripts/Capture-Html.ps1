@@ -232,6 +232,11 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
         $sender = Get-Sentinel $root 'MessageFrom' $app.Id
         $expected = if ($Case.language -eq 'cs') { '^Od\s+' } else { '^From\s+' }
         if (!$sender -or $sender.Current.Name -notmatch $expected) { throw 'Incorrect sender header language.' }
+        if ($Number -in 5,8) {
+            $count = if ($Number -eq 5) { 5 } else { 1 }
+            $panel = Get-Sentinel $root 'InspectionPanel' $app.Id
+            if (!$panel -or !$panel.Current.Name.EndsWith("($count)")) { throw 'Unexpected hidden content count.' }
+        }
         $Case.dpi = [DemoCapture]::GetDpiForWindow($hwnd)
         if (!$Case.dpi) { throw 'Cannot determine window DPI.' }
         $scale = $Case.dpi / 96.0
