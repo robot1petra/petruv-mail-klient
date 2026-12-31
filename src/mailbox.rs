@@ -86,6 +86,7 @@ pub struct Item {
     pub folder: Folder,
     pub body: String,
     unverified_text: bool,
+    pub(crate) plain_locations: crate::inspection::Locations,
     pub attachments: Option<Result<crate::graph::attachments::List, crate::graph::GraphError>>,
     pub html: Option<Rc<Vec<crate::html::Block>>>,
     pub to: String,
@@ -306,6 +307,7 @@ impl Mailbox {
                 let mut item = Item {
                     attachments,
                     unverified_text: read_only,
+                    plain_locations: Default::default(),
                     body,
                     html,
                     to: mail.to_recipients.join("; "),
@@ -409,6 +411,7 @@ impl Mailbox {
             folder: Folder::Drafts,
             body: String::new(),
             unverified_text: false,
+            plain_locations: Default::default(),
             html: None,
             attachments: None,
             to,
@@ -668,6 +671,7 @@ impl Session {
             let item = a.item_mut(index);
             item.body.clear();
             item.unverified_text = false;
+            item.plain_locations = Default::default();
             item.mail.preview = crate::html::citation(&doc)
                 .split_whitespace()
                 .collect::<Vec<_>>()
@@ -678,7 +682,7 @@ impl Session {
             item.html = Some(Rc::new(doc));
         }
     }
-    pub fn set_body(&mut self, index: usize, body: String) {
+    pub fn set_body(&mut self, index: usize, body: crate::inspection::PlainText) {
         let a = &mut self.accounts[self.current];
         if a.read_only && a.selected == Some(index) {
             let item = a.item_mut(index);
@@ -687,7 +691,8 @@ impl Session {
             // could not be inspected. It is for the open reader only.
             item.unverified_text = true;
             item.mail.preview.clear();
-            item.body = crate::inspection::mark(&body);
+            item.body = body.text;
+            item.plain_locations = body.locations;
             item.index();
         }
     }
@@ -780,12 +785,14 @@ mod tests {
         session.set_body(0, "UNVERIFIED-\u{200b}TEXT".into());
         let item = &session.active().items[0];
         assert_eq!(item.body, "UNVERIFIED-[U+200B]TEXT");
+        assert_eq!(item.plain_locations.entries, [(1, 12, 0x200b)]);
         assert!(item.html.is_none() && item.mail.preview.is_empty());
         assert!(!item.search.contains("unverified"));
         assert!(safe_quote(item).is_empty());
         session.set_document(0, crate::html::convert("<p>VISIBLE-NEW</p>", Language::Cs));
         let item = &session.active().items[0];
         assert_eq!(item.mail.preview, "VISIBLE-NEW");
+        assert_eq!(item.plain_locations.total, 0);
         assert!(safe_quote(item).contains("VISIBLE-NEW"));
     }
 

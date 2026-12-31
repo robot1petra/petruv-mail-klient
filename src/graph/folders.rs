@@ -78,7 +78,7 @@ pub(crate) fn directory(
         {
             return Err(InvalidData);
         }
-        item.display_name = display_text(&item.display_name, false);
+        item.display_name = display_text(&item.display_name);
     }
     Ok(Directory {
         parent,

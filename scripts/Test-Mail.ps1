@@ -1632,10 +1632,21 @@ try {
                 if (Get-PilotElements $old) { throw 'Previous reader data retained.' }
             }
             Write-Host 'PASS  Unverified text has a warning, visible Unicode marker and no previous metadata.'
+            $plainPanel = Wait-PilotControl 'PlainInspectionPanel'
+            if (!$plainPanel.Current.Name.EndsWith('(1)')) { throw 'Incorrect plain finding count.' }
+            $plainToggle = $plainPanel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $plainToggle.Expand()
+            $plainFinding = Wait-PilotControl 'PlainFinding'
+            $value = $plainFinding.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
+            $position = if ($Lang -eq 'cs') { '^\u0158\u00e1dek 1 \u00b7 Znak 17 \u00b7 Neviditeln\u00fd znak$' } else { '^Line 1 \u00b7 Character 17 \u00b7 Invisible character$' }
+            if (!$value.IsReadOnly -or $value.Value -cne '[U+200B]' -or $plainFinding.Current.Name -notmatch $position) { throw 'Incorrect plain finding or position.' }
+            $plainToggle.Collapse()
+            Write-Host 'PASS  Plain Unicode panel has one read-only marker with original line, character and reason.'
             Invoke-PilotButton 'PilotMessage0'
             [void](Wait-PilotControl 'PilotBody')
             [void](Wait-PilotControl 'HtmlParagraph')
             if (Get-PilotElements 'IncompleteInspection') { throw 'Fallback warning retained.' }
+            if ((Get-PilotElements 'PlainInspectionPanel') -or (Get-PilotElements 'PlainFinding')) { throw 'Old plain finding retained.' }
             if ((Get-PilotElements 'InlinePicture') -or (Get-PilotElements 'InlineRendered') -or !(Get-PilotElements 'ShowInline')) { throw 'Previous CID grant retained.' }
             Write-Host 'PASS  CID grant expired when changing messages.'
             Write-Host 'PASS  Inspected HTML restored after plain fallback.'
