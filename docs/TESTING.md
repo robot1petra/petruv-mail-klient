@@ -86,3 +86,9 @@ Test-Mail.ps1 v obou jazycích otevře a zruší dvě kontroly na místních dat
 ### Svislé mezery newsletteru
 
 U rozpoznané poznámky za dvěma nabídkami čtečka sdružuje sousední řádky drobného písma. Mezi řádky nesmí ležet jiný viditelný prvek. Capture-Html.ps1 kontroluje na vzorku 8 mezeru mezi jejich rámečky a ve širokém okně i vzdálenost horních hran roční a měsíční volby. Test-Mail.ps1 -Live -CheckNewsletterRows ověří v referenční zprávě po přesunu na konec současnou viditelnost a mezeru obou posledních řádků. V protokolu jsou pouze rozměry. Čitelnost má přednost před přesnou velikostí písma v tiskové předloze.
+
+### B02 – místo pro blokované ilustrace
+
+U velkých externích obrázků se v těle zobrazí nativní zástupná plocha s vysvětlením a alternativním textem. Adresa obrázku není součástí tohoto prvku. Bez stahování se použijí číselné rozměry z atributů nebo jednoduché pixelové údaje z HTML. U šířky alespoň 480 bez známé výšky se výška odhadne na polovinu šířky. Převodník neaplikuje styly zprávy. Ověřený dokument dovolí nejvýše pět velkých ploch na nejvyšší úrovni. Výška odvozená z rozměrů je nejvýše 320 DIP. Dlouhý popisek se smí zalomit. V tabulkách, u malých obrázků a při nepodporovaných rozměrech zůstávají kompaktní popisky.
+
+Tlačítko nad zprávou přepíná velikost zástupných ploch pro dané spuštění aplikace. Neuděluje povolení stahovat obsah. Capture-Html.ps1 u vzorku 12 ověřuje dvě přepnutí, polohu popisku, zachování varování i dostupnost všech alternativních textů při posouvání. Kontrola nepokrývá síťový provoz ani načtení vložených obrázků CID z Graphu.

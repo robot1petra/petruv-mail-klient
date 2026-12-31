@@ -17,6 +17,7 @@ pub enum Command {
     Network(connected::Request),
     Resize(WindowSize),
     Logo(u64, usize),
+    ImageLayout(u64, usize, bool),
     CheckLink(u64, usize, crate::html::Review),
     CancelLink,
     ConfirmLink(std::sync::Arc<crate::html::Review>),
@@ -41,6 +42,7 @@ pub struct Client {
     width: f64,
     live_links: bool,
     review: Option<(std::sync::Arc<crate::html::Review>, bool)>,
+    compact_images: bool,
     logo: bool,
     calendar: bool,
     week: bool,
@@ -161,6 +163,7 @@ impl Component for Client {
             lang: options.lang,
             live_links: !options.offline_test && options.fixture.is_none(),
             review: None,
+            compact_images: false,
             logo: false,
             session,
             width: options.width as f64,
@@ -239,6 +242,11 @@ impl Component for Client {
                     && open::that(url).is_err()
                 {
                     self.review = Some((current, true));
+                }
+            }
+            Command::ImageLayout(epoch, id, compact) => {
+                if self.session.epoch == epoch && self.session.active().selected == Some(id) {
+                    self.compact_images = compact;
                 }
             }
             Command::Logo(epoch, id) => {

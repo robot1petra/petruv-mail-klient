@@ -277,6 +277,33 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
         $Case.dpi = [DemoCapture]::GetDpiForWindow($hwnd)
         if (!$Case.dpi) { throw 'Cannot determine window DPI.' }
         $scale = $Case.dpi / 96.0
+        if ($Number -eq 12) {
+            $offsets = @()
+            foreach ($phase in 0,1,2) {
+                $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+                $toggle = Get-Sentinel $root 'ImageLayout' $app.Id
+                $body = Get-Sentinel $root 'HtmlBody' $app.Id
+                $ready = Get-Sentinel $root 'HtmlReady' $app.Id
+                if (!$toggle -or !$body -or !$ready -or !(Get-Sentinel $root 'ImageOnlyWarning' $app.Id)) { throw 'Missing image controls.' }
+                $label = if ($Case.language -eq 'cs') {
+                    if ($phase -eq 1) { 'Zachovat' } else { 'Zmen' }
+                } else {
+                    if ($phase -eq 1) { 'Reserve' } else { 'Compact' }
+                }
+                if (!$toggle.Current.Name.StartsWith($label)) { throw 'Image layout command mismatch.' }
+                $first = Get-Sentinel $body 'HtmlNotice' $app.Id
+                if (!$first -or !$first.Current.Name.Contains($markers[0])) { throw 'First image label missing.' }
+                $offsets += [Math]::Round(($first.Current.BoundingRectangle.Top - $toggle.Current.BoundingRectangle.Bottom)/$scale,1)
+                if ($phase -lt 2) {
+                    $toggle.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    Start-Sleep -Milliseconds 650
+                }
+            }
+            $Case.imageOffsets = $offsets
+            if ($offsets[0] - $offsets[1] -lt 45 -or [Math]::Abs($offsets[0] - $offsets[2]) -gt 2) {
+                throw 'Compact mode did not reduce and restore image space.'
+            }
+        }
         $scroll = $null
         if ($FullScroll) {
             [void]$body.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll)
@@ -475,7 +502,7 @@ try {
         foreach ($size in $Width) {
             $case = [ordered]@{
                 language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}; footerXs = @{}; footerGap = $null; actionSteps = @{}
-                imageWarning = $false; findings = 0; attachmentVerified = $false
+                imageWarning = $false; imageOffsets = @(); findings = 0; attachmentVerified = $false
                 target = $false; asciiHost = $false; unicodeHost = $false; domainWeights = @(); form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false
