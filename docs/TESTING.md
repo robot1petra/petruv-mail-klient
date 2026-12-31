@@ -1,5 +1,11 @@
 # Ověření na místních vzorech
 
+## P01 · Rozpracovaný dotaz a výsledky ze serveru
+
+Při hledání v připojené poště ověřte, že se nad výsledky zobrazuje rozsah celé schránky a naposledy použitý dotaz. Po změně textu musí zůstat původní výsledky označené původním dotazem. Novější rozepsaný text se při dokončení předchozího hledání ani při obnovení výsledků nesmí přepsat. Pokud se dotaz liší, načítání další stránky starých výsledků není dostupné. Křížek vedle souhrnu vrátí původní složku. Na úzké ploše se nejprve vraťte ze zprávy na seznam.
+
+Živá kontrola s -DeliveryTag použije značku dříve doručeného HTML. Po úspěchu vyzkouší dotaz s nepodporovanými uvozovkami, zkontroluje zachování výsledků, hledá náhodnou testovací značku bez shody a zruší hledání. Chybný dotaz nesmí stavem napodobit prázdný výsledek. Testy Rustu simulují také chybu sítě a další psaní během čekání na odpověď. Výpadek sítě se na živém účtu nevyvolává.
+
 ## P01 · Všechny složky
 
 V připojené poště použijte **Všechny složky** pod šesti zkratkami. Při šířce pod 780 DIP je stejná volba v nabídce **Složky**. Seznam obsahuje viditelné složky vrácené Microsoft Graphem, včetně výchozích. Výběr názvu otevře zprávy. Tlačítko **Podsložky** otevře další úroveň. Dalších 50 složek se načte na vyžádání. Šipka vrátí předchozí stránku nebo úroveň, křížek zavře výběr. Hledání zůstává pro celý účet.

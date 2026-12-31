@@ -223,12 +223,22 @@ impl Client {
                 )),
             ));
         let list: View = if a.visible.is_empty() {
-            text(if a.query.trim().is_empty() && !a.unread && !searching {
+            let previous = self.connection.search.unsuccessful();
+            text(if previous {
+                l.pick(
+                    "Předchozí seznam je prázdný.",
+                    "The previous list is empty.",
+                )
+            } else if a.query.trim().is_empty() && !a.unread && !searching {
                 l.pick("Složka je prázdná.", "This folder is empty.")
             } else {
                 l.pick("Žádné výsledky.", "No results.")
             })
-            .automation_id(if a.items.is_empty() {
+            .automation_id(if previous {
+                "PreviousEmpty"
+            } else if searching && a.items.is_empty() {
+                "SearchEmpty"
+            } else if a.items.is_empty() {
                 "PilotEmpty"
             } else {
                 "NoMatches"
@@ -276,8 +286,12 @@ impl Client {
                 .into()
         };
         Grid::new()
-            .rows([G::Auto, G::STAR])
-            .children((header, Border::new().grid_row(1).content(list)))
+            .rows([G::Auto, G::Auto, G::STAR])
+            .children((
+                header,
+                self.search_summary(cx, interactive),
+                Border::new().grid_row(2).content(list),
+            ))
             .into()
     }
 

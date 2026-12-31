@@ -581,7 +581,7 @@ impl Client {
             .automation_name(label)
             .automation_id("Search")
             .text(if online {
-                &self.connection.query
+                &self.connection.search.draft
             } else {
                 &self.session.active().query
             })
