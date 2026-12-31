@@ -232,6 +232,16 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
         $sender = Get-Sentinel $root 'MessageFrom' $app.Id
         $expected = if ($Case.language -eq 'cs') { '^Od\s+' } else { '^From\s+' }
         if (!$sender -or $sender.Current.Name -notmatch $expected) { throw 'Incorrect sender header language.' }
+        if ($Number -eq 6) {
+            $attachment = Get-Sentinel $root 'AttachmentName' $app.Id
+            $details = Get-Sentinel $root 'AttachmentDetails' $app.Id
+            $warning = Get-Sentinel $root 'AttachmentWarning' $app.Id
+            if (!$attachment -or !$attachment.Current.Name.EndsWith('doklad[U+202E]fdp.exe') -or
+                !$details -or !$details.Current.Name.EndsWith(".exe $([char]0x00b7) 1536 B") -or
+                !$warning -or !$warning.Current.Name.Contains([char]0x00b7) -or
+                $attachment.Current.Name.Contains([char]0x202e)) { throw 'Incorrect attachment metadata or warning.' }
+            $Case.attachmentVerified = $true
+        }
         if ($Number -in 5,6,8) {
             $count = if ($Number -eq 5) { 5 } elseif ($Number -eq 6) { 3 } else { 1 }
             $panel = Get-Sentinel $root 'InspectionPanel' $app.Id
@@ -389,6 +399,7 @@ try {
         foreach ($size in $Width) {
             $case = [ordered]@{
                 language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}
+                attachmentVerified = $false
                 target = $false; form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false

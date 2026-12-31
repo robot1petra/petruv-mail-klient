@@ -247,6 +247,19 @@ impl Account {
         }
     }
 
+    pub fn attachments(&self, index: usize) -> Result<graph::attachments::List, GraphError> {
+        let row = self
+            .data
+            .messages
+            .get(index)
+            .filter(|m| m.attachment)
+            .ok_or(GraphError::InvalidData)?;
+        match &self.source {
+            Source::Graph(token) => graph::attachments::list(token, &row.id),
+            Source::Local => graph::attachments::sample(false),
+        }
+    }
+
     pub fn body(&self, index: usize) -> Result<String, GraphError> {
         let row = self
             .data
@@ -277,7 +290,7 @@ impl Account {
                 time: "09:15".into(),
                 preview: "Plain text only.".into(),
                 unread: true,
-                attachment: false,
+                attachment: true,
             }],
             events: [
                 (540, 30, "Demo · 09"),
@@ -345,6 +358,11 @@ mod tests {
         );
         assert!(refreshed.body(0).unwrap().contains("<b>Test</b>"));
         assert!(refreshed.data.messages[0].unread);
+        assert_eq!(
+            refreshed.attachments(0).unwrap().entries[0].name,
+            "Program porady.pdf"
+        );
+        assert_eq!(refreshed.attachments(1), Err(GraphError::InvalidData));
         assert_eq!(refreshed.body(1), Err(GraphError::InvalidData));
     }
 

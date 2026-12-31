@@ -2,6 +2,7 @@
 //! Untrusted strings are display text only. Never pass them to an HTML/RTF parser,
 //! shell, auto-linker or URL loader.
 
+pub mod attachments;
 pub(crate) mod delivery;
 
 use crate::mailbox::Folder;

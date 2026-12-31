@@ -83,6 +83,7 @@ pub struct Item {
     pub mail: Message,
     pub folder: Folder,
     pub body: String,
+    pub attachments: Option<Result<crate::graph::attachments::List, crate::graph::GraphError>>,
     pub html: Option<Rc<Vec<crate::html::Block>>>,
     pub to: String,
     pub cc: String,
@@ -280,7 +281,14 @@ impl Mailbox {
                 if !read_only && mail.to_recipients.is_empty() {
                     mail.to_recipients.push(snapshot.address.clone());
                 }
+                // The multilingual demo uses the same Graph metadata projection
+                // as the live reader. Never inject sample data into a real account.
+                let unicode = html.is_some() && index == 3 + 5;
+                mail.attachment |= unicode;
+                let attachments = (!read_only && mail.attachment)
+                    .then(|| crate::graph::attachments::sample(unicode));
                 let mut item = Item {
+                    attachments,
                     body,
                     html,
                     to: mail.to_recipients.join("; "),
@@ -383,6 +391,7 @@ impl Mailbox {
             folder: Folder::Drafts,
             body: String::new(),
             html: None,
+            attachments: None,
             to,
             cc,
             bcc: String::new(),
@@ -610,6 +619,23 @@ impl Session {
         }
         a.refresh();
     }
+    pub fn set_attachments(
+        &mut self,
+        epoch: u64,
+        index: usize,
+        value: Result<crate::graph::attachments::List, crate::graph::GraphError>,
+    ) {
+        if self.epoch != epoch {
+            return;
+        }
+        let a = &mut self.accounts[self.current];
+        if a.read_only
+            && a.selected == Some(index)
+            && a.items.get(index).is_some_and(|item| item.mail.attachment)
+        {
+            a.item_mut(index).attachments = Some(value);
+        }
+    }
     pub fn set_document(&mut self, index: usize, doc: Vec<crate::html::Block>) {
         let a = &mut self.accounts[self.current];
         if a.read_only && a.selected == Some(index) {
@@ -710,6 +736,26 @@ impl Layout {
 mod tests {
     use super::*;
     use Action::{Cancel, Confirm, Edit, Open, Reply, Report, Search, Send};
+    #[test]
+    fn attachment_metadata_stays_with_its_message_and_account() {
+        let mut session = Session::default();
+        let mut snapshot = demo::accounts().remove(0);
+        snapshot.messages.truncate(9);
+        snapshot.messages[8].attachment = true;
+        session.replace_inbox(snapshot.clone(), Language::Cs);
+        let epoch = session.epoch;
+        session.dispatch(epoch, Open(8));
+        assert!(session.active().items[8].attachments.is_none());
+        session.dispatch(epoch, Open(0));
+        session.set_attachments(epoch, 8, crate::graph::attachments::sample(true));
+        assert!(session.active().items[8].attachments.is_none());
+        session.set_attachments(epoch, 0, crate::graph::attachments::sample(false));
+        assert!(matches!(session.active().items[0].attachments, Some(Ok(_))));
+        session.replace_inbox(snapshot, Language::En);
+        session.dispatch(session.epoch, Open(0));
+        session.set_attachments(epoch, 0, crate::graph::attachments::sample(true));
+        assert!(session.active().items[0].attachments.is_none());
+    }
     #[test]
     fn read_only_inbox_never_receives_fixture_markup_or_simulates_writes() {
         let mut session = Session::default();
