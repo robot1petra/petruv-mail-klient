@@ -417,7 +417,7 @@ function Measure-NewsletterSpacing {
         }
         $maxDx = [Math]::Round($maxDx,1)
         $script:stage = "checking font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP"
-        if ($fontMatches -lt 25 -or $widthMatches -lt 25 -or $wrapMatches -ne 28 -or $maxDx -gt 10) { throw 'Geometry regression.' }
+        if ($fontMatches -ne 28 -or $widthMatches -ne 28 -or $wrapMatches -ne 28 -or $maxDx -gt 10) { throw 'Geometry regression.' }
         Write-Host "PASS  Reference font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP."
         foreach ($n in ($lineLengths.Keys | Sort-Object)) {
             $script:stage = "checking line breaks within paragraph $n"
@@ -474,6 +474,7 @@ function Measure-NewsletterSpacing {
         $worst = [Math]::Round($worst,1)
         $script:stage = "checking mean absolute error $avg DIP and maximum $worst DIP"
         if ($sum/23 -gt 2.5 -or $worst -gt 8) { throw 'Spacing regression.' }
+        if ([Math]::Abs($measured[28]-$expectedGap[28]) -gt 2) { throw 'Fine print leading regression.' }
         Write-Host "PASS  23 reference distances, mean absolute error $avg DIP, maximum $worst DIP."
     } finally {
         $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$saved)
