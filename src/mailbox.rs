@@ -56,6 +56,7 @@ pub enum Action {
     Unread,
     Reverse,
     Open(usize),
+    SetUnread(usize, bool),
     Close,
     Write,
     Reply(usize),
@@ -410,6 +411,7 @@ impl Mailbox {
             preview: String::new(),
             time: chrono::Local::now().format("%H:%M").to_string(),
             unread: false,
+            read_receipt_requested: Some(false),
             attachment: false,
         };
         let mut item = Item {
@@ -464,9 +466,15 @@ impl Mailbox {
             Reverse => self.reverse = !self.reverse,
             Open(i) if self.visible.contains(&i) => {
                 self.selected = Some(i);
-                if !self.read_only && self.items[i].mail.unread {
+                if !self.read_only
+                    && self.items[i].mail.unread
+                    && self.items[i].mail.read_receipt_requested == Some(false)
+                {
                     self.item_mut(i).mail.unread = false;
                 }
+            }
+            SetUnread(i, value) if active(i) && !draft(i) => {
+                self.item_mut(i).mail.unread = value;
             }
             Close => {
                 if self.selected.is_some_and(draft) {
@@ -911,7 +919,13 @@ mod tests {
         snapshot.messages[3].unread = true;
         session.replace_inbox(snapshot, Language::Cs);
         let epoch = session.epoch;
-        for action in [Open(3), Reply(3), Report(3), Action::Write] {
+        for action in [
+            Open(3),
+            Action::SetUnread(3, false),
+            Reply(3),
+            Report(3),
+            Action::Write,
+        ] {
             session.dispatch(epoch, action);
         }
         assert_eq!(session.active().selected, Some(3));
@@ -920,6 +934,34 @@ mod tests {
         assert!(item.mail.unread && item.html.is_none() && item.body.is_empty());
         session.set_body(3, "live".into());
         assert_eq!(session.active().items[3].body, "live");
+    }
+
+    #[test]
+    fn receipt_or_unknown_status_defers_read_until_explicit_choice() {
+        let mut s = Session::local();
+        s.dispatch(0, Action::Unread);
+        let initial = s.active().counts[Folder::Inbox as usize];
+        for request in [Some(true), None] {
+            s.accounts[0].item_mut(1).mail.read_receipt_requested = request;
+            s.dispatch(0, Open(1));
+            assert_eq!(s.active().selected, Some(1));
+            assert!(s.active().items[1].mail.unread);
+            assert!(s.active().visible.contains(&1));
+            s.dispatch(1, Action::SetUnread(1, false));
+            s.dispatch(0, Action::SetUnread(6, false));
+            assert_eq!(s.active().counts[Folder::Inbox as usize], initial);
+            s.dispatch(0, Action::SetUnread(1, false));
+            assert!(!s.active().visible.contains(&1));
+            assert_eq!(s.active().counts[Folder::Inbox as usize], initial - 1);
+            s.dispatch(0, Action::SetUnread(1, true));
+            assert!(s.active().visible.contains(&1));
+            assert_eq!(s.active().counts[Folder::Inbox as usize], initial);
+            s.dispatch(0, Action::Close);
+            s.dispatch(0, Action::SetUnread(1, false));
+            assert!(s.active().items[1].mail.unread);
+        }
+        s.dispatch(0, Open(6));
+        assert!(!s.active().items[6].mail.unread);
     }
 
     #[test]

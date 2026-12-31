@@ -461,7 +461,7 @@ impl Client {
                 .into()
         } else {
             let mut tools = vec![
-                tool(Symbol::MailReply, reply, width >= 357.)
+                tool(Symbol::MailReply, reply, width >= 395.)
                     .on_click(self.act(cx, Action::Reply(i)))
                     .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
                         AcceleratorKey::R,
@@ -470,6 +470,25 @@ impl Client {
                     )]))
                     .tooltip(reply),
             ];
+            let (symbol, caption, id) = if m.unread {
+                (
+                    Symbol::Read,
+                    l.pick("Označit jako přečtené", "Mark as read"),
+                    "MarkRead",
+                )
+            } else {
+                (
+                    Symbol::Mail,
+                    l.pick("Označit jako nepřečtené", "Mark as unread"),
+                    "MarkUnread",
+                )
+            };
+            tools.push(
+                tool(symbol, caption, false)
+                    .automation_id(id)
+                    .on_click(self.act(cx, Action::SetUnread(i, !m.unread)))
+                    .tooltip(caption),
+            );
             if matches!(
                 item.folder,
                 Folder::Junk | Folder::Archive | Folder::Deleted
@@ -500,7 +519,7 @@ impl Client {
                 tools.push(labeled(
                     Symbol::ReportHacked,
                     l.pick("Nahlásit spam", "Report spam"),
-                    width >= 495.,
+                    width >= 533.,
                     self.act(cx, Action::Report(i)),
                 ));
             }
@@ -575,6 +594,20 @@ impl Client {
                     reply_addresses(item, l)
                 ),
             ));
+        }
+        if m.read_receipt_requested == Some(true)
+            && !matches!(item.folder, Folder::Sent | Folder::Drafts)
+            && !m.from.eq_ignore_ascii_case(&self.session.active().address)
+        {
+            pieces.push(Border::new()
+                .background(ThemeBrush::CardBackground)
+                .padding(12.)
+                .corner_radius(6.)
+                .content(text(l.pick(
+                    "Odesílatel žádá potvrzení o přečtení. Petr Mail ho automaticky neodesílá.",
+                    "The sender requested a read receipt. Petr Mail does not send one automatically.",
+                )).automation_id("ReadReceiptNotice"))
+                .into());
         }
         let to = if item.to.is_empty() {
             l.pick("Neuvedeno", "Not listed")

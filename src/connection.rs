@@ -515,6 +515,7 @@ impl Account {
                 time: "09:15".into(),
                 preview: "Plain text only.".into(),
                 unread: true,
+                read_receipt_requested: Some(false),
                 attachment: true,
             }],
             events: [

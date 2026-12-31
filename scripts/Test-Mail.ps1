@@ -1388,8 +1388,26 @@ function Assert-ExternalSample([string]$Theme) {
             ([bool](Get-PilotElements 'MessageReplyTo') -ne ($index -eq 1))) {
             throw 'Wrong external or reply-to warning.'
         }
+        if ($index -eq 1) {
+            $notice = Wait-PilotControl 'ReadReceiptNotice'
+            $script:stage = 'checking deferred read and manual status in the offline sample'
+            $prefix = if ($Lang -eq 'cs') { 'Odes' } else { 'The sender requested a read receipt' }
+            $unread = if ($Lang -eq 'cs') { 'Nep' } else { 'Unread' }
+            $read = if ($Lang -eq 'cs') { "P$([char]345)e" } else { 'Read' }
+            if (!$notice.Current.Name.StartsWith($prefix) -or !(Get-PilotElements 'PilotMessage1').Current.Name.StartsWith($unread)) {
+                throw 'Receipt request did not defer read.'
+            }
+            Invoke-PilotButton 'MarkRead'
+            [void](Wait-PilotControl 'MarkUnread' -Absent 'MarkRead')
+            if (!(Get-PilotElements 'PilotMessage1').Current.Name.StartsWith($read)) { throw 'Read status missing.' }
+            Invoke-PilotButton 'MarkUnread'
+            [void](Wait-PilotControl 'MarkRead' -Absent 'MarkUnread')
+            if (!(Get-PilotElements 'PilotMessage1').Current.Name.StartsWith($unread)) { throw 'Unread status missing.' }
+            Write-Host "PASS  Read receipt notice, deferred read and both manual status changes ($Theme)."
+        } elseif (Get-PilotElements 'ReadReceiptNotice') { throw 'Receipt notice crossed messages.' }
         Invoke-PilotButton 'PilotMessage0'
         [void](Wait-PilotControl 'HtmlReady' -Absent 'ExternalWarning')
+        if (Get-PilotElements 'ReadReceiptNotice') { throw 'Receipt notice remained on internal mail.' }
         if (!(Get-PilotElements 'MessageFrom').Current.Name.Contains('jana.mala@studio.example')) {
             throw 'Unexpected internal sample.'
         }
