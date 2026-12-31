@@ -109,7 +109,15 @@ struct Style {
     depth: usize,
     list: usize,
 }
+#[derive(Default)]
+struct Joins {
+    candidates: std::collections::HashMap<usize, usize>,
+    confirmed: std::cell::RefCell<std::collections::HashSet<usize>>,
+}
 struct Builder {
+    joins: std::rc::Rc<Joins>,
+    pending_joins: Vec<(usize, usize)>,
+    boundary: usize,
     suppression: std::rc::Rc<std::collections::HashSet<usize>>,
     l: Language,
     blocks: Vec<Block>,
@@ -160,6 +168,9 @@ impl Builder {
     fn new(l: Language) -> Self {
         Self {
             l,
+            joins: Default::default(),
+            pending_joins: Vec::new(),
+            boundary: 0,
             suppression: Default::default(),
             blocks: vec![],
             pending_links: vec![],
@@ -175,7 +186,83 @@ impl Builder {
             space: false,
         }
     }
+    // Inspect only adjacent runs inside one paragraph and one link scope.
+    // Collapse the joined word into one run so native shaping and the second
+    // validation pass both receive the complete sequence.
+    fn finish_joins(&mut self) {
+        if !self.pending_joins.is_empty() {
+            let mut end = self.runs.len();
+            while let Some((at, _)) = self.pending_joins.last().copied() {
+                let mut start = at;
+                let mut stop = at + 1;
+                let edge = |i: usize| {
+                    self.runs[i].text.starts_with(['\u{200c}', '\u{200d}'])
+                        || self.runs[i - 1].text.ends_with(['\u{200c}', '\u{200d}'])
+                };
+                while start > self.boundary && edge(start) {
+                    start -= 1
+                }
+                while stop < end && edge(stop) {
+                    stop += 1
+                }
+                let joined = self.runs[start..stop]
+                    .iter()
+                    .map(|r| r.text.as_str())
+                    .collect::<String>();
+                let valid =
+                    stop - start > 1 && joined.len() <= 65536 && visible_text(&joined) == joined;
+                while let Some(&(i, index)) = self.pending_joins.last() {
+                    if i < start {
+                        break;
+                    }
+                    self.pending_joins.pop();
+                    if valid {
+                        self.joins.confirmed.borrow_mut().insert(index);
+                    } else {
+                        self.runs[i].text = visible_text(&self.runs[i].text);
+                    }
+                }
+                if valid {
+                    let first = &self.runs[start];
+                    let last = &self.runs[stop - 1];
+                    let from = first.text.rfind(char::is_whitespace).map_or(0, |i| {
+                        i + first.text[i..].chars().next().unwrap().len_utf8()
+                    });
+                    let to = joined.len() - last.text.len()
+                        + last
+                            .text
+                            .find(char::is_whitespace)
+                            .unwrap_or(last.text.len());
+                    let mut replacement = Vec::with_capacity(3);
+                    if from > 0 {
+                        replacement.push(Run {
+                            text: joined[..from].to_owned(),
+                            bold: first.bold,
+                            italic: first.italic,
+                        });
+                    }
+                    replacement.push(Run {
+                        text: joined[from..to].to_owned(),
+                        bold: first.bold,
+                        italic: first.italic,
+                    });
+                    if to < joined.len() {
+                        replacement.push(Run {
+                            text: joined[to..].to_owned(),
+                            bold: last.bold,
+                            italic: last.italic,
+                        });
+                    }
+                    self.runs.splice(start..stop, replacement);
+                }
+                end = start;
+            }
+        }
+        self.boundary = self.runs.len();
+    }
     fn flush(&mut self) {
+        self.finish_joins();
+        self.boundary = 0;
         if !self.runs.is_empty() {
             self.blocks.push(Block::Paragraph {
                 runs: std::mem::take(&mut self.runs),
@@ -199,8 +286,11 @@ impl Builder {
         self.blocks.push(b);
     }
     fn add(&mut self, raw: &str, s: Style) {
+        self.append(&visible_text(raw), s);
+    }
+    fn append(&mut self, raw: &str, s: Style) {
         let mut value = String::new();
-        for c in visible_text(raw).chars() {
+        for c in raw.chars() {
             if !s.pre && c.is_ascii_whitespace() {
                 self.space = true;
                 continue;
@@ -250,7 +340,12 @@ impl Builder {
             .unwrap_or(1);
         for child in el.children() {
             if let Node::Text(t) = child.value() {
-                self.add(t, s);
+                if let Some(&index) = self.joins.candidates.get(&std::ptr::from_ref(t).addr()) {
+                    self.pending_joins.push((self.runs.len(), index));
+                    self.append(t, s);
+                } else {
+                    self.add(t, s);
+                }
             } else if let Some(node) = Element::wrap(child) {
                 if name(node) == "li" && !self.suppression.contains(&crate::inspection::key(node)) {
                     self.flush();
@@ -427,7 +522,9 @@ impl Builder {
                 self.note(label, &alt, logo);
             }
             "a" => {
+                self.finish_joins();
                 self.children(el, s);
+                self.finish_joins();
                 if let Some(href) = el.attr("href") {
                     let target = visible_text(href.trim());
                     if target.starts_with("https://")
@@ -437,6 +534,7 @@ impl Builder {
                         if self.runs.len() == 1 && self.runs[0].text == target {
                             // The full URL already is the entire label. Show one explicit target.
                             self.runs.clear();
+                            self.boundary = 0;
                         }
                         self.pending_links.push(target);
                     } else {
@@ -568,6 +666,7 @@ impl Builder {
                 busy[col..col + across].fill(row + down);
                 let mut builder = Self::new(self.l);
                 builder.suppression = self.suppression.clone();
+                builder.joins = self.joins.clone();
                 builder.element(td, s);
                 builder.flush();
                 cells.push(Cell {
@@ -631,11 +730,22 @@ pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
         );
     } else {
         let html = Html::parse_document(input);
-        let findings = crate::inspection::inspect(&html, l);
+        let mut findings = crate::inspection::inspect(&html, l);
+        b.joins = std::rc::Rc::new(Joins {
+            candidates: findings.joins,
+            ..Default::default()
+        });
         b.suppression = std::rc::Rc::new(findings.suppressed);
         b.element(html.root_element(), Style::default());
         b.flush();
         let incomplete=findings.incomplete || b.blocks.iter().any(|b|matches!(b,Block::Placeholder{label,..} if label==l.pick("Příliš hluboké vnoření","Nesting limit reached")));
+        let confirmed = b.joins.confirmed.borrow();
+        let mut i = 0;
+        findings.entries.retain(|_| {
+            let keep = !confirmed.contains(&i);
+            i += 1;
+            keep
+        });
         if incomplete || !findings.entries.is_empty() {
             b.blocks.push(Block::Inspection {
                 entries: findings.entries,
@@ -1378,6 +1488,52 @@ mod tests {
             ))
             .is_empty()
         );
+    }
+    #[test]
+    fn inline_joiners_keep_their_context_but_never_cross_links_or_hidden_content() {
+        for lang in [Cs, En] {
+            let input = "<p>Rodina 👨<span>&#x200d;</span>👩<b>&#x200d;👧&#x200d;👦 konec</b></p><p>می<span>&#x200c;</span>روم</p>";
+            let mut blocks = convert(input, lang);
+            assert!(validate(&mut blocks));
+            assert_eq!(citation(&blocks), "Rodina 👨‍👩‍👧‍👦 konec\nمی‌روم");
+            assert!(
+                matches!(&blocks[0],Block::Paragraph{runs,..} if runs.last().is_some_and(|r|r.bold && r.text==" konec"))
+            );
+            assert!(!blocks.iter().any(|b| matches!(b, Block::Inspection { .. })));
+            for input in [
+                "<p>👨<a href='https://example.test'>&#x200d;</a>👧</p>",
+                "<p>👨<span>&#x200d;</span><span hidden>secret</span>👧</p>",
+                "<p>👨&#x200d;</p><p>👧</p>",
+                "<p>a<span>&#x200d;</span>b</p>",
+            ] {
+                let mut blocks = convert(input, lang);
+                assert!(validate(&mut blocks));
+                assert!(citation(&blocks).contains("[U+200D]"));
+                assert!(
+                    matches!(blocks.last(),Some(Block::Inspection{entries,..}) if entries.iter().any(|e|e.text.contains("[U+200D]")))
+                );
+            }
+        }
+    }
+    #[test]
+    fn multilingual_fixture_keeps_only_real_unicode_findings() {
+        for lang in [Cs, En] {
+            let mut blocks = document(5, lang);
+            assert!(validate(&mut blocks));
+            let text = citation(&blocks);
+            for expected in [
+                "👨‍👩‍👧‍👦",
+                "می‌روم",
+                "po[U+200B]sta@example.test",
+                "doklad[U+202E].pdf",
+                "A[U+E0041][U+E0042][U+E007F]B",
+            ] {
+                assert!(text.contains(expected), "{expected}");
+            }
+            assert!(
+                matches!(blocks.last(),Some(Block::Inspection{entries,incomplete:false}) if entries.len()==3 && entries.iter().all(|e|e.position>0 && !e.preview && e.text.contains("[U+")))
+            );
+        }
     }
     #[test]
     fn invisible_entity_has_a_visible_code() {

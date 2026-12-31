@@ -753,6 +753,19 @@ mod tests {
             row.plain_text("Aa")
         };
         assert_eq!(accept("Text", "Aa", "a\r\nb\tc"), Ok("a\nb\tc".into()));
+        assert_eq!(
+            accept(
+                "Text",
+                "Aa",
+                "po\u{200b}sta@example.test doklad\u{202e}.pdf A\u{e0041}\u{e0042}\u{e007f}B"
+            ),
+            Ok(
+                "po[U+200B]sta@example.test doklad[U+202E].pdf A[U+E0041][U+E0042][U+E007F]B"
+                    .into()
+            )
+        );
+        let legitimate = "Čeština سلام می‌روم 👨‍👩‍👧‍👦";
+        assert_eq!(accept("Text", "Aa", legitimate), Ok(legitimate.into()));
         assert_eq!(accept("html", "Aa", "<img>"), Err(InvalidData));
         assert_eq!(accept("text", "aa", "data"), Err(InvalidData));
         assert_eq!(accept("text", "Aa", &"X".repeat(MIB + 1)), Err(InvalidData));

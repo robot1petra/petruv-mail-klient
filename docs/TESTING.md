@@ -35,9 +35,9 @@ Jedenáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovn
 | 3 | Vlákno z Wordu | Dvě úrovně citací, zvýraznění, adresa Evy a poslední podpis. Podtržení se zatím převádí na běžný text. |
 | 4 | Pozvánka | Čas, místo, organizátorka, číslovaný seznam, Teams a ICS včetně cílů. Odkazy jsou neaktivní. |
 | 5 | Aktivní obsah | Varování u obrázku, SVG, rámce, videa a formuláře. Text formuláře je neaktivní. Zobrazený text odkazu a cíl se liší. Žádné původní skripty, žádné načítání. |
-| 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. |
+| 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. Rodinné emoji a perské slovo rozdělené formátováním bez varování. Přesně tři nálezy pro skrytý znak v adrese, změnu směru v ukázkovém názvu souboru a skryté značky Unicode. Jde o text v těle, nikoli přílohu. |
 | 7 | Tmavá šablona | Čitelný kontrast se systémovými barvami a zalomení dlouhé adresy. Ověřit i po přepnutí motivu. |
-| 8 | Galerie na cestách | Oba tarify, roční i měsíční ceny a patička. Při šířce 465 DIP tarify pod sebou. |
+| 8 | Galerie na cestách | Oba tarify, roční i měsíční ceny, různě dlouhé popisy blokovaných obrázků a patička. Při šířce 465 DIP tarify pod sebou. |
 | 9 | Oznámení | Viditelný cíl odkazu i upozornění na neaktivní formulář a tlačítko. |
 | 10 | Okraj tabulky | Čítárna a hodnota 7 v poslední buňce. |
 | 11 | Rozměry | Obě pololetí a konec zprávy. |
