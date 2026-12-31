@@ -126,6 +126,15 @@ pub enum Block {
     Rule,
 }
 
+// Preserve textual boundaries only. Native controls still wrap to the viewport.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Spacing {
+    #[default]
+    Collapse,
+    Lines,
+    Preserve,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Style {
     bold: bool,
@@ -139,7 +148,7 @@ struct Style {
     secondary: bool,
     compact_heading: bool,
     quote: usize,
-    pre: bool,
+    spacing: Spacing,
     depth: usize,
     list: usize,
 }
@@ -400,12 +409,21 @@ impl Builder {
     fn append(&mut self, raw: &str, s: Style) {
         let mut value = String::new();
         for c in raw.chars() {
-            if !s.pre && c.is_ascii_whitespace() {
+            if c == '\n' && s.spacing != Spacing::Collapse {
+                self.space = false;
+                value.push('\n');
+                continue;
+            }
+            if s.spacing != Spacing::Preserve && c.is_ascii_whitespace() {
                 self.space = true;
                 continue;
             }
             if self.space
-                && (!value.is_empty() || self.runs.last().is_some_and(|r| !r.text.ends_with('\n')))
+                && if value.is_empty() {
+                    self.runs.last().is_some_and(|r| !r.text.ends_with('\n'))
+                } else {
+                    !value.ends_with('\n')
+                }
             {
                 value.push(' ');
             }
@@ -415,7 +433,9 @@ impl Builder {
         // A text node containing only a non-breaking space may be the
         // separator between two formatted parts of an amount or a name.
         let separator = !self.runs.is_empty() && value.contains(['\u{a0}', '\u{202f}']);
-        if value.is_empty() || (!s.pre && !separator && value.trim().is_empty()) {
+        if value.is_empty()
+            || (s.spacing == Spacing::Collapse && !separator && value.trim().is_empty())
+        {
             return;
         }
         if let Some(label) = &mut self.link_label
@@ -630,7 +650,14 @@ impl Builder {
             && (tag == "a"
                 || (el.child_elements().any(|e| name(e) == "a")
                     && el.text().map(str::len).sum::<usize>() < 110));
-        s.pre |= tag == "pre";
+        s.spacing = match style_value(el, "white-space").to_ascii_lowercase().as_str() {
+            "pre" | "pre-wrap" | "break-spaces" => Spacing::Preserve,
+            "pre-line" => Spacing::Lines,
+            "normal" | "nowrap" | "initial" => Spacing::Collapse,
+            "inherit" | "unset" => s.spacing,
+            _ if tag == "pre" => Spacing::Preserve,
+            _ => s.spacing,
+        };
         if tag == "blockquote" {
             s.quote += 1;
         }
@@ -674,7 +701,13 @@ impl Builder {
         let alt = attr_label(el);
         match tag {
             "br" => {
-                self.add("\n", Style { pre: true, ..s });
+                self.add(
+                    "\n",
+                    Style {
+                        spacing: Spacing::Preserve,
+                        ..s
+                    },
+                );
             }
             "hr" => self.push(Block::Rule),
             "img" => {
@@ -2167,6 +2200,50 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn formatted_lines_survive_conversion_and_citation() {
+        for lang in [Cs, En] {
+            for (html, expected) in [
+                (
+                    "<p style='white-space:PRE-wrap !important'>A  B\n  <b>C</b>   D</p>",
+                    "A  B\n  C   D",
+                ),
+                (
+                    "<p style='white-space:pre-line'>A    B   \n  C \n\n  D</p>",
+                    "A B\nC\n\nD",
+                ),
+                (
+                    "<p style='white-space:pre-line'><b>A </b>\n  <i>B</i></p>",
+                    "A\nB",
+                ),
+                (
+                    "<pre>A  <span style='white-space:normal'>B\n   C</span>  D</pre>",
+                    "A  B C  D",
+                ),
+                (
+                    "<p style='white-space:break-spaces'>A  B\nC</p>",
+                    "A  B\nC",
+                ),
+                // The hidden-content notice separates visible paragraphs. Never
+                // join tokens across that boundary in the outgoing citation.
+                (
+                    "<p style='white-space:break-spaces'>A  <span hidden>PRIVATE</span>B\nC</p>",
+                    "A  \nB\nC",
+                ),
+                ("<p>A  <br>  B</p><p>C\n D</p>", "A\nB\nC D"),
+                (
+                    "<blockquote style='white-space:pre-wrap'>A\n  B</blockquote>",
+                    "> A\n>   B",
+                ),
+            ] {
+                let mut blocks = convert(html, lang);
+                assert!(validate(&mut blocks));
+                assert_eq!(citation(&blocks), expected, "{html}");
+            }
+            assert!(citation(&document(2, lang)).contains("> 09:00  Studio\n>   10:30  Tisk"));
+        }
+    }
+
     #[test]
     fn word_spacing_preserves_visible_boundaries_only() {
         for lang in [Cs, En] {
