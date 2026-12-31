@@ -31,10 +31,12 @@ param(
     [Parameter(ParameterSetName = 'Live')][switch] $CheckAttachmentList,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletterRows,
+    [Parameter(ParameterSetName = 'Live')][switch] $MeasureNewsletter,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckWhiteLinks
 )
 
 Set-StrictMode -Version Latest
+if ($MeasureNewsletter) { $CheckNewsletterRows = $true }
 if ($CheckNewsletterRows) { $CheckNewsletter = $true }
 if ($CheckWhiteLinks -and !$DeliveryTag) { throw 'CheckWhiteLinks requires DeliveryTag.' }
 $ErrorActionPreference = 'Stop'
@@ -228,6 +230,108 @@ function Assert-NewsletterRows {
 
 # The reference is the 15 November newsletter with mobile and storage sections.
 # Keep only geometry in the report. Never print labels, URLs or screen contents.
+# Reference line tops in the supplied printout, converted from points to DIP.
+# Key = second paragraph, numbered from 1. Exclude page and column transitions.
+function Measure-NewsletterSpacing {
+    $script:stage = 'initializing reference spacing check'
+    $expectedGap = @{
+        3=77.0; 4=75.9; 5=101.9; 6=62.2; 7=161.8; 8=410.0; 9=62.2
+        11=411.9; 12=62.2; 13=51.9; 14=411.9; 16=75.9; 17=111.9; 18=111.8
+        19=48.4; 20=164.9; 21=62.1; 23=48.4; 24=164.9; 25=62.1
+        26=213.2; 27=57.3; 28=14.0
+    }
+    if (!('PetrMailReferenceDpi' -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class PetrMailReferenceDpi { [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd); }'
+    }
+    $dpi = [PetrMailReferenceDpi]::GetDpiForWindow($app.MainWindowHandle)
+    $body = Get-PilotElements 'HtmlBody'
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $saved = $scroll.Current.VerticalScrollPercent
+    $width = $body.Current.BoundingRectangle.Width
+    if (!$dpi -or [Math]::Abs($width*96/$dpi - 702.4) -gt 3 -or $saved -lt 0) {
+        throw 'Reference viewport unavailable.'
+    }
+    Write-Host "Reference viewport $width px at $dpi DPI."
+    # PDF font size, line count and first-line width, in reading order.
+    $sizes = @(10,42,16,18,32,16,32,32,16,18,32,16,18,32,16,18,32,21,16,18,16,21,16,18,16,14,10,10)
+    $wraps = @(1,1,2,1,1,1,1,1,2,1,1,1,1,1,2,1,2,1,3,1,1,1,3,1,1,2,1,1)
+    $widths = @(67.24,416.27,587.06,168.72,502.28,400.98,459.12,364.66,581.19,104.27,536.29,453.45,133.83,512.53,570.39,175.94,576.43,216.78,131.41,127.08,169.82,191.25,154.61,110.63,172.32,598.88,78.55,273.68)
+    $geometry = @{}
+    $measured = @{}
+    try {
+        $script:stage = 'sampling visible first lines in the reference newsletter'
+        foreach ($position in 0..20) {
+            $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,5*$position)
+            Start-Sleep -Milliseconds 500
+            $rect = $body.Current.BoundingRectangle
+            $items = @(Get-PilotElements 'HtmlParagraph')
+            if ($items.Count -ne 28) { throw 'Reference has changed.' }
+            $tops = @{}
+            for ($n = 1; $n -le 28; $n++) {
+                $item = $items[$n-1]
+                $box = $item.Current.BoundingRectangle
+                if ($item.Current.IsOffscreen -or $box.IsEmpty -or $box.Top -le $rect.Top -or
+                    $box.Bottom -ge $rect.Bottom -or !$rect.IntersectsWith($box)) { continue }
+                $pattern = $item.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+                $lines = @($pattern.DocumentRange.GetBoundingRectangles() | Where-Object Width -gt 0)
+                if (!$lines.Count) { continue }
+                $tops[$n] = $lines[0].Top
+                $font = [double]$pattern.DocumentRange.GetAttributeValue([System.Windows.Automation.TextPattern]::FontSizeAttribute)
+                $geometry[$n] = @{
+                    font=$font; count=$lines.Count; width=$lines[0].Width*96/$dpi
+                    start=($lines[0].Left-$rect.Left-$rect.Width/2)*96/$dpi
+                }
+                if ($expectedGap.ContainsKey($n) -and $tops.ContainsKey(($n-1))) {
+                    $measured[$n] = [Math]::Round(($tops[$n]-$tops[$n-1])*96/$dpi,1)
+                }
+            }
+        }
+        $script:stage = "checking $($measured.Count) of 23 direct reference distances"
+        if ($measured.Count -ne 23) { throw 'Missing direct observation.' }
+        $script:stage = 'comparing reference line breaks, size, width and horizontal alignment'
+        if ($geometry.Count -ne 28) { throw 'Reference geometry missing.' }
+        $maxDx = 0.0
+        $fontMatches = 0
+        $widthMatches = 0
+        $wrapMatches = 0
+        foreach ($n in 1..28) {
+            $g = $geometry[$n]
+            if ([Math]::Abs($g.font-$sizes[$n-1]) -le 1) { $fontMatches++ }
+            if ($g.count -eq $wraps[$n-1]) { $wrapMatches++ }
+            if ([Math]::Abs($g.width/$widths[$n-1]-1) -le 0.1) { $widthMatches++ }
+            # PDF column starts relative to its center, with 21 DIP button inset.
+            if ($n -le 7 -or $n -eq 17) { $dx = $g.start + $g.width/2 }
+            elseif ($n -ge 18 -and $n -le 25) {
+                $target = if ($n -lt 22) { -280 } else { 30 }
+                if ($n -eq 20 -or $n -eq 24) { $target += 21 }
+                $dx = $g.start - $target
+            } elseif ($n -in 10,13,16) { $dx = $g.start + 279 }
+            else { $dx = $g.start + 300 }
+            $maxDx = [Math]::Max($maxDx,[Math]::Abs($dx))
+            Write-Host ("P{0} font={1} lines={2} width={3:F1} dx={4:F1} DIP" -f $n,$g.font,$g.count,$g.width,$dx)
+        }
+        $maxDx = [Math]::Round($maxDx,1)
+        $script:stage = "checking font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP"
+        if ($fontMatches -lt 25 -or $widthMatches -lt 25 -or $wrapMatches -ne 28 -or $maxDx -gt 10) { throw 'Geometry regression.' }
+        Write-Host "PASS  Reference font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP."
+        $sum = 0.0
+        $worst = 0.0
+        foreach ($n in ($expectedGap.Keys | Sort-Object)) {
+            $err = [Math]::Abs($measured[$n]-$expectedGap[$n])
+            $sum += $err
+            $worst = [Math]::Max($worst,$err)
+            Write-Host "Paragraph $n distance $($measured[$n]) DIP, reference $($expectedGap[$n]) DIP."
+        }
+        $avg = [Math]::Round($sum/23,2)
+        $worst = [Math]::Round($worst,1)
+        $script:stage = "checking mean absolute error $avg DIP and maximum $worst DIP"
+        if ($sum/23 -gt 8 -or $worst -gt 32) { throw 'Spacing regression.' }
+        Write-Host "PASS  23 reference distances, mean absolute error $avg DIP, maximum $worst DIP."
+    } finally {
+        $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$saved)
+    }
+}
+
 function Assert-ReferenceLayout([string[]] $Labels) {
     $script:stage = 'checking newsletter paragraph order'
     $items = @(Get-PilotElements 'HtmlParagraph')
@@ -367,6 +471,7 @@ function Assert-Newsletter {
             if ($CheckNewsletterRows) {
                 Assert-NewsletterRows
                 Assert-ReferenceLayout $expected
+                if ($MeasureNewsletter) { Measure-NewsletterSpacing }
                 foreach ($label in 'Go to your OneDrive','Get more space','Upgrade now') {
                     Assert-BodyReview $label
                 }

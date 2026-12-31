@@ -21,7 +21,9 @@ pub(super) fn render(
     let hidden = lang.pick("Skrytý obsah", "Hidden content");
     let mut previous_hidden = false;
     // The converter identifies a legal note followed by two short lines.
-    // Group just those two lines. Never move a warning across either one.
+    // Keep the footer together without moving a warning across any text.
+    let mut previous_action = None;
+    let roomy = available >= 480.;
     let mut after_note = false;
     let mut previous_fine_print = false;
     for b in blocks {
@@ -32,6 +34,31 @@ pub(super) fn render(
             continue;
         }
         previous_hidden = is_hidden;
+        // A standalone action directly before a centered heading ends a section.
+        // Link metadata has no footprint. A visible notice or table breaks adjacency.
+        if matches!(b, Block::Inspection { .. } | Block::Link(_)) {
+            continue;
+        }
+        let section_gap = if roomy {
+            match previous_action {
+                Some(true) => 24.,
+                Some(false) => 40.,
+                None => 0.,
+            }
+        } else {
+            0.
+        };
+        previous_action = match b {
+            Block::Paragraph {
+                heading: false,
+                quote: 0,
+                emphasis: true,
+                secondary: false,
+                centered,
+                ..
+            } => Some(*centered),
+            _ => None,
+        };
         let fine_print = after_note
             && matches!(
                 b,
@@ -105,6 +132,7 @@ pub(super) fn render(
                         .font_weight(weight)
                         .font_size(size)
                         .line_height(19.)
+                        .margin(Thickness::new(0., if roomy { 32. } else { 12. }, 0., 0.))
                         .into()
                 } else if *quote == 0
                     && (*centered
@@ -142,6 +170,8 @@ pub(super) fn render(
                                     0.,
                                     if *compact_heading {
                                         3.
+                                    } else if *heading && *centered {
+                                        16. + section_gap
                                     } else if *heading {
                                         16.
                                     } else if *centered && !*small && !*secondary {
@@ -303,6 +333,9 @@ pub(super) fn render(
                     })
                 {
                     let mut items = Vec::<View>::new();
+                    // Allow more leading space on desktop while preserving a
+                    // minimum content width before the cards switch to stacking.
+                    let inset = (available / 2. - 270.).clamp(7., 24.);
                     for cell in [left, right] {
                         for (row, block) in cell.content.iter().enumerate() {
                             if matches!(block, Block::Link(_)) {
@@ -324,7 +357,7 @@ pub(super) fn render(
                                     .grid_row(row as i32)
                                     .vertical_alignment(VerticalAlignment::Top)
                                     .padding(Thickness::new(
-                                        7.,
+                                        inset,
                                         if row == 0 {
                                             7.
                                         } else if primary {
@@ -344,7 +377,7 @@ pub(super) fn render(
                                     .content(render(
                                         std::slice::from_ref(block),
                                         lang,
-                                        available / 2. - 16.,
+                                        available / 2. - inset - 9.,
                                         logo,
                                         true,
                                         reveal.clone(),
@@ -486,6 +519,7 @@ pub(super) fn render(
                 let height = crate::html::image_space::height(*size, available);
                 Border::new()
                     .min_height(height)
+                    .margin(Thickness::xy(0., if roomy { 16. } else { 0. }))
                     .border_thickness(1.)
                     .border_brush(ThemeBrush::CardStroke)
                     .background(ThemeBrush::CardBackground)
@@ -529,8 +563,8 @@ pub(super) fn render(
                 .background(ThemeBrush::CardStroke)
                 .into(),
         };
-        if fine_print
-            && previous_fine_print
+        if after_note
+            && (fine_print || is_hidden)
             && let Some(first) = result.pop()
         {
             result.push(
@@ -539,8 +573,8 @@ pub(super) fn render(
                     .children(vec![first, v])
                     .into(),
             );
-            after_note = false;
-            previous_fine_print = false;
+            after_note = !(fine_print && previous_fine_print);
+            previous_fine_print = fine_print;
         } else {
             if matches!(
                 b,

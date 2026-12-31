@@ -106,3 +106,11 @@ Sonda --probe-reader kontroluje také izolovaný převod vygenerovaného PNG (k�
 Samostatný odkaz s jedním cílem HTTPS a shodným popiskem může otevřít kontrolu cíle přímo z odstavce. Přiřazení probíhá před seskupením domén a přesunem do sloupců nabídky. Smíšené věty, citace, nadpisy a nejednotně formátované odkazy zůstávají textem. Panel pod zprávou nadále obsahuje přehled cílů. Popisky tlačítek lze kopírovat v poli pro výběr celé zprávy.
 
 Test-Mail.ps1 v obou jazycích vyvolá oba odkazy přímo z těla i ze seznamu, ověří úplné adresy a vrátí se zpět. Přepínač -CheckNewsletterRows kontroluje také tři akce ve zprávě OneDrive včetně obou sloupců. Test vždy zvolí návrat. Adresy se nevypisují.
+
+## Rozteče referenčního newsletteru
+
+Volitelný přepínač `Test-Mail.ps1 -Live -ProcessId 1234 -MeasureNewsletter` zahrnuje i kontroly -CheckNewsletterRows. Vyžaduje stejnou zprávu, výchozí velké plochy obrázků, běžnou velikost textu a okno --width 1280 s šířkou čtečky 702,4 ± 3 DIP. Test ve 21 polohách posuvníku změří 23 vzdáleností mezi horními hranami prvních řádků. Oba odstavce musí být současně viditelné celé. Poslední přímé pozorování každé dvojice převede podle DPI okna na DIP. Přechody mezi stranami PDF a přesun do dalšího sloupce se vynechávají. Do protokolu zapíše čísla odstavců a vzdálenosti bez textu zprávy.
+
+Pro regresní test platí průměrná absolutní odchylka nejvýše 8 DIP a jednotlivá nejvýše 32 DIP (přibližně třetina běžného řádku v průměru a jeden menší nadpis v nejhorším případě). Jde o vývojové tolerance pro tento vzorek. Nelze z nich odvozovat procento vizuální shody. Na široké ploše od 480 DIP má nová vycentrovaná sekce po hlavní akci větší odstup, velká ilustrace má samostatné okraje a právní poznámka je oddělená od nabídky. Upozornění mezi řádky zápatí zůstávají na svém místě.
+
+Test dále porovnává všech 28 odstavců. Počet řádků musí odpovídat PDF, střed prvního řádku u centrovaných odstavců nebo levý okraj u ostatních se může lišit nejvýše o 10 DIP vůči středu čtečky. Nejméně 25 odstavců má mít odchylku velikosti písma do 1 DIP a nejméně 25 šířku prvního řádku do 10 % předlohy. Odlišnost očekáváme u tří nejmenších textů zvětšených kvůli čitelnosti. Tato měření předpokládají výchozí fonty a velikost textu Windows.
