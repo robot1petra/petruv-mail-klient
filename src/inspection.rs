@@ -15,6 +15,8 @@ pub struct Finding {
 }
 #[derive(Default)]
 pub(crate) struct Report {
+    // Text-node addresses are valid only during this immutable DOM conversion.
+    pub joins: HashMap<usize, usize>,
     pub suppressed: HashSet<usize>,
     pub entries: Vec<Finding>,
     pub incomplete: bool,
@@ -342,19 +344,31 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                 props.remove("background-color").unwrap_or_default(),
             ),
         );
-        for raw in el
+        for (raw, node) in el
             .children()
-            .filter_map(|n| n.value().as_text().map(|t| t.as_ref()))
-            .chain(el.attr("href"))
-            .chain(el.attr("alt"))
+            .filter_map(|n| {
+                n.value()
+                    .as_text()
+                    .map(|t| (t.as_ref(), Some(std::ptr::from_ref(t).addr())))
+            })
+            .chain(el.attr("href").map(|v| (v, None)))
+            .chain(el.attr("alt").map(|v| (v, None)))
         {
             if mark(raw) != raw {
+                let index = report.entries.len();
                 report.add(
                     pos + 1,
                     lang.pick("Neviditelné znaky Unicode", "Invisible Unicode characters"),
                     raw,
                     false,
-                )
+                );
+                if let Some(id) = node
+                    && report.entries.len() > index
+                    && (raw.starts_with(['\u{200c}', '\u{200d}'])
+                        || raw.ends_with(['\u{200c}', '\u{200d}']))
+                {
+                    report.joins.insert(id, index);
+                }
             }
         }
     }
