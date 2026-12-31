@@ -1293,6 +1293,59 @@ fn normalize_footer(tail: &mut [Block]) {
     }
 }
 
+/// Consecutive plain paragraphs can share a native selection, but an
+/// intervening warning, action, change of quote depth or table ends the run.
+#[cfg(any(test, windows))]
+pub(crate) fn reading_group(blocks: &[Block]) -> usize {
+    fn level(b: &Block) -> Option<usize> {
+        match b {
+            Block::Paragraph {
+                quote,
+                heading: false,
+                centered: false,
+                large: false,
+                emphasis: false,
+                small: false,
+                footer_note: false,
+                secondary: false,
+                compact_heading: false,
+                sole_link: false,
+                action: None,
+                ..
+            } => Some(*quote),
+            _ => None,
+        }
+    }
+    let Some(depth) = blocks.first().and_then(level) else {
+        return 0;
+    };
+    blocks
+        .iter()
+        .take_while(|b| level(b) == Some(depth))
+        .count()
+}
+
+fn table_text(rows: usize, cols: usize, cells: &[Cell]) -> String {
+    if !(1..=60).contains(&rows) || !(1..=12).contains(&cols) {
+        return String::new();
+    }
+    // Preserve holes (including covered cells) instead of moving a value into
+    // an adjacent column. Do not duplicate the contents of a spanning cell.
+    let mut grid = vec![vec![String::new(); cols]; rows];
+    for cell in cells {
+        if let Some(slot) = grid.get_mut(cell.row).and_then(|row| row.get_mut(cell.col)) {
+            *slot = citation(&cell.content);
+        }
+    }
+    if grid.iter().flatten().all(String::is_empty) {
+        return String::new();
+    }
+    grid.into_iter()
+        .map(|row| row.join(" | "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Only visible content for a quote. UI metadata, hidden sections and
 /// destinations are not recipients' message text. Never quote partial scans.
 pub fn citation(blocks: &[Block]) -> String {
@@ -1310,16 +1363,20 @@ pub fn citation(blocks: &[Block]) -> String {
     blocks
         .iter()
         .filter_map(|b| match b {
-            Block::Paragraph { runs, .. } => {
-                Some(runs.iter().map(|r| r.text.as_str()).collect::<String>())
+            Block::Paragraph { runs, quote, .. } => {
+                let text = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+                if *quote == 0 {
+                    return Some(text);
+                }
+                let prefix = ">".repeat((*quote).min(48));
+                Some(
+                    text.split('\n')
+                        .map(|line| format!("{prefix} {line}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
             }
-            Block::Table { cells, .. } => Some(
-                cells
-                    .iter()
-                    .map(|c| citation(&c.content))
-                    .collect::<Vec<_>>()
-                    .join(" | "),
-            ),
+            Block::Table { rows, cols, cells } => Some(table_text(*rows, *cols, cells)),
             Block::Rule => Some("—".to_owned()),
             Block::Link(_) | Block::Placeholder { .. } | Block::Inspection { .. } => None,
         })
@@ -1372,6 +1429,47 @@ pub fn plain(blocks: &[Block]) -> String {
 mod tests {
     use super::*;
     use Language::{Cs, En};
+
+    #[test]
+    fn native_groups_preserve_boundaries_and_quote_depth() {
+        for lang in [Cs, En] {
+            let mut blocks = convert(
+                "<p>První <b>věta</b></p><p>Druhý odstavec</p><p hidden>PRIVATE</p><p>Třetí</p><blockquote><p>A</p><p>B</p><blockquote>C<br>D</blockquote></blockquote><p><a href='https://example.test/a'>Label</a></p>",
+                lang,
+            );
+            assert!(validate(&mut blocks));
+            let groups = blocks
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| reading_group(&blocks[*i..]) > 1)
+                .count();
+            assert_eq!(groups, 2);
+            assert_eq!(
+                citation(&blocks),
+                "První věta\nDruhý odstavec\nTřetí\n> A\n> B\n>> C\n>> D\nLabel"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_table_by_coordinates_including_empty_and_spanning_cells() {
+        let mut blocks = convert(
+            "<table><tr><th>Plan</th><th>Year</th><th>Month</th></tr><tr><td rowspan='2'>A</td><td>12</td><td>1</td></tr><tr><td></td><td>2</td></tr></table>",
+            En,
+        );
+        assert!(validate(&mut blocks));
+        let table = blocks
+            .iter_mut()
+            .find(|b| matches!(b, Block::Table { .. }))
+            .unwrap();
+        if let Block::Table { cells, .. } = table {
+            cells.reverse();
+        }
+        assert_eq!(
+            citation(&blocks),
+            "Plan | Year | Month\nA | 12 | 1\n |  | 2"
+        );
+    }
 
     #[test]
     fn standalone_actions_keep_their_own_address_after_grouping() {

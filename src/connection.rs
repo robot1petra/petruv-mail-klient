@@ -244,7 +244,7 @@ impl Account {
         match &self.source{
             Source::Graph(token)=>graph::reading(token,&row.id,lang),
             Source::Local if index==1=>self.body(index).map(graph::Reading::UnverifiedText),
-            Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p hidden>PRIVATE-A</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<p>KONEC-HTML</p><img src='cid:sample@local' alt='Pilot CID'>" ).into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::UnverifiedText),Ok),
+            Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>SECOND-PARAGRAPH <i>příliš žluťoučký</i> END-PASSAGE</p><p hidden>PRIVATE-A</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<blockquote><p>QUOTE-A</p><p>QUOTE-B</p></blockquote><table><tr><th>Plan</th><th>Count</th></tr><tr><td>June</td><td>12</td></tr></table><p>KONEC-HTML</p><img src='cid:sample@local' alt='Pilot CID'>" ).into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::UnverifiedText),Ok),
         }
     }
 

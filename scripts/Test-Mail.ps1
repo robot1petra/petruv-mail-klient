@@ -649,6 +649,221 @@ function Show-ReaderControl([string] $Id) {
     throw 'Reader control never became visible.'
 }
 
+# Verify one native TextPattern spans both formatted paragraphs. No clipboard
+# access on the user's computer. Only the disposable hosted test can copy.
+function Assert-FormattedSelection {
+    if ($Live -or !$owned) { throw 'Synthetic message required.' }
+    $script:stage = 'locating formatted paragraphs in reading order'
+    $body = Get-PilotElements 'HtmlBody'
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    if ($scroll.Current.VerticallyScrollable) {
+        $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,0)
+        Start-Sleep -Milliseconds 500
+    }
+    $paragraphs = @(Get-PilotElements 'HtmlParagraph')
+    $group = @($paragraphs | Where-Object { $_.Current.Name.Contains('END-PASSAGE') })
+    $quote = @($paragraphs | Where-Object { $_.Current.Name.Contains('QUOTE-A') })
+    if ($group.Count -ne 1 -or $quote.Count -ne 1 -or !$quote[0].Current.Name.Contains('QUOTE-B')) {
+        throw 'Missing formatted group.'
+    }
+    $element = $group[0]
+    if ($element.Current.ProcessId -ne $app.Id -or $element.Current.IsOffscreen) {throw 'Expected visible body.'}
+    $script:stage = 'reading the native range spanning two paragraphs'
+    $tp = [System.Windows.Automation.TextPattern]
+    $pattern = $element.GetCurrentPattern($tp::Pattern)
+    $script:stage = 'locating formatted markers'
+    $start = $pattern.DocumentRange.Clone()
+    $ep = [System.Windows.Automation.Text.TextPatternRangeEndpoint]
+    $unit = [System.Windows.Automation.Text.TextUnit]::Character
+    $raw = $start.GetText(-1)
+    $offset = $raw.IndexOf('HTML',[StringComparison]::Ordinal)
+    if ($offset -lt 1 -or !$raw.Contains('END-PASSAGE')) {throw 'No markers.'}
+    $script:stage = 'selecting the first bold run through the second paragraph'
+    [void]$start.MoveEndpointByUnit($ep::Start,$unit,$offset)
+    if ($raw.EndsWith("`r`n")) { [void]$start.MoveEndpointByUnit($ep::End,$unit,-1) }
+    $expected = $start.GetText(-1)
+    $script:stage = 'validating the native line break'
+
+    if ($expected -notmatch '^HTML .+test\.[\r\n\u2029]+SECOND-PARAGRAPH .+ END-PASSAGE$' -or
+        $expected -match 'PRIVATE-|https:|QUOTE-A') { throw 'Wrong paragraph boundary.' }
+    $script:stage = 'selecting across formatted paragraphs'
+    $start.Select()
+    $selection = @($pattern.GetSelection())
+    if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected) { throw 'Selection was truncated.' }
+    Write-Host 'PASS  One native selection crosses two formatted paragraphs.'
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+        $env:GITHUB_REPOSITORY -ne 'robot1petra/petruv-mail-klient') { return }
+    $script:stage = 'clearing the programmatic selection before the mouse gesture'
+    $empty = $start.Clone()
+    $empty.MoveEndpointByRange($ep::End,$empty,$ep::Start)
+    $empty.Select()
+    Start-Sleep -Milliseconds 250
+    $initial = @($pattern.GetSelection())
+    if ($initial.Count -and $initial[0].GetText(-1).Length) { throw 'Existing selection remains.' }
+    $script:stage = 'focusing the synthetic formatted selection'
+    Add-Type -AssemblyName System.Windows.Forms
+    # WinUI RichTextBlock has no keyboard focus provider. Use the actual
+    # pointer path only in the disposable synthetic test, never on a user PC.
+    if (!('PilotTextPointer' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class PilotTextPointer {
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr hwnd, System.IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    public static bool Move(int x, int y) {
+        int w=GetSystemMetrics(0), h=GetSystemMetrics(1);
+        if (x<0 || y<0 || x>=w || y>=h) return false;
+        mouse_event(0x8001, (uint)((x+0.5)*65536/w), (uint)((y+0.5)*65536/h),0,System.UIntPtr.Zero);
+        return true;
+    }
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
+    [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+}
+'@
+    }
+    # Establish the desktop can actually deliver injected pointer events to
+    # XAML. Test the existing expander with a reversible click, then close it.
+    $script:stage = 'fitting the synthetic pilot inside the primary desktop'
+    $sw = [PilotTextPointer]::GetSystemMetrics(0)
+    $sh = [PilotTextPointer]::GetSystemMetrics(1)
+    Write-Host "Synthetic desktop $sw x $sh."
+    if (![PilotTextPointer]::SetWindowPos($app.MainWindowHandle,[IntPtr]::Zero,4,4,[Math]::Min(1240,$sw-8),[Math]::Min(780,$sh-70),4)) { throw 'Resize failed.' }
+    Start-Sleep -Milliseconds 900
+    $body = Get-PilotElements 'HtmlBody'
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $element = @(Get-PilotElements 'HtmlParagraph' | Where-Object { $_.Current.Name.Contains('END-PASSAGE') })[0]
+    $pattern = $element.GetCurrentPattern($tp::Pattern)
+    $start = $pattern.DocumentRange.Clone()
+    [void]$start.MoveEndpointByUnit($ep::Start,$unit,$offset)
+    if ($raw.EndsWith("`r`n")) { [void]$start.MoveEndpointByUnit($ep::End,$unit,-1) }
+    Show-ReaderControl 'CopyPanel'
+    $script:stage = 'checking mouse delivery to the synthetic copy expander'
+    $panel = Get-PilotElements 'CopyPanel'
+    $expander = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $panelRect = $panel.Current.BoundingRectangle
+    $mid = [System.Windows.Point]::new([int]($panelRect.Left+$panelRect.Width/2),[int]($panelRect.Top+$panelRect.Height/2))
+    $uia = [System.Windows.Automation.AutomationElement]
+    $script:stage = "checking expander state $($expander.Current.ExpandCollapseState) at $mid"
+    if ($expander.Current.ExpandCollapseState -ne 'Collapsed') {throw 'Unexpected expander.'}
+    $script:stage = "checking synthetic expander location $mid"
+    if ($uia::FromPoint($mid).Current.ProcessId -ne $app.Id) {throw 'Wrong target.'}
+    $script:stage = 'checking foreground before expander click'
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) {throw 'Wrong window.'}
+    $script:stage = "moving to the synthetic expander at $mid"
+    if (![PilotTextPointer]::Move($mid.X,$mid.Y)) {throw 'Outside screen.'}
+    Start-Sleep -Milliseconds 200
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
+        !$panel.Current.BoundingRectangle.Contains($mid)) {throw 'Lost foreground.'}
+    [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [PilotTextPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 750
+    $script:stage = 'confirming WinUI accepted the control click'
+    if ($expander.Current.ExpandCollapseState -ne 'Expanded') { throw 'No response to control click.' }
+    $expander.Collapse()
+    Start-Sleep -Milliseconds 600
+    Write-Host 'PASS  Mouse activated the synthetic copy expander.'
+    $script:stage = 'checking visible text and foreground pilot before pointer input'
+    $point = $null
+    foreach ($pos in 0,15,30,45,60,75,90,100) {
+        if ($scroll.Current.VerticallyScrollable) {
+            $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$pos)
+            Start-Sleep -Milliseconds 400
+        }
+        $view = $body.Current.BoundingRectangle
+        $box = $element.Current.BoundingRectangle
+        if ($box.IsEmpty -or $box.Top -lt $view.Top -or $box.Bottom -gt $view.Bottom) { continue }
+        $rects = @($start.GetBoundingRectangles() | Where-Object { $_.Width -gt 3 -and $_.Height -gt 3 })
+        if (!$rects.Count) { continue }
+        $x = [int]($rects[0].Left+$rects[0].Width/2)
+        $y = [int]($rects[0].Top+$rects[0].Height/2)
+        $candidate = [System.Windows.Point]::new($x,$y)
+        if ($view.Contains($candidate) -and $box.Contains($candidate)) { $point = $candidate; break }
+    }
+    if ($null -eq $point) { throw 'No visible text.' }
+    $script:stage = 'checking formatted text hit in the owned pilot'
+    # The hit can be a child run without an automation ID. Check the process,
+    # exact selected range rectangle and parent bounds instead of the run ID.
+    $uia = [System.Windows.Automation.AutomationElement]
+    $hit = $uia::FromPoint($point)
+    if ($hit.Current.ProcessId -ne $app.Id -or $element.Current.AutomationId -ne 'HtmlParagraph') { throw 'Wrong control.' }
+    $script:stage = 'checking foreground pilot before pointer input'
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Wrong foreground.' }
+    $script:stage = 'targeting text on the disposable desktop'
+    if (![PilotTextPointer]::Move($x,$y)) { throw 'Pointer unavailable.' }
+    Start-Sleep -Milliseconds 150
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
+        $uia::FromPoint($point).Current.ProcessId -ne $app.Id -or
+        !$element.Current.BoundingRectangle.Contains($point)) { throw 'Lost foreground.' }
+    # A range selected through UIA alone can be read but does not activate
+    # WinUI's pointer selection manager. Exercise the same drag a reader uses.
+    $script:stage = 'dragging across two lines of the synthetic message'
+    if ($rects.Count -lt 2) { throw 'Expected two visible lines.' }
+    $destX = [int]($rects[-1].Right-5)
+    $destY = [int]($rects[-1].Top+$rects[-1].Height/2)
+    $dest = [System.Windows.Point]::new($destX,$destY)
+    if (!$box.Contains($dest) -or !$view.Contains($dest) -or
+        $uia::FromPoint($dest).Current.ProcessId -ne $app.Id) { throw 'Wrong endpoint.' }
+    [System.Windows.Forms.Clipboard]::Clear()
+    [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    try {
+        Start-Sleep -Milliseconds 150
+        foreach ($step in 1..12) {
+            if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Lost foreground.' }
+            if (![PilotTextPointer]::Move([int]($x+($destX-$x)*$step/12),[int]($y+($destY-$y)*$step/12))) { throw 'Drag failed.' }
+            Start-Sleep -Milliseconds 45
+        }
+    } finally { [PilotTextPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
+    Start-Sleep -Milliseconds 350
+    $script:stage = 'verifying pointer selection through the second paragraph'
+    $selection = @($pattern.GetSelection())
+    if ($selection.Count -ne 1 -or [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Wrong selection.' }
+    $dragged = $selection[0].GetText(-1)
+    Write-Host "Selected characters from actual drag: $($dragged.Length) of $($expected.Length)."
+    if ($dragged.Length -ge $expected.Length -or !$expected.Contains($dragged) -or $dragged -notmatch 'test\.[\r\n\u2029]+SECOND-PARAGRAPH .+ END-PASS') { throw 'Drag missed the paragraph boundary.' }
+    Write-Host 'PASS  Mouse drag crossed the native paragraph boundary.'
+    $script:stage = 'sending Ctrl+C to the selected formatted body'
+    $old = [PilotTextPointer]::GetClipboardSequenceNumber()
+    $focus = $uia::FocusedElement
+    if (!$focus -or $focus.Current.ProcessId -ne $app.Id -or
+        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Lost keyboard target.' }
+    Write-Host "Focused native paragraph: $($focus.Current.AutomationId -eq 'HtmlParagraph'), type $($focus.Current.ControlType.ProgrammaticName)."
+    # Allow WinUI to process the modifier before delivering the letter.
+    [PilotTextPointer]::keybd_event(0x11,0x1d,0,[UIntPtr]::Zero)
+    try {
+        Start-Sleep -Milliseconds 150
+        if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) {throw 'Lost foreground.'}
+        [PilotTextPointer]::keybd_event(0x43,0x2e,0,[UIntPtr]::Zero)
+        [PilotTextPointer]::keybd_event(0x43,0x2e,2,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 150
+    } finally { [PilotTextPointer]::keybd_event(0x11,0x1d,2,[UIntPtr]::Zero) }
+    $script:stage = 'waiting for a clipboard change after Ctrl+C'
+    foreach ($attempt in 1..25) {
+        Start-Sleep -Milliseconds 150
+        if ([PilotTextPointer]::GetClipboardSequenceNumber() -ne $old -and
+            [PilotTextPointer]::IsClipboardFormatAvailable(13)) {break}
+    }
+    $changed = [PilotTextPointer]::GetClipboardSequenceNumber() -ne $old
+    $unicode = [PilotTextPointer]::IsClipboardFormatAvailable(13)
+    $script:stage = "checking native clipboard change $changed and Unicode $unicode"
+    if (!$changed -or !$unicode) {
+        $current = @($pattern.GetSelection())
+        Write-Host "Selection after copy: $($current.Count) ranges. Text still focused: $($element.Current.HasKeyboardFocus)."
+        throw 'Missing formatted copy.'
+    }
+    $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+    if (!$data -or !$data.GetDataPresent('UnicodeText',$false)) { throw 'Missing Unicode text.' }
+    $script:stage = 'checking native clipboard formats'
+    if ($data.GetFormats($false) -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich format.' }
+    $script:stage = 'checking native clipboard content'
+    $actual = [string]$data.GetData('UnicodeText',$false)
+    if (($actual -replace '[\r\n\u2029]+',' ') -cne ($dragged -replace '[\r\n\u2029]+',' ')) { throw 'Selection mismatch.' }
+    [System.Windows.Forms.Clipboard]::Clear()
+    Write-Host 'PASS  Plain clipboard from selection in the formatted body.'
+}
+
 function Assert-WhiteLinks([switch] $LocalSample) {
     $panel = Wait-PilotControl 'InspectionPanel'
     $script:stage = 'checking separate hidden text findings'
@@ -686,6 +901,7 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     $selectionField = Get-PilotElements 'SafeSelection'
     $selection = $selectionField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
     if (!$selection.IsReadOnly -or $selection.Value -match 'PRIVATE-' -or $selection.Value -match 'hidden\.example|target\.example|docs\.example' -or $selection.Value -notmatch 'VISIBLE-DARK' -or $selection.Value -notmatch 'TEST-LINK' -or ($LocalSample -and $selection.Value -notmatch 'Pilot') -or $selection.Value -notmatch 'KONEC-HTML') { throw 'Unexpected selection text.' }
+    if ($LocalSample -and $selection.Value -notmatch '> QUOTE-A[\r\n]+> QUOTE-B[\r\n]+Plan \| Count[\r\n]+June \| 12') { throw 'Lost quote or table structure.' }
     if ($LocalSample -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
         if ($before -cne $selection.Value) { throw 'Inspection changed the selection.' }
         Assert-HostedClipboard $selectionField $selection.Value 'after inspection'
@@ -849,6 +1065,7 @@ try {
             $stage = 'checking synthetic attachment metadata'
             if (!$fileLabel.Current.Name.EndsWith('Program porady.pdf') -or !$fileSize.Current.Name.EndsWith(".pdf $([char]0x00b7) 184000 B") -or (Get-PilotElements 'AttachmentWarning')) { throw 'Bad attachment metadata.' }
             Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
+            Assert-FormattedSelection
             Assert-WhiteLinks -LocalSample
             if (@(Get-PilotElements 'BodyReview').Count -ne 2) { throw 'Expected two standalone links.' }
             Assert-BodyReview 'TEST-LINK' 'https://docs.example/help'
