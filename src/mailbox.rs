@@ -584,6 +584,46 @@ pub struct Session {
     pub revision: u64,
 }
 impl Session {
+    // A keyboard move concerns the focused row, which need not be open.
+    // Return the successor in display order, or the predecessor at the end.
+    pub fn move_focused(
+        &mut self,
+        epoch: u64,
+        revision: u64,
+        index: usize,
+        target: Folder,
+    ) -> Option<usize> {
+        if self.epoch != epoch || self.revision != revision {
+            return None;
+        }
+        let a = self.accounts.get_mut(self.current)?;
+        if a.read_only || a.confirmation.is_some() {
+            return None;
+        }
+        let position = a.visible.iter().position(|&id| id == index)?;
+        let source = a.items[index].folder;
+        if !matches!(
+            (source, target),
+            (Folder::Inbox, Folder::Archive) | (_, Folder::Deleted)
+        ) || source == target
+        {
+            return None;
+        }
+        let next = a
+            .visible
+            .get(position + 1)
+            .or_else(|| position.checked_sub(1).and_then(|p| a.visible.get(p)))
+            .copied();
+        a.item_mut(index).folder = target;
+        if a.selected == Some(index) {
+            a.selected = None;
+        }
+        a.notice = Some(Notice::Moved);
+        a.refresh();
+        self.revision += 1;
+        next.filter(|id| a.visible.contains(id))
+    }
+
     pub fn replace_inbox(&mut self, snapshot: Snapshot, language: Language) {
         self.accounts = vec![Mailbox::new(snapshot, language, true)];
         self.current = 0;
@@ -773,6 +813,46 @@ impl Layout {
 mod tests {
     use super::*;
     use Action::{Cancel, Confirm, Edit, Open, Reply, Report, Search, Send};
+    #[test]
+    fn focused_moves_preserve_identity_and_follow_display_order() {
+        let mut s = Session::local();
+        s.dispatch(0, Open(3));
+        let id = s.active().items[1].mail.id.clone();
+        assert_eq!(s.move_focused(0, s.revision, 1, Folder::Archive), Some(2));
+        assert_eq!(s.active().selected, Some(3));
+        assert!(!s.active().visible.contains(&1));
+        s.dispatch(0, Action::Folder(Folder::Archive));
+        assert_eq!(s.active().visible.as_slice(), [1]);
+        assert_eq!(s.active().items[1].mail.id, id);
+        assert_eq!(s.move_focused(0, s.revision, 1, Folder::Deleted), None);
+        assert!(s.active().visible.is_empty());
+        s.dispatch(0, Action::Folder(Folder::Deleted));
+        s.move_focused(0, s.revision, 1, Folder::Deleted);
+        assert_eq!(s.active().visible.as_slice(), [1]);
+        assert_eq!(
+            s.active().items.iter().filter(|v| v.mail.id == id).count(),
+            1
+        );
+    }
+    #[test]
+    fn shortcuts_skip_hidden_rows_and_ignore_stale_or_read_only_targets() {
+        let mut s = Session::local();
+        s.dispatch(0, Action::Unread);
+        let revision = s.revision;
+        s.dispatch(0, Action::Reverse);
+        let rows = s.active().visible.clone();
+        let last = *rows.last().unwrap();
+        s.move_focused(0, revision, last, Folder::Deleted);
+        s.move_focused(0, s.revision, 0, Folder::Deleted);
+        assert_eq!(s.active().visible, rows);
+        assert_eq!(
+            s.move_focused(0, s.revision, last, Folder::Deleted),
+            Some(rows[rows.len() - 2])
+        );
+        s.replace_inbox(demo::accounts().remove(0), Language::En);
+        s.move_focused(s.epoch, s.revision, 0, Folder::Deleted);
+        assert_eq!(s.active().items[0].folder, Folder::Inbox);
+    }
     #[test]
     fn unverified_text_cannot_leak_into_previews_search_or_quotes() {
         let mut session = Session::default();

@@ -28,6 +28,7 @@ pub enum Command {
     SelectEvent(Option<String>),
     Account(usize),
     Mail(u64, Action),
+    RowMove(u64, u64, usize, Folder),
     Fold,
     Addresses,
     Initials,
@@ -56,6 +57,8 @@ pub struct Client {
     theme: WindowTheme,
     to: ElementRef<TextBox>,
     body: ElementRef<TextBox>,
+    row_refs: mail::RowRefs,
+    row_focus: Option<(u64, usize)>,
 }
 
 fn hbox(gap: f64) -> StackPanel {
@@ -185,6 +188,8 @@ impl Component for Client {
             },
             to: ElementRef::new(),
             body: ElementRef::new(),
+            row_refs: Default::default(),
+            row_focus: None,
         }
     }
     fn update(&mut self, cmd: Command, cx: &ComponentContext<Self>) {
@@ -304,6 +309,15 @@ impl Component for Client {
             Command::Addresses => self.addresses = !self.addresses,
             Command::Initials => self.initials = !self.initials,
             Command::Theme(t) => self.theme = t,
+            Command::RowMove(epoch, revision, i, folder) => {
+                if self.calendar || self.connection.account.is_some() {
+                    return;
+                }
+                self.row_focus = self
+                    .session
+                    .move_focused(epoch, revision, i, folder)
+                    .map(|id| (self.session.revision, id));
+            }
             Command::Mail(epoch, action) => {
                 if let Action::Folder(folder) = &action
                     && self.connection.account.is_some()
