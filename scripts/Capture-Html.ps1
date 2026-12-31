@@ -22,9 +22,15 @@ param(
     [ValidateSet('1280', '1024', '465')][int[]] $Width = @(1280, 465),
     [ValidateRange(5, 90)][int] $TimeoutSeconds = 20,
     [switch] $FullScroll,
+    [switch] $ContentOnly,
     [switch] $IsolatedRunner
 )
 Set-StrictMode -Version Latest
+if ($ContentOnly) {
+    if ($IsolatedRunner) { throw 'ContentOnly cannot replace isolated runner captures.' }
+    $FullScroll = $true
+}
+$reportName = if ($ContentOnly) { 'content-report.json' } else { 'report.json' }
 $ErrorActionPreference = 'Stop'
 $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 [void][IO.Directory]::CreateDirectory($OutputDir)
@@ -37,6 +43,7 @@ $themes = @($Theme)
 if ($AllVariants) { $languages = @('cs','en'); $themes = @('light','dark') }
 $report = [ordered]@{
     ok = $false
+    contentOnly = [bool]$ContentOnly
     languages = $languages
     fullScroll = [bool]$FullScroll
     requested = $Fixture.Count * $Width.Count * $languages.Count * $themes.Count
@@ -46,7 +53,7 @@ $report = [ordered]@{
 }
 function Write-Report {
     $json = ConvertTo-Json -InputObject $report -Depth 7
-    [IO.File]::WriteAllText((Join-Path $OutputDir 'report.json'), $json, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText((Join-Path $OutputDir $reportName), $json, [Text.UTF8Encoding]::new($false))
 }
 
 function Initialize-Capture {
@@ -93,7 +100,7 @@ public static class DemoCapture {
         IntPtr d = OpenInputDesktop(0,false,1); // DESKTOP_READOBJECTS
         return d != IntPtr.Zero && CloseDesktop(d);
     }
-    static Rectangle Client(IntPtr hwnd, int owner) {
+    public static Rectangle Client(IntPtr hwnd, int owner) {
         int pid; RECT client, window; Point origin = Point.Empty;
         if (GetWindowThreadProcessId(hwnd,out pid)==0 || pid!=owner || !IsWindowVisible(hwnd)
             || IsIconic(hwnd) || IsHungAppWindow(hwnd) || !GetWindowRect(hwnd,out window)
@@ -338,8 +345,8 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                         $item = $node.Current
                         if ($item.IsOffscreen -or !$item.BoundingRectangle.IntersectsWith($rect) -or $item.ProcessId -ne $app.Id) { continue }
                         if ($id -eq 'LinkMismatch') {
-                            $prefix = if ($Case.language -eq 'cs') { 'Popisek ' } else { 'The label shows ' }
-                            if ($item.Name.StartsWith($prefix) -and $item.Name.EndsWith(' label.example')) { $Case.mismatch = $true }
+                            $warningPrefix = if ($Case.language -eq 'cs') { 'Popisek ' } else { 'The label shows ' }
+                            if ($item.Name.StartsWith($warningPrefix) -and $item.Name.EndsWith(' label.example')) { $Case.mismatch = $true }
                         }
                         if ($id -eq 'HtmlLinkTarget' -and $item.Name.EndsWith('destination.example')) { $Case.target = $true }
                         if ($id -eq 'HtmlLinkTarget' -and $item.Name.EndsWith(' xn--bcher-kva.example')) { $Case.asciiHost = $true }
@@ -420,37 +427,48 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             }
             $Case.observed = @($seen.Keys | Sort-Object)
             $Case.missing = @($markers | Where-Object { !$seen.ContainsKey($_) })
-            $region = [Drawing.Rectangle]::FromLTRB([int]$rect.Left,[int]$rect.Top,[int]$rect.Right,[int]$rect.Bottom)
-            $name = "html-$Number-$Size"
-            if ($AllVariants) { $name = "$($Case.language)-$($Case.theme)-$name" }
-            if ($page -gt 1) { $name += "-p$page" }
-            $name += '.png'
-            $path = Join-Path $OutputDir $name
-            $method = 'PrintWindow'
-            $pixels = [DemoCapture]::Save($hwnd, $app.Id, $region, $path, $false)
-            if (!$pixels) {
-                Start-Sleep -Milliseconds 600
+            $client = [DemoCapture]::Client($hwnd, $app.Id)
+            $Case.viewports += [ordered]@{
+                scrollPercent = $position
+                clientWidthDip = [Math]::Round($client.Width/$scale, 1)
+                clientHeightDip = [Math]::Round($client.Height/$scale, 1)
+            }
+            if ([Math]::Abs($client.Width/$scale-$Size) -gt 16 -or [Math]::Abs($client.Height/$scale-800) -gt 48) {
+                throw 'Client dimensions differ from requested size.'
+            }
+            if (!$ContentOnly) {
+                $region = [Drawing.Rectangle]::FromLTRB([int]$rect.Left,[int]$rect.Top,[int]$rect.Right,[int]$rect.Bottom)
+                $name = "html-$Number-$Size"
+                if ($AllVariants) { $name = "$($Case.language)-$($Case.theme)-$name" }
+                if ($page -gt 1) { $name += "-p$page" }
+                $name += '.png'
+                $path = Join-Path $OutputDir $name
+                $method = 'PrintWindow'
                 $pixels = [DemoCapture]::Save($hwnd, $app.Id, $region, $path, $false)
-            }
-            if (!$pixels -and $IsolatedRunner) {
-                $method = 'IsolatedClientCrop'
-                $pixels = [DemoCapture]::Save($hwnd, $app.Id, $region, $path, $true)
-            }
-            if (!$pixels) {
-                $Case.blank = $true
-                throw 'Blank, low-contrast or unavailable window surface. Verify an unlocked interactive desktop with working DWM.'
-            }
-            $Case.pages += [ordered]@{
-                file = $name; method = $method; widthPx = $pixels[0]; heightPx = $pixels[1]
-                bodyEdges = $pixels[2]; bodyLuma = $pixels[5]; scrollPercent = $position
-                clientWidthDip = [Math]::Round($pixels[3]/$scale, 1)
-                clientHeightDip = [Math]::Round($pixels[4]/$scale, 1)
-            }
-            if (($Case.theme -eq 'dark' -and $pixels[5] -gt 120) -or ($Case.theme -eq 'light' -and $pixels[5] -lt 135)) {
-                throw 'Body brightness inconsistent with requested theme.'
-            }
-            if ([Math]::Abs($pixels[3]/$scale-$Size) -gt 16 -or [Math]::Abs($pixels[4]/$scale-800) -gt 48) {
-                throw 'Client dimensions differ from requested size. Check desktop resolution, DPI and minimum window constraints.'
+                if (!$pixels) {
+                    Start-Sleep -Milliseconds 600
+                    $pixels = [DemoCapture]::Save($hwnd, $app.Id, $region, $path, $false)
+                }
+                if (!$pixels -and $IsolatedRunner) {
+                    $method = 'IsolatedClientCrop'
+                    $pixels = [DemoCapture]::Save($hwnd, $app.Id, $region, $path, $true)
+                }
+                if (!$pixels) {
+                    $Case.blank = $true
+                    throw 'Blank, low-contrast or unavailable window surface. Verify an unlocked interactive desktop with working DWM.'
+                }
+                $Case.pages += [ordered]@{
+                    file = $name; method = $method; widthPx = $pixels[0]; heightPx = $pixels[1]
+                    bodyEdges = $pixels[2]; bodyLuma = $pixels[5]; scrollPercent = $position
+                    clientWidthDip = [Math]::Round($pixels[3]/$scale, 1)
+                    clientHeightDip = [Math]::Round($pixels[4]/$scale, 1)
+                }
+                if (($Case.theme -eq 'dark' -and $pixels[5] -gt 120) -or ($Case.theme -eq 'light' -and $pixels[5] -lt 135)) {
+                    throw 'Body brightness inconsistent with requested theme.'
+                }
+                if ([Math]::Abs($pixels[3]/$scale-$Size) -gt 16 -or [Math]::Abs($pixels[4]/$scale-800) -gt 48) {
+                    throw 'Client dimensions differ from requested size. Check desktop resolution, DPI and minimum window constraints.'
+                }
             }
             if (!$scroll -or !$scroll.Current.VerticallyScrollable -or $position -ge 99.95) { break }
             if ($page -ge 32) { throw 'Reached the 32-page safety limit before the end of the fixture.' }
@@ -494,7 +512,7 @@ $previousDpi = [IntPtr]::Zero
 try {
     Initialize-Capture
     $checks = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'html-checkpoints.json') | ConvertFrom-Json
-    if (![DemoCapture]::Interactive()) { throw 'No accessible input desktop. Unlock the session before capture.' }
+    if (!$ContentOnly -and ![DemoCapture]::Interactive()) { throw 'No accessible input desktop. Unlock the session before capture.' }
     $binary = (Get-Item -LiteralPath $Exe -ErrorAction Stop).FullName
     if ([IO.Path]::GetFileName($binary) -ne 'petr-mail.exe') { throw 'Only petr-mail.exe with packaged HTML fixtures is accepted.' }
     $previousDpi = [DemoCapture]::SetThreadDpiAwarenessContext([IntPtr](-4))
@@ -511,12 +529,12 @@ try {
                 target = $false; mismatch = $false; asciiHost = $false; unicodeHost = $false; domainWeights = @(); form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false
-                blank = $false; pages = @(); error = $null; observed = @(); missing = @()
+                blank = $false; pages = @(); viewports = @(); error = $null; observed = @(); missing = @()
             }
             try {
                 Invoke-CaptureCase $number $size $case
                 $case.ok = $true
-                Write-Host "$locale $mode HTML $number x $size - $($case.pages.Count) capture(s)"
+                Write-Host "$locale $mode HTML $number x $size - $($case.viewports.Count) viewport(s), $($case.pages.Count) capture(s)"
             } catch {
                 $case.error = $_.Exception.Message
                 Write-Warning "$locale $mode HTML $number x $size - $($case.error)"
@@ -528,7 +546,7 @@ try {
     }
     }
     $report.ok = $report.cases.Count -eq $report.requested -and !($report.cases | Where-Object { !$_.ok })
-    if (!$report.ok) { throw 'One or more HTML fixture captures failed. See report.json.' }
+    if (!$report.ok) { throw "One or more HTML fixture checks failed. See $reportName." }
 } catch {
     $report.error = $_.Exception.Message
     throw

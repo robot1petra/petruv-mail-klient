@@ -149,6 +149,7 @@ struct Joins {
     confirmed: std::cell::RefCell<std::collections::HashSet<usize>>,
 }
 struct Builder {
+    marker_only: bool,
     link_label: Option<String>,
     joins: std::rc::Rc<Joins>,
     pending_joins: Vec<(usize, usize)>,
@@ -173,6 +174,48 @@ fn visible_text(s: &str) -> String {
 }
 fn name(el: Element<'_>) -> &str {
     el.value().name()
+}
+fn list_marker(n: i64, kind: Option<&str>) -> String {
+    let mut label = String::new();
+    match kind {
+        Some("a" | "A") if n > 0 => {
+            let mut k = n;
+            while k > 0 {
+                k -= 1;
+                label.insert(0, char::from(b'A' + (k % 26) as u8));
+                k /= 26;
+            }
+        }
+        Some("i" | "I") if (1..=3999).contains(&n) => {
+            let mut k = n;
+            for (v, part) in [
+                (1000, "M"),
+                (900, "CM"),
+                (500, "D"),
+                (400, "CD"),
+                (100, "C"),
+                (90, "XC"),
+                (50, "L"),
+                (40, "XL"),
+                (10, "X"),
+                (9, "IX"),
+                (5, "V"),
+                (4, "IV"),
+                (1, "I"),
+            ] {
+                while k >= v {
+                    label.push_str(part);
+                    k -= v;
+                }
+            }
+        }
+        _ => return format!("{n}."),
+    }
+    if matches!(kind, Some("a" | "i")) {
+        label.make_ascii_lowercase();
+    }
+    label.push('.');
+    label
 }
 fn style_value<'a>(el: Element<'a>, key: &str) -> &'a str {
     el.attr("style")
@@ -245,6 +288,7 @@ impl Builder {
             secondary: false,
             compact_heading: false,
             space: false,
+            marker_only: false,
         }
     }
     // Inspect only adjacent runs inside one paragraph and one link scope.
@@ -322,6 +366,7 @@ impl Builder {
         self.boundary = self.runs.len();
     }
     fn flush(&mut self) {
+        self.marker_only = false;
         self.finish_joins();
         self.boundary = 0;
         if !self.runs.is_empty() {
@@ -378,6 +423,7 @@ impl Builder {
         {
             label.extend(value.chars().take(256));
         }
+        self.marker_only = false;
         self.quote = s.quote;
         self.heading = s.heading;
         self.centered = s.centered;
@@ -412,10 +458,21 @@ impl Builder {
         });
     }
     fn children(&mut self, el: Element<'_>, s: Style) {
-        let mut number = el
-            .attr("start")
-            .and_then(|v| v.parse::<i32>().ok())
-            .unwrap_or(1);
+        let ordered = name(el) == "ol";
+        let reversed = ordered && el.attr("reversed").is_some();
+        let visible_item = |node: Element<'_>| {
+            name(node) == "li"
+                && !hidden(node)
+                && !self.suppression.contains(&crate::inspection::key(node))
+        };
+        let ordinal = |v: &str| v.trim().parse::<i32>().ok().map(i64::from);
+        let mut number = el.attr("start").and_then(ordinal).unwrap_or_else(|| {
+            if reversed {
+                el.child_elements().filter(|n| visible_item(*n)).count() as i64
+            } else {
+                1
+            }
+        });
         let mut blank_after = None;
         for child in el.children() {
             if let Node::Text(t) = child.value() {
@@ -429,10 +486,14 @@ impl Builder {
                     self.add(t, s);
                 }
             } else if let Some(node) = Element::wrap(child) {
-                if name(node) == "li" && !self.suppression.contains(&crate::inspection::key(node)) {
+                if name(node) == "li"
+                    && !hidden(node)
+                    && !self.suppression.contains(&crate::inspection::key(node))
+                {
                     self.flush();
-                    let prefix = if name(el) == "ol" {
-                        format!("{number}.")
+                    let prefix = if ordered {
+                        number = node.attr("value").and_then(ordinal).unwrap_or(number);
+                        list_marker(number, node.attr("type").or_else(|| el.attr("type")))
                     } else {
                         "•".into()
                     };
@@ -440,7 +501,8 @@ impl Builder {
                         &format!("{}{prefix} ", "\u{2003}".repeat(s.list.saturating_sub(1))),
                         s,
                     );
-                    number = number.saturating_add(1);
+                    self.marker_only = true;
+                    number += if reversed { -1 } else { 1 };
                 }
                 let before = self.blocks.len();
                 self.element(node, s);
@@ -605,7 +667,8 @@ impl Builder {
                 | "figcaption"
                 | "center"
         );
-        if block {
+        // Keep a leading paragraph of a list item on the marker's line.
+        if block && !(self.marker_only && matches!(tag, "p" | "div")) {
             self.flush()
         }
         let alt = attr_label(el);
@@ -1464,6 +1527,32 @@ mod tests {
     use super::*;
     use Language::{Cs, En};
 
+    #[test]
+    fn list_ordinals_and_paragraphs_survive_reading_and_quoting() {
+        for lang in [Cs, En] {
+            let mut doc = convert(
+                "<ol reversed><li><p>First</p><p>More</p></li><li hidden>PRIVATE</li><li value=' 9 ' type='i'><div>Second</div><ol type='A' start='26'><li>Nested<li>Next</ol></li><li>Last</li></ol><ul><li><p>End</p></li></ul>",
+                lang,
+            );
+            assert!(validate(&mut doc));
+            for body in [plain(&doc), citation(&doc)] {
+                for expected in [
+                    "3. First",
+                    "More",
+                    "ix. Second",
+                    "Z. Nested",
+                    "AA. Next",
+                    "8. Last",
+                    "• End",
+                ] {
+                    assert!(body.contains(expected), "{expected}: {body}");
+                }
+                assert!(!body.contains("PRIVATE"));
+            }
+        }
+        assert_eq!(list_marker(4000, Some("I")), "4000.");
+        assert_eq!(list_marker(-1, Some("a")), "-1.");
+    }
     #[test]
     fn native_groups_preserve_boundaries_and_quote_depth() {
         for lang in [Cs, En] {
