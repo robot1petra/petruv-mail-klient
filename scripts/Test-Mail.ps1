@@ -701,6 +701,9 @@ function Assert-FormattedSelection {
         Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 public static class PilotTextPointer {
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
     [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
@@ -766,15 +769,32 @@ public static class PilotTextPointer {
     if (!$expected.Contains($dragged) -or $dragged -notmatch 'test\.[\r\n\u2029]+SECOND-PARAGRAPH .+ END-PASS') { throw 'Drag missed the paragraph boundary.' }
     Write-Host 'PASS  Mouse drag crossed the native paragraph boundary.'
     $script:stage = 'sending Ctrl+C to the selected formatted body'
-    [System.Windows.Forms.SendKeys]::SendWait('^c')
-    $script:stage = 'waiting for plain Unicode from Ctrl+C in the formatted body'
-    $data = $null
-    foreach ($attempt in 1..15) {
+    $old = [PilotTextPointer]::GetClipboardSequenceNumber()
+    $focus = $uia::FocusedElement
+    if (!$focus -or $focus.Current.ProcessId -ne $app.Id -or
+        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Lost keyboard target.' }
+    Write-Host "Focused native paragraph: $($focus.Current.AutomationId -eq 'HtmlParagraph')"
+    # Allow WinUI to process the modifier before delivering the letter.
+    [PilotTextPointer]::keybd_event(0x11,0x1d,0,[UIntPtr]::Zero)
+    try {
         Start-Sleep -Milliseconds 150
-        $data = [System.Windows.Forms.Clipboard]::GetDataObject()
-        if ($data -and $data.GetDataPresent('UnicodeText',$false)) {break}
+        if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) {throw 'Lost foreground.'}
+        [PilotTextPointer]::keybd_event(0x43,0x2e,0,[UIntPtr]::Zero)
+        [PilotTextPointer]::keybd_event(0x43,0x2e,2,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 150
+    } finally { [PilotTextPointer]::keybd_event(0x11,0x1d,2,[UIntPtr]::Zero) }
+    $script:stage = 'waiting for a clipboard change after Ctrl+C'
+    foreach ($attempt in 1..25) {
+        Start-Sleep -Milliseconds 150
+        if ([PilotTextPointer]::GetClipboardSequenceNumber() -ne $old -and
+            [PilotTextPointer]::IsClipboardFormatAvailable(13)) {break}
     }
-    if (!$data -or !$data.GetDataPresent('UnicodeText',$false)) { throw 'Missing formatted copy.' }
+    $changed = [PilotTextPointer]::GetClipboardSequenceNumber() -ne $old
+    $unicode = [PilotTextPointer]::IsClipboardFormatAvailable(13)
+    $script:stage = "checking native clipboard change $changed and Unicode $unicode"
+    if (!$changed -or !$unicode) { throw 'Missing formatted copy.' }
+    $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+    if (!$data -or !$data.GetDataPresent('UnicodeText',$false)) { throw 'Missing Unicode text.' }
     $script:stage = 'checking native clipboard formats'
     if ($data.GetFormats($false) -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich format.' }
     $script:stage = 'checking native clipboard content'
