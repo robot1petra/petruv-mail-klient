@@ -59,6 +59,7 @@ pub struct Client {
     to: ElementRef<TextBox>,
     body: ElementRef<TextBox>,
     row_refs: mail::RowRefs,
+    row_source: std::cell::RefCell<Option<mail::CachedRows>>,
     row_focus: Option<ComponentTask>,
 }
 
@@ -189,6 +190,7 @@ impl Component for Client {
             to: ElementRef::new(),
             body: ElementRef::new(),
             row_refs: Default::default(),
+            row_source: Default::default(),
             row_focus: None,
         }
     }
@@ -397,6 +399,12 @@ impl Component for Client {
 
     fn view(&self, options: &Options, cx: &mut Ctx) -> View {
         let l = self.lang;
+        if self.session.accounts.is_empty()
+            || self.calendar
+            || !self.connection.directories.is_empty()
+        {
+            self.row_source.take();
+        }
 
         cx.on_window_size(cx.callback(Command::Resize));
         let name = l.pick("Pošta a kalendář", "Mail and Calendar");

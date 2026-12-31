@@ -10,7 +10,17 @@ impl RowRefs {
     }
 }
 
-struct RowStyle {
+// Reactor compares the source callbacks by identity. Recreating them when
+// only reader state changes schedules every realized row for reconciliation.
+pub(super) struct CachedRows {
+    items: Rc<Vec<Rc<Item>>>,
+    rows: Rc<Vec<usize>>,
+    appearance: Appearance,
+    source: VirtualSource,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Appearance {
     interactive: bool,
     read_only: bool,
     selected: Option<usize>,
@@ -19,16 +29,19 @@ struct RowStyle {
     initials: bool,
     addresses: bool,
     lang: Language,
+    revision: u64,
+}
+struct RowStyle {
+    appearance: Appearance,
     sender: LocalSender<Command>,
     refs: RowRefs,
     rows: Rc<Vec<usize>>,
-    revision: u64,
 }
 impl RowStyle {
     fn render(&self, n: usize, i: usize, item: &Item, group: Option<&str>) -> View {
-        let l = self.lang;
+        let l = self.appearance.lang;
         let m = &item.mail;
-        let from = if self.read_only
+        let from = if self.appearance.read_only
             && item.to.is_empty()
             && matches!(item.folder, Folder::Sent | Folder::Drafts)
         {
@@ -38,7 +51,7 @@ impl RowStyle {
         };
         let label = item.origin.label(l);
         let accessible_from = label.map_or_else(|| from.clone(), |tag| format!("{tag} · {from}"));
-        let selected = self.selected == Some(i);
+        let selected = self.appearance.selected == Some(i);
         let state = if m.unread {
             l.pick("Nepřečtená", "Unread")
         } else {
@@ -49,7 +62,7 @@ impl RowStyle {
         } else {
             FontWeight::NORMAL
         };
-        let act = |a| self.sender.message(Command::Mail(self.epoch, a));
+        let act = |a| self.sender.message(Command::Mail(self.appearance.epoch, a));
         let subject = subject(item, l);
         let mut byline: Vec<View> = vec![
             inline(&from).grid_column(1).font_weight(weight).into(),
@@ -87,7 +100,7 @@ impl RowStyle {
                 .children(head)
                 .into(),
         );
-        if self.addresses || (self.read_only && m.preview.is_empty()) {
+        if self.appearance.addresses || (self.appearance.read_only && m.preview.is_empty()) {
             lines.push(
                 TextBlock::new()
                     .font_size(12.)
@@ -117,7 +130,7 @@ impl RowStyle {
                     .into(),
             );
         }
-        if self.initials {
+        if self.appearance.initials {
             children.push(
                 PersonPicture::new()
                     .display_name(&from)
@@ -130,8 +143,12 @@ impl RowStyle {
         }
         let up = n.checked_sub(1).map(|p| self.refs.button(self.rows[p]));
         let down = self.rows.get(n + 1).map(|&id| self.refs.button(id));
-        let (sender, epoch, revision) = (self.sender.clone(), self.epoch, self.revision);
-        let (read_only, folder) = (self.read_only, item.folder);
+        let (sender, epoch, revision) = (
+            self.sender.clone(),
+            self.appearance.epoch,
+            self.appearance.revision,
+        );
+        let (read_only, folder) = (self.appearance.read_only, item.folder);
         let host =
             Border::new().on_preview_key_down(RoutedCallback::new(move |key: KeyEventInfo| {
                 if key.modifiers != InputModifiers::NONE {
@@ -168,7 +185,7 @@ impl RowStyle {
             }));
         let open = Button::new()
             .element_ref(&self.refs.button(i))
-            .is_enabled(self.interactive)
+            .is_enabled(self.appearance.interactive)
             .automation_id(format!("PilotMessage{i}"))
             .style(ButtonStyle::Subtle)
             .padding(Thickness::xy(5., 9.))
@@ -188,17 +205,17 @@ impl RowStyle {
                 Grid::new()
                     .columns([
                         G::Pixel(12.),
-                        G::Pixel(if self.initials { 40. } else { 0. }),
+                        G::Pixel(if self.appearance.initials { 40. } else { 0. }),
                         G::STAR,
                     ])
                     .children(children),
             );
         let mut actions: Vec<View> = vec![host.content(open).into()];
-        if !self.read_only && matches!(item.folder, Folder::Inbox | Folder::Archive) {
+        if !self.appearance.read_only && matches!(item.folder, Folder::Inbox | Folder::Archive) {
             let label = l.pick("Nahlásit spam", "Report spam");
             actions.push(
                 tool(Symbol::ReportHacked, label, false)
-                    .is_enabled(self.interactive)
+                    .is_enabled(self.appearance.interactive)
                     .grid_column(1)
                     .vertical_alignment(VerticalAlignment::Center)
                     .automation_name(format!("{label} · {subject}"))
@@ -225,7 +242,10 @@ impl RowStyle {
                     inline(name)
                         .font_weight(FontWeight::SEMI_BOLD)
                         .font_size(12.)
-                        .margin(Thickness::xy(if self.compact { 10. } else { 16. }, 6.)),
+                        .margin(Thickness::xy(
+                            if self.appearance.compact { 10. } else { 16. },
+                            6.,
+                        )),
                     row,
                 ))
                 .into()
@@ -288,6 +308,7 @@ impl Client {
                 )),
             ));
         let list: View = if a.visible.is_empty() {
+            self.row_source.take();
             let previous = self.connection.search.unsuccessful();
             text(if previous {
                 l.pick(
@@ -311,7 +332,7 @@ impl Client {
             .margin(16.)
             .into()
         } else {
-            let style = RowStyle {
+            let appearance = Appearance {
                 interactive,
                 read_only: a.read_only,
                 selected: a.selected,
@@ -320,33 +341,52 @@ impl Client {
                 initials: self.initials && width >= 285.,
                 addresses: self.addresses,
                 lang: l,
-                sender: cx.sender(),
-                refs: self.row_refs.clone(),
-                rows: a.visible.clone(),
                 revision: self.session.revision,
             };
-            let items = a.items.clone();
-            let identities = items.clone();
-            let keys = a.visible.clone();
-            let rows = keys.clone();
-            let source = VirtualSource::new(
-                self.session.revision,
-                rows.len(),
-                move |n| identities[keys[n]].mail.id.clone(),
-                move |n| {
-                    let id = rows[n];
-                    let date = |i: usize| {
-                        if items[i].mail.time.contains(':') {
-                            l.pick("Dnes", "Today")
-                        } else {
-                            items[i].mail.time.as_str()
-                        }
-                    };
-                    let label = date(id);
-                    let group = (n == 0 || date(rows[n - 1]) != label).then_some(label);
-                    style.render(n, id, &items[id], group)
-                },
-            );
+            let mut cache = self.row_source.borrow_mut();
+            let source = if let Some(current) = cache.as_ref()
+                && current.appearance == appearance
+                && Rc::ptr_eq(&current.items, &a.items)
+                && Rc::ptr_eq(&current.rows, &a.visible)
+            {
+                current.source.clone()
+            } else {
+                let style = RowStyle {
+                    appearance,
+                    sender: cx.sender(),
+                    refs: self.row_refs.clone(),
+                    rows: a.visible.clone(),
+                };
+                let items = a.items.clone();
+                let identities = items.clone();
+                let keys = a.visible.clone();
+                let rows = keys.clone();
+                let source = VirtualSource::new(
+                    self.session.revision,
+                    rows.len(),
+                    move |n| identities[keys[n]].mail.id.clone(),
+                    move |n| {
+                        let id = rows[n];
+                        let date = |i: usize| {
+                            if items[i].mail.time.contains(':') {
+                                l.pick("Dnes", "Today")
+                            } else {
+                                items[i].mail.time.as_str()
+                            }
+                        };
+                        let label = date(id);
+                        let group = (n == 0 || date(rows[n - 1]) != label).then_some(label);
+                        style.render(n, id, &items[id], group)
+                    },
+                );
+                *cache = Some(CachedRows {
+                    items: a.items.clone(),
+                    rows: a.visible.clone(),
+                    appearance,
+                    source: source.clone(),
+                });
+                source
+            };
             ScrollViewer::new()
                 .automation_id("Messages")
                 .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
@@ -644,16 +684,19 @@ impl Client {
             pieces.push(warning(l.pick("Upozornění · Neviditelné znaky v hlavičce jsou označeny kódem Unicode. Zkontrolujte skutečnou adresu.","Warning · Invisible header characters are marked with Unicode codes. Check the actual address.").to_owned()));
         }
         if m.attachment {
+            // Keep a single slot above the document even as metadata arrives.
+            // Changing the number of cards must not replace the reader below.
+            let mut cards = Vec::new();
             if read_only && self.connection.attachment_task.is_some() {
-                pieces.push(
+                cards.push(
                     text(l.pick("Načítám seznam příloh…", "Loading attachment list…"))
                         .automation_id("AttachmentsLoading")
                         .into(),
                 );
             } else if let Some(Ok(list)) = &item.attachments {
-                attachment_rows(&mut pieces, list, l);
+                attachment_rows(&mut cards, list, l);
             } else {
-                pieces.push(warning(
+                cards.push(warning(
                     l.pick(
                         "Seznam příloh není dostupný. Obsah souborů se nestahoval.",
                         "Attachment list unavailable. File contents were not requested.",
@@ -661,6 +704,13 @@ impl Client {
                     .to_owned(),
                 ));
             }
+            pieces.push(
+                StackPanel::new()
+                    .automation_id("AttachmentSection")
+                    .spacing(8.)
+                    .children(cards)
+                    .into(),
+            );
         }
         if let Some(blocks) = &item.html
             && (!read_only

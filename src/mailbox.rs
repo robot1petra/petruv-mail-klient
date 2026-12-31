@@ -239,6 +239,33 @@ fn safe_quote(original: &Item) -> String {
     )
 }
 
+// Stop at the preview boundary instead of normalizing a whole newsletter.
+fn preview(text: &str) -> String {
+    let mut result = String::new();
+    let mut pending = false;
+    let mut left = 100;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            pending = !result.is_empty();
+            continue;
+        }
+        if pending {
+            result.push(' ');
+            left -= 1;
+            if left == 0 {
+                break;
+            }
+            pending = false;
+        }
+        result.push(c);
+        left -= 1;
+        if left == 0 {
+            break;
+        }
+    }
+    result
+}
+
 pub struct Mailbox {
     pub address: String,
     pub events: Vec<Event>,
@@ -285,13 +312,7 @@ impl Mailbox {
                     });
                 let body = if let Some(blocks) = &html {
                     let plain = crate::html::citation(blocks);
-                    mail.preview = plain
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .chars()
-                        .take(100)
-                        .collect();
+                    mail.preview = preview(&plain);
                     plain
                 } else if read_only {
                     String::new()
@@ -475,8 +496,17 @@ impl Mailbox {
                     && self.items[i].mail.unread
                     && self.items[i].mail.read_receipt_requested == Some(false)
                 {
+                    let folder = self.items[i].folder;
                     self.item_mut(i).mail.unread = false;
+                    if folder != F::Drafts {
+                        self.counts[folder as usize] -= 1;
+                    }
+                    if self.unread {
+                        Rc::make_mut(&mut self.visible).retain(|&id| id != i);
+                    }
                 }
+                // Reading never changes sorting, folder membership or search text.
+                return;
             }
             SetUnread(i, value) if active(i) && !draft(i) => {
                 self.item_mut(i).mail.unread = value;
@@ -486,6 +516,7 @@ impl Mailbox {
                     self.notice = Some(Notice::Saved);
                 }
                 self.selected = None;
+                return;
             }
             Write => self.compose(None, Mode::New),
             Reply(i) if active(i) && !draft(i) => self.compose(Some(i), Mode::Reply),
@@ -725,6 +756,14 @@ impl Session {
             && a.selected == Some(index)
             && a.items.get(index).is_some_and(|item| item.html.is_some())
     }
+    pub fn needs_attachments(&self, index: usize) -> bool {
+        let a = self.active();
+        a.read_only
+            && a.selected == Some(index)
+            && a.items.get(index).is_some_and(|item| {
+                item.mail.attachment && !matches!(&item.attachments, Some(Ok(list)) if !list.more)
+            })
+    }
     pub fn set_document(&mut self, index: usize, doc: Vec<crate::html::Block>) {
         let a = &mut self.accounts[self.current];
         if a.read_only && a.selected == Some(index) {
@@ -732,13 +771,7 @@ impl Session {
             item.body.clear();
             item.unverified_text = false;
             item.plain_locations = Default::default();
-            item.mail.preview = crate::html::citation(&doc)
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(100)
-                .collect();
+            item.mail.preview = preview(&crate::html::citation(&doc));
             item.html = Some(Rc::new(doc));
         }
     }
@@ -789,7 +822,7 @@ impl Session {
         let a = &mut self.accounts[self.current];
         let before = a.visible.clone();
         a.apply(action);
-        if *before != *a.visible {
+        if !Rc::ptr_eq(&before, &a.visible) && *before != *a.visible {
             self.revision += 1
         }
     }
@@ -833,6 +866,88 @@ impl Layout {
 mod tests {
     use super::*;
     use Action::{Cancel, Confirm, Edit, Open, Reply, Report, Search, Send};
+    #[test]
+    fn preview_matches_normalization_at_unicode_boundaries() {
+        for value in [
+            "  a\tb \n c  ".to_owned(),
+            " ".repeat(120),
+            format!("{}  xyz", "ě".repeat(99)),
+            "🦋 \n".repeat(10000),
+        ] {
+            assert_eq!(
+                preview(&value),
+                value
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(100)
+                    .collect::<String>()
+            );
+        }
+    }
+
+    #[test]
+    fn selection_preserves_large_list_and_matches_full_filter_rebuild() {
+        let mut s = Session::local();
+        let initial = s.active().visible.clone();
+        assert!(initial.len() >= 10000);
+        for &i in initial.iter().step_by(101) {
+            s.dispatch(0, Open(i));
+            assert_eq!(s.active().selected, Some(i));
+            s.dispatch(0, Action::Close);
+            assert!(Rc::ptr_eq(&initial, &s.active().visible));
+        }
+        assert_eq!(s.revision, 0);
+        let counts = s.active().counts;
+        s.accounts[0].refresh();
+        assert_eq!(counts, s.active().counts);
+        assert_eq!(initial, s.active().visible);
+        s.dispatch(0, Action::Reverse);
+        s.dispatch(0, Action::Unread);
+        let i = *s
+            .active()
+            .visible
+            .iter()
+            .find(|&&id| s.active().items[id].mail.read_receipt_requested == Some(false))
+            .unwrap();
+        let revision = s.revision;
+        s.dispatch(0, Open(i));
+        assert_eq!(s.revision, revision + 1);
+        let filtered = s.active().visible.clone();
+        assert!(!filtered.contains(&i));
+        let counts = s.active().counts;
+        s.accounts[0].refresh();
+        assert_eq!(counts, s.active().counts);
+        assert_eq!(filtered, s.active().visible);
+    }
+
+    #[test]
+    fn attachment_reuse_is_limited_to_complete_results_in_this_snapshot() {
+        let mut s = Session::default();
+        let mut snapshot = demo::accounts().remove(0);
+        snapshot.messages.truncate(2);
+        snapshot.messages[0].attachment = true;
+        s.replace_inbox(snapshot.clone(), Language::En);
+        let epoch = s.epoch;
+        s.dispatch(epoch, Open(0));
+        assert!(s.needs_attachments(0));
+        s.set_attachments(epoch, 0, Err(crate::graph::GraphError::Network));
+        assert!(s.needs_attachments(0));
+        let mut list = crate::graph::attachments::sample(false).unwrap();
+        list.more = true;
+        s.set_attachments(epoch, 0, Ok(list));
+        assert!(s.needs_attachments(0));
+        s.set_attachments(epoch, 0, crate::graph::attachments::sample(false));
+        s.dispatch(epoch, Open(1));
+        s.dispatch(epoch, Open(0));
+        assert!(!s.needs_attachments(0));
+        assert_eq!(
+            s.refresh_loaded(snapshot, Folder::Inbox, Language::En),
+            Some(0)
+        );
+        assert!(s.needs_attachments(0));
+    }
     #[test]
     fn focused_moves_preserve_identity_and_follow_display_order() {
         let mut s = Session::local();
