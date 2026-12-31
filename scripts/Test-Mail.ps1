@@ -532,6 +532,24 @@ try {
             if (!$fileLabel.Current.Name.EndsWith('Program porady.pdf') -or !$fileSize.Current.Name.EndsWith(".pdf $([char]0x00b7) 184000 B") -or (Get-PilotElements 'AttachmentWarning')) { throw 'Bad attachment metadata.' }
             Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
             Assert-WhiteLinks -LocalSample
+            Invoke-PilotButton 'PilotMessage1'
+            [void](Wait-PilotControl 'PilotBodyLoading')
+            $notice = Wait-PilotControl 'IncompleteInspection'
+            $fallback = Wait-PilotControl 'PilotBody'
+            $stage = 'checking fallback text and removal of previous HTML metadata'
+            $prefix = if ($Lang -eq 'cs') { 'Kontrola skryt' } else { 'Hidden content inspection is incomplete' }
+            if (!$notice.Current.Name.StartsWith($prefix) -or $fallback.Current.Name -cne 'PLAIN-FALLBACK a[U+200B]b END-PLAIN') {
+                throw 'Missing visible fallback warning or Unicode marker.'
+            }
+            foreach ($old in 'HtmlParagraph','CopyPanel','InspectionPanel','InspectionFinding','AttachmentName','AttachmentDetails') {
+                if (Get-PilotElements $old) { throw 'Previous reader data retained.' }
+            }
+            Write-Host 'PASS  Unverified text has a warning, visible Unicode marker and no previous metadata.'
+            Invoke-PilotButton 'PilotMessage0'
+            [void](Wait-PilotControl 'PilotBody')
+            [void](Wait-PilotControl 'HtmlParagraph')
+            if (Get-PilotElements 'IncompleteInspection') { throw 'Fallback warning retained.' }
+            Write-Host 'PASS  Inspected HTML restored after plain fallback.'
         }
         Write-Host 'PASS  Message body view.'
     }

@@ -116,7 +116,7 @@ mod tests {
             "--self-test --fixture 2",
             "--fixture 2 --self-test",
             "--fixture 0",
-            "--fixture 12",
+            "--fixture 13",
             "--fixture test.html",
             "--fixture https://example.com",
             "--width 0",

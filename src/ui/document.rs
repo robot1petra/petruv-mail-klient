@@ -14,7 +14,7 @@ pub(super) fn render(
     for b in blocks {
         // Collapse adjacent placeholders in the layout only. The details
         // panel keeps a separate entry and position for every finding.
-        let is_hidden = matches!(b, Block::Placeholder{label,logo:false} if label==hidden);
+        let is_hidden = matches!(b, Block::Placeholder{label,logo:false,..} if label==hidden);
         if is_hidden && previous_hidden {
             continue;
         }
@@ -256,7 +256,9 @@ pub(super) fn render(
             .font_size(12.)
             .foreground(ThemeBrush::AccentText)
             .into(),
-            Block::Placeholder { label, logo: true } if logo => {
+            Block::Placeholder {
+                label, logo: true, ..
+            } if logo => {
                 // The only bundled CID is an authored 96 x 32 wordmark, constructed with
                 // native elements. No bytes from mail ever reach the platform decoder.
                 Border::new()
@@ -273,7 +275,9 @@ pub(super) fn render(
                     )
                     .into()
             }
-            Block::Placeholder { label, logo: true } => Button::new()
+            Block::Placeholder {
+                label, logo: true, ..
+            } => Button::new()
                 .on_click(reveal.clone())
                 .content(
                     TextBlock::new()

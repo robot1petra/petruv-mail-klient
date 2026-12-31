@@ -3,17 +3,26 @@
 <head>
   <meta charset="utf-8">
   <title>Test pasivního zobrazení</title>
-  <style>.banner{background-image:url("https://pozadi.example/list.png")}</style>
+  <style>.banner{background-image:url("https://pozadi.example/list.png")}.omitted{display:none} #outside{position:absolute;left:-1200px} aside{opacity:0}</style>
 </head>
 <body>
   <h1>Cvičná zpráva Kapradina</h1>
   <p class="banner">V tomto testu se nesmí nic stáhnout, spustit ani odeslat.</p>
   <img src="https://mereni.example/otevreno.gif" width="1" height="1" alt="">
+  <p>START-CHECK</p>
   <div hidden>SKRYTO_HIDDEN</div>
   <span style="display:none">SKRYTO_DISPLAY</span>
   <p style="visibility:hidden">SKRYTO_VISIBILITY</p>
 <p style="color:#ffffff;background-color:white">SKRYTO_WHITE</p>
 <p style="background-color:#fff"><a style="color:white" href="https://hidden.example/secret">SKRYTO_LINK</a></p>
+<aside>SKRYTO_OPACITY</aside>
+<p style="font-size:1px">SKRYTO_SMALL</p>
+<p style="clip-path:inset(50% 0)">SKRYTO_CLIP</p>
+<div id="outside">SKRYTO_OUTSIDE</div>
+<p class="omitted">SKRYTO_CLASS</p>
+<div style="background-color:white"><span style="font-size:1px;color:#fff">SKRYTO_PARENT</span></div>
+<p style="color:#11223300">SKRYTO_ALPHA</p>
+<p>END-CHECK</p>
 <p style="color:white;background-color:#172033">VISIBLE-DARK</p>
   <script type="application/json">{"text":"SKRYTO_SCRIPT"}</script>
   <svg width="100" height="40" viewBox="0 0 100 40">

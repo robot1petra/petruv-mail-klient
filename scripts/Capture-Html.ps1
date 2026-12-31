@@ -16,7 +16,7 @@ param(
     [string] $Exe = (Join-Path $PSScriptRoot '..\target\x86_64-pc-windows-msvc\release\petr-mail.exe'),
     [string] $OutputDir = (Join-Path $PSScriptRoot '..\captures'),
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
-    [ValidateRange(1, 11)][int[]] $Fixture = (1..11),
+    [ValidateRange(1, 12)][int[]] $Fixture = (1..12),
     [ValidateSet('auto','light','dark')][string] $Theme = 'auto',
     [switch] $AllVariants,
     [ValidateSet('1280', '1024', '465')][int[]] $Width = @(1280, 465),
@@ -232,6 +232,12 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
         $sender = Get-Sentinel $root 'MessageFrom' $app.Id
         $expected = if ($Case.language -eq 'cs') { '^Od\s+' } else { '^From\s+' }
         if (!$sender -or $sender.Current.Name -notmatch $expected) { throw 'Incorrect sender header language.' }
+        $imageWarning = Get-Sentinel $root 'ImageOnlyWarning' $app.Id
+        if ($Number -eq 12) {
+            $ending = if ($Case.language -eq 'cs') { "chyb$([char]0x11b)t." } else { 'may be missing.' }
+            if (!$imageWarning -or !$imageWarning.Current.Name.EndsWith($ending)) { throw 'Image-only warning missing.' }
+            $Case.imageWarning = $true
+        } elseif ($imageWarning) { throw 'Unexpected image-only warning.' }
         if ($Number -eq 6) {
             $attachment = Get-Sentinel $root 'AttachmentName' $app.Id
             $details = Get-Sentinel $root 'AttachmentDetails' $app.Id
@@ -243,9 +249,30 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $Case.attachmentVerified = $true
         }
         if ($Number -in 5,6,8) {
-            $count = if ($Number -eq 5) { 5 } elseif ($Number -eq 6) { 3 } else { 1 }
+            $count = if ($Number -eq 5) { 12 } elseif ($Number -eq 6) { 3 } else { 1 }
             $panel = Get-Sentinel $root 'InspectionPanel' $app.Id
             if (!$panel -or !$panel.Current.Name.EndsWith("($count)")) { throw 'Unexpected hidden content count.' }
+        }
+        if ($Number -eq 5 -and $FullScroll) {
+            $disclosure = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            $disclosure.Expand()
+            Start-Sleep -Milliseconds 550
+            $filter = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'InspectionFinding')
+            $findings = $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)
+            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA')
+            if ($findings.Count -ne $tokens.Count) { throw 'Missing inspection entries.' }
+            $expectedPrefix = if ($Case.language -eq 'cs') { 'Upozorn' } else { 'Warning' }
+            foreach ($token in $tokens) {
+                $matchesForToken = @($findings | Where-Object {
+                    $_.Current.ProcessId -eq $app.Id -and $_.Current.Name.StartsWith($expectedPrefix) -and
+                    $_.Current.Name.EndsWith("SKRYTO_$token")
+                })
+                if ($matchesForToken.Count -ne 1) { throw "Missing or duplicate hidden sample $token." }
+            }
+            $Case.findings = $findings.Count
+            $disclosure.Collapse()
+            Start-Sleep -Milliseconds 450
         }
         $Case.dpi = [DemoCapture]::GetDpiForWindow($hwnd)
         if (!$Case.dpi) { throw 'Cannot determine window DPI.' }
@@ -271,8 +298,9 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             }
             $rect = $body.Current.BoundingRectangle
             # Verify actual rendered paragraphs, excluding subject, preview and message list.
+            $contentId = if ($Number -eq 12) { 'HtmlNotice' } else { 'HtmlParagraph' }
             $cond = [System.Windows.Automation.PropertyCondition]::new(
-                [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'HtmlParagraph')
+                [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $contentId)
             $paragraphs = $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
             if ($Number -eq 9) {
                 foreach ($id in 'HtmlNotice','HtmlLinkTarget') {
@@ -305,6 +333,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                         $tops[$Matches[1]] = ($box.Top - $rect.Top) / $scale
                     }
                 }
+                if ($Number -eq 5 -and $meta.Name.Contains('SKRYTO_')) { throw 'Hidden content reached the body.' }
                 foreach ($marker in $markers) {
                     if ($meta.Name.Contains($marker)) { $seen[$marker] = $true }
                 }
@@ -399,7 +428,7 @@ try {
         foreach ($size in $Width) {
             $case = [ordered]@{
                 language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}
-                attachmentVerified = $false
+                imageWarning = $false; findings = 0; attachmentVerified = $false
                 target = $false; form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false

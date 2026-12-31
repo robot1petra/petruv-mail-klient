@@ -243,7 +243,8 @@ impl Account {
             .ok_or(GraphError::InvalidData)?;
         match &self.source{
             Source::Graph(token)=>graph::reading(token,&row.id,lang),
-            Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p hidden>PRIVATE-A</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<p>KONEC-HTML</p>").into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::Text),Ok),
+            Source::Local if index==1=>self.body(index).map(graph::Reading::UnverifiedText),
+            Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p hidden>PRIVATE-A</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<p>KONEC-HTML</p>").into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::UnverifiedText),Ok),
         }
     }
 
@@ -267,6 +268,7 @@ impl Account {
             .get(index)
             .ok_or(GraphError::InvalidData)?;
         match &self.source {
+            Source::Local if index == 1 => Ok("PLAIN-FALLBACK a\u{200b}b END-PLAIN".into()),
             Source::Local => Ok("Pilot · 123\nPlain text only. <b>Test</b>".into()),
             Source::Graph(token) => graph::body(token, &row.id),
         }
@@ -275,7 +277,7 @@ impl Account {
     fn fixture() -> Self {
         let day = Local::now().date_naive();
         let address = "pilot@example.test".to_owned();
-        let data = Snapshot {
+        let mut data = Snapshot {
             id: "local".into(),
             address: address.clone(),
             messages: vec![Message {
@@ -316,6 +318,12 @@ impl Account {
             })
             .collect(),
         };
+        let mut fallback = data.messages[0].clone();
+        fallback.id = "B".into();
+        fallback.subject = "Pilot · 456".into();
+        fallback.preview.clear();
+        fallback.attachment = false;
+        data.messages.push(fallback);
         Self {
             folder: Folder::Inbox,
             source: Source::Local,
@@ -363,7 +371,8 @@ mod tests {
             "Program porady.pdf"
         );
         assert_eq!(refreshed.attachments(1), Err(GraphError::InvalidData));
-        assert_eq!(refreshed.body(1), Err(GraphError::InvalidData));
+        assert!(refreshed.body(1).unwrap().contains("PLAIN-FALLBACK"));
+        assert_eq!(refreshed.body(2), Err(GraphError::InvalidData));
     }
 
     #[test]

@@ -510,6 +510,10 @@ impl Client {
             && (!read_only
                 || (self.connection.body_task.is_none() && self.connection.error.is_none()))
         {
+            if crate::html::images_without_text(blocks) {
+                pieces.push(Border::new().background(ThemeBrush::CardBackground).padding(12.).corner_radius(6.)
+                    .content(text(l.pick("Zpráva obsahuje obrázky bez běžného textu. Část sdělení může chybět.","This message contains images without body text. Some information may be missing.")).automation_id("ImageOnlyWarning")).into());
+            }
             for block in blocks.iter() {
                 if let crate::html::Block::Inspection {
                     entries,
@@ -517,13 +521,7 @@ impl Client {
                 } = block
                 {
                     if *incomplete {
-                        pieces.push(warning(
-                            l.pick(
-                                "Kontrola skrytého obsahu není úplná",
-                                "Hidden content inspection is incomplete",
-                            )
-                            .to_owned(),
-                        ));
+                        pieces.push(incomplete_warning(l));
                     }
                     let mut reasons = Vec::new();
                     for entry in entries.iter().filter(|e| !e.preview) {
@@ -667,13 +665,7 @@ impl Client {
             } else if let Some(error) = self.connection.error {
                 pieces.push(warning(connected::explain(error, l).to_owned()));
             } else {
-                pieces.push(warning(
-                    l.pick(
-                        "Kontrola skrytého obsahu není úplná",
-                        "Hidden content inspection is incomplete",
-                    )
-                    .to_owned(),
-                ));
+                pieces.push(incomplete_warning(l));
                 if item.body.contains("[U+") {
                     pieces.push(warning(
                         l.pick(
@@ -941,6 +933,20 @@ fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::Lis
             .to_owned(),
         ));
     }
+}
+fn incomplete_warning(l: Language) -> View {
+    Border::new()
+        .background(ThemeBrush::SystemCriticalBackground)
+        .padding(12.)
+        .corner_radius(6.)
+        .content(
+            text(l.pick(
+                "Kontrola skrytého obsahu není úplná",
+                "Hidden content inspection is incomplete",
+            ))
+            .automation_id("IncompleteInspection"),
+        )
+        .into()
 }
 fn warning(value: String) -> View {
     Border::new()

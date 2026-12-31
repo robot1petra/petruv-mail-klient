@@ -26,7 +26,7 @@ Spusťte `petr-mail.exe --fixture 1`, vraťte se ze zprávy do seznamu a pracujt
 
 ## Regrese HTML čtečky
 
-Jedenáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovní schránky na pozice 4–14. Vyhledáním `HTML` je najdete pohromadě. Přímé otevření ukázkové faktury v užším okně zajistí `petr-mail.exe --lang cs --fixture 2 --width 465`. Parametr přijímá jen čísla 1–11. Nepřijímá soubor nebo URL. Prototyp používá vlastní převod do nativních prvků jen pro tyto vzorky. Nezpracovávat takto cizí HTML bez izolace dle B06.
+Dvanáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovní schránky na pozice 4–15. Vyhledáním `HTML` je najdete pohromadě. Přímé otevření ukázkové faktury v užším okně zajistí `petr-mail.exe --lang cs --fixture 2 --width 465`. Parametr přijímá jen čísla 1–12. Nepřijímá soubor nebo URL. Prototyp používá vlastní převod do nativních prvků jen pro tyto vzorky. Nezpracovávat takto cizí HTML bez izolace dle B06.
 
 | Číslo | Vzor | Co zkontrolovat ve snímcích |
 | --- | --- | --- |
@@ -34,15 +34,16 @@ Jedenáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovn
 | 2 | Faktura | Sedm řádků, čtyři sloupce, společné nadpisy a částka 2 420,00 Kč. U úzké čtečky se posouvá vodorovně pouze tabulka. |
 | 3 | Vlákno z Wordu | Dvě úrovně citací, zvýraznění, adresa Evy a poslední podpis. Podtržení se zatím převádí na běžný text. |
 | 4 | Pozvánka | Čas, místo, organizátorka, číslovaný seznam, Teams a ICS včetně cílů. Odkazy jsou neaktivní. |
-| 5 | Aktivní obsah | Varování u obrázku, SVG, rámce, videa a formuláře. Text formuláře je neaktivní. Zobrazený text odkazu a cíl se liší. Žádné původní skripty, žádné načítání. |
+| 5 | Aktivní a skrytý obsah | Mezi START-CHECK a END-CHECK je 12 skrytých úseků. Ve čtečce nesmí být jejich značky. Panel po rozbalení musí obsahovat každou právě jednou s důvodem. Varování u obrázku, SVG, rámce, videa a formuláře. Text formuláře je neaktivní. Zobrazený text odkazu a cíl se liší. Žádné původní skripty, žádné načítání. |
 | 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. Rodinné emoji a perské slovo rozdělené formátováním bez varování. Přesně tři nálezy pro skrytý znak v adrese, změnu směru v ukázkovém názvu souboru a skryté značky Unicode. Navíc se samostatně kontroluje příloha ze syntetické odpovědi Graphu. Musí mít označený U+202E, příponu .exe, velikost 1536 B a současně varování před názvem i typem. Žádný soubor se nevytváří. |
 | 7 | Tmavá šablona | Čitelný kontrast se systémovými barvami a zalomení dlouhé adresy. Ověřit i po přepnutí motivu. |
 | 8 | Galerie na cestách | Oba tarify, roční i měsíční ceny, různě dlouhé popisy blokovaných obrázků a patička. Při šířce 465 DIP tarify pod sebou. |
 | 9 | Oznámení | Viditelný cíl odkazu i upozornění na neaktivní formulář a tlačítko. |
 | 10 | Okraj tabulky | Čítárna a hodnota 7 v poslední buňce. |
 | 11 | Rozměry | Obě pololetí a konec zprávy. |
+| 12 | Pouze obrázky | Viditelné upozornění na možný chybějící text a čtyři popisy obrázků bez načítání z webu. Ostatní vzorky nesmějí mít toto upozornění. |
 
-Volba `-AllVariants` spouští češtinu i angličtinu v obou motivech. V CI jde o 88 kombinací včetně dvou šířek. Každý případ ověřuje jazyk hlavičky a jas těla (`bodyLuma`). U galerie se kontroluje i poloha nadpisů (`planXs`). Ve širokém okně měříme také svislý rozdíl horních okrajů dvojic cenových odstavců, hlavních akcí a měsíčních odkazů (`rowOffsets`). Povolená odchylka je 2 DIP i při zalomení jednoho nadpisu. Motiv v režimu `--fixture` je ve výchozím stavu světlý. Běžný účet dál sleduje systém.
+Volba `-AllVariants` spouští češtinu i angličtinu v obou motivech. V CI jde o 96 kombinací včetně dvou šířek. Každý případ ověřuje jazyk hlavičky a jas těla (`bodyLuma`). U galerie se kontroluje i poloha nadpisů (`planXs`). Ve širokém okně měříme také svislý rozdíl horních okrajů dvojic cenových odstavců, hlavních akcí a měsíčních odkazů (`rowOffsets`). Povolená odchylka je 2 DIP i při zalomení jednoho nadpisu. Motiv v režimu `--fixture` je ve výchozím stavu světlý. Běžný účet dál sleduje systém.
 
 Virtuální plocha hostovaného runneru omezila původní pokus o 1280 DIP na 1028 DIP. V CI proto kontrolujeme dvě výslovné šířky 1024 a 465 DIP. Měření skutečné plochy zůstává zapnuté. Na samostatném Windows 11 je výchozí sada 1280 a 465 DIP.
 
@@ -63,3 +64,7 @@ Při úplném posunu se navíc vyžaduje viditelnost konkrétních částí zpr�
 V živém režimu otevřete zprávu označenou sponkou. Čtečka samostatně žádá pouze jméno, velikost a příznak vložené přílohy. Zkontrolujte přepnutí na jinou zprávu před dokončením dotazu, návrat, opakované načtení a odpojení. Při chybě nebo další stránce se musí ukázat upozornění. Bez sponky se seznam nenačítá, takže samotné vložené obrázky nemusí být uvedeny. Kontrola přípony nezjišťuje skutečný formát souboru. Ukládání a kontrola pomocí Windows Attachment Services zůstávají otevřené.
 
 Volba `Test-Mail.ps1 -Live -ProcessId 1234 -CheckAttachmentList` otevře první zprávu se sponkou mezi prvními 50 načtenými řádky Doručené pošty. Do protokolu nevypisuje názvy ani adresy. Pokud žádnou takovou zprávu nenajde, vrátí u této kontroly SKIP. Místní test pro oba jazyky používá vzorový PDF záznam bez dat souboru.
+
+### Neověřený prostý text
+
+Místní Test-Mail.ps1 otevře po zprávě HTML druhou zprávu se simulovaným výsledkem převodu do textu. V obou jazycích kontroluje viditelné upozornění na neúplnou kontrolu a kód U+200B. Po změně zprávy nesmí zůstat původní příloha, zjištění, dokument ani pole pro výběr. Při návratu k ověřenému HTML musí upozornění zmizet. Test v Rustu kontroluje, že se neověřený text nepřebírá do místního indexu, náhledu ani automatické citace.
