@@ -255,7 +255,7 @@ pub(super) fn render(
                         .font_size(size)
                         .character_spacing(tracking)
                         .line_height(19.)
-                        .margin(Thickness::new(0., if roomy { 32. } else { 12. }, 0., 0.))
+                        .margin(Thickness::new(0., if roomy { 36. } else { 12. }, 0., 0.))
                         .into()
                 } else if *quote == 0
                     && (*centered
@@ -303,7 +303,22 @@ pub(super) fn render(
                                         3.
                                     },
                                     0.,
-                                    if *heading && *centered {
+                                    if *heading
+                                        && *centered
+                                        && roomy
+                                        && matches!(
+                                            blocks.get(position + 1),
+                                            Some(Block::Placeholder {
+                                                space: Some(_),
+                                                image: true,
+                                                ..
+                                            })
+                                        )
+                                        && !compact_images
+                                    {
+                                        // The reserved illustration already has a top margin.
+                                        3.
+                                    } else if *heading && *centered {
                                         7.
                                     } else if *heading {
                                         8.
@@ -321,7 +336,7 @@ pub(super) fn render(
                         box_view = box_view
                             .border_brush(ThemeBrush::Accent)
                             .border_thickness(1.)
-                            .corner_radius(4.)
+                            .corner_radius(2.)
                             .padding(if control.is_some() {
                                 Thickness::xy(0., 0.)
                             } else {
@@ -343,7 +358,8 @@ pub(super) fn render(
                             .line_height(if outlined {
                                 24.
                             } else if fine_print {
-                                18.
+                                // Keep small text at 13 DIP; reduce only excess leading.
+                                17.
                             } else {
                                 (size * 1.35).max(if *small { 18. } else { 24. })
                             })
@@ -488,14 +504,16 @@ pub(super) fn render(
                                     .padding(Thickness::new(
                                         inset,
                                         if row == 0 {
-                                            7.
+                                            // Move space below the plan heading without
+                                            // shifting the terms or the actions below it.
+                                            4.
                                         } else if primary {
                                             2.
                                         } else {
                                             5.
                                         },
                                         end,
-                                        if primary {
+                                        if row == 0 || primary {
                                             8.
                                         } else if row + 1 == cell.content.len() {
                                             7.
