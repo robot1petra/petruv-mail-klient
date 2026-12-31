@@ -109,6 +109,8 @@ pub enum Block {
         sole_link: bool,
         #[serde(skip)]
         action: Option<Review>,
+        #[serde(skip)]
+        link_row: Vec<Review>,
     },
     Table {
         rows: usize,
@@ -394,6 +396,7 @@ impl Builder {
                 compact_heading: self.compact_heading,
                 sole_link: self.pending_links.len() == 1,
                 action: None,
+                link_row: Vec::new(),
             });
         }
         // Preserve the rest of the sentence, including punctuation after an anchor.
@@ -1166,10 +1169,15 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
         }
         // Bind before grouping hosts or moving offer cards. Never guess from a
         // repeated caption or let the worker supply a reviewable address.
-        let mut next: Option<&Review> = None;
+        let mut following = Vec::new();
         for block in blocks.iter_mut().rev() {
+            if let Block::Link(link) = block {
+                following.push(link.reviews.first());
+                continue;
+            }
             if let Block::Paragraph {
                 action,
+                link_row,
                 sole_link,
                 emphasis,
                 runs,
@@ -1179,10 +1187,11 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
             } = block
             {
                 *action = None;
+                link_row.clear();
                 if *sole_link
                     && *quote == 0
                     && !*heading
-                    && let Some(choice) = next.take()
+                    && let Some(Some(choice)) = following.last().copied()
                     && !choice.label.is_empty()
                     && choice.label.len() <= 512
                     && runs
@@ -1193,14 +1202,43 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                         == choice.label
                 {
                     *action = Some(choice.clone());
+                } else if !*sole_link
+                    && *quote == 0
+                    && !*heading
+                    && (2..=4).contains(&following.len())
+                {
+                    // Bind only complete rows, in source order, before host grouping.
+                    // Do not turn a mixed sentence or an unverified link into a button.
+                    let text = runs.iter().map(|r| r.text.as_str()).collect::<String>();
+                    let mut rest = text.trim();
+                    for (n, choice) in following.iter().rev().enumerate() {
+                        let Some(choice) = *choice else { break };
+                        if choice.label.is_empty()
+                            || choice.label.chars().count() > 90
+                            || choice.label.contains('\n')
+                        {
+                            break;
+                        }
+                        if n > 0 {
+                            let Some(tail) = rest.trim_start().strip_prefix('·') else {
+                                break;
+                            };
+                            rest = tail.trim_start();
+                        }
+                        let Some(tail) = rest.strip_prefix(&choice.label) else {
+                            break;
+                        };
+                        rest = tail;
+                        link_row.push(choice.clone());
+                    }
+                    if !rest.is_empty() || link_row.len() != following.len() {
+                        link_row.clear();
+                    }
                 }
                 // Sender styling alone must never create a button lookalike.
                 *emphasis &= action.is_some();
             }
-            next = match block {
-                Block::Link(link) => link.reviews.first(),
-                _ => None,
-            };
+            following.clear();
         }
         true
     }
@@ -1501,8 +1539,9 @@ pub(crate) fn reading_group(blocks: &[Block]) -> usize {
                 compact_heading: false,
                 sole_link: false,
                 action: None,
+                link_row,
                 ..
-            } => Some(*quote),
+            } if link_row.is_empty() => Some(*quote),
             _ => None,
         }
     }
@@ -1700,6 +1739,47 @@ mod tests {
         assert_eq!(
             citation(&blocks),
             "Plan | Year | Month\nA | 12 | 1\n |  | 2"
+        );
+    }
+
+    #[test]
+    fn link_rows_match_the_entire_paragraph_before_host_grouping() {
+        let mut blocks = convert(
+            r#"<h1>One</h1><h2>Two</h2>
+        <p><a href="https://a.example/1">Same</a> · <a href="https://a.example/2">Same</a> · <a href="https://b.example/3">More</a></p>
+        <p>Before <a href="https://a.example/4">A</a> · <a href="https://a.example/5">B</a></p>
+        <p><a href="https://a.example/6">A</a> · <a href="http://a.example/7">B</a></p>
+        <p><a href="https://a.example/8">A</a> · <a href="https://a.example/9">B</a> after</p>"#,
+            En,
+        );
+        assert!(validate(&mut blocks));
+        let doc = newsletter(blocks, En);
+        let rows = doc
+            .iter()
+            .filter_map(|b| match b {
+                Block::Paragraph { link_row, .. } if !link_row.is_empty() => Some(link_row),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0]
+                .iter()
+                .map(|r| r.address.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "https://a.example/1",
+                "https://a.example/2",
+                "https://b.example/3"
+            ]
+        );
+        assert!(citation(&doc).contains("Same · Same · More"));
+        assert!(!citation(&doc).contains(".example"));
+        let sample = document(6, Cs);
+        assert!(
+            sample
+                .iter()
+                .any(|b| matches!(b,Block::Paragraph{link_row,..} if link_row.len()==2))
         );
     }
 

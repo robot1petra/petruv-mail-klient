@@ -1592,8 +1592,11 @@ function Assert-NarrowReturn {
     $script:app = $null
     $script:app = Start-CheckedPilot @('--fixture','4','--width','465','--lang',$Lang)
     [void](Wait-PilotControl 'HtmlReady')
-    $meeting = @(Get-PilotElements 'BodyReview')
-    if ($meeting.Count -ne 1 -or (Get-PilotElements 'PilotLive')) {throw 'Expected one offline meeting action.'}
+    $script:stage = 'checking meeting, calendar and route review actions'
+    $label = "P$([char]345)ipojit se ke sch$([char]367)zce"
+    $actions = @(Get-PilotElements 'BodyReview')
+    $meeting = @($actions | Where-Object { $_.Current.Name.EndsWith(" $label",[StringComparison]::Ordinal) })
+    if ($meeting.Count -ne 1 -or $actions.Count -ne 3 -or (Get-PilotElements 'PilotLive')) {throw 'Wrong offline meeting actions.'}
     $reader = Wait-PilotControl 'HtmlBody'
     $area = $reader.Current.BoundingRectangle
     $view = $reader.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
@@ -1612,9 +1615,11 @@ function Assert-NarrowReturn {
         }
     }
     if (!$visible) {throw 'Meeting action does not fit the narrow reader.'}
-    $label = "P$([char]345)ipojit se ke sch$([char]367)zce"
     Assert-BodyReview $label 'https://teams.example/l/meetup-join/mapa?lang=cs&region=cz'
     Write-Host 'PASS  Narrow meeting action opens only the exact offline review and cancels.'
+    Assert-BodyReview "P$([char]345)idat do kalend$([char]225)$([char]345)e" 'https://trasy.example/pozvanky/mapa.ics'
+    Assert-BodyReview "Pl$([char]225)n trasy" 'https://trasy.example/mapa'
+    Write-Host 'PASS  Calendar and route links on one host open separate offline reviews and cancel.'
     Return-ToTestList
     $value = [Windows.Automation.ValuePattern]::Pattern
     (Wait-PilotControl 'Search').GetCurrentPattern($value).SetValue('studio')
@@ -2036,6 +2041,24 @@ try {
             $app = Start-CheckedPilot $params
             Assert-ExternalSample $theme
         }
+        $stage = 'starting offline adjacent link review'
+        if ($Live -or !$owned -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+        $app.Dispose()
+        $app = $null
+        $app = Start-CheckedPilot @('--fixture','7','--width','465','--lang',$Lang)
+        [void](Wait-PilotControl 'HtmlReady')
+        $stage = 'checking separate review buttons in the narrow reader'
+        $row = @(Get-PilotElements 'BodyReview')
+        if ($row.Count -ne 3 -or (Get-PilotElements 'PilotLive')) { throw 'Wrong set of body actions.' }
+        $left = $row[0].Current.BoundingRectangle
+        $right = $row[1].Current.BoundingRectangle
+        $area = (Get-PilotElements 'HtmlBody').Current.BoundingRectangle
+        if ($left.Width -le 0 -or $right.Width -le 0 -or $left.Left -lt $area.Left -or
+            $right.Right -gt $area.Right -or $left.Right -gt $right.Left -or
+            [Math]::Abs($left.Top-$right.Top) -gt 2) { throw 'Overlapping or clipped actions.' }
+        Assert-BodyReview "Rezervovat k$([char]345)eslo" 'https://knihovna.example/rezervace#cteni'
+        Assert-BodyReview "Ve$([char]269)ern$([char]237) program" 'https://program.knihovna.example:8443/vecer?sal=2&jazyk=cs'
+        Write-Host 'PASS  Adjacent links have distinct bounds and exact offline reviews including port, query and fragment.'
         # Only the synthetic --fixture process exposes these in-memory draft actions.
         foreach ($actionId in @('DraftReply','ReplyAll','DraftForward')) {
             $stage = 'closing the previous offline test'
