@@ -1411,6 +1411,22 @@ function Assert-ExternalSample([string]$Theme) {
         if (!(Get-PilotElements 'MessageFrom').Current.Name.Contains('jana.mala@studio.example')) {
             throw 'Unexpected internal sample.'
         }
+        if ($index -eq 1) {
+            $script:stage = 'checking mixed attachment declarations in the local reader'
+            $files = @(Get-PilotElements 'AttachmentName')
+            $alerts = @(Get-PilotElements 'AttachmentWarning')
+            $labels = if ($Lang -eq 'cs') {
+                @('serverem','Odkaz na cloud','Outlooku','Server neuvedl')
+            } else {
+                @('does not match','Cloud links','Outlook items','No specific file type')
+            }
+            if ($files.Count -ne 5 -or $alerts.Count -ne 4) { throw 'Incorrect attachment warning count.' }
+            foreach ($k in 0..3) {
+                if (!$alerts[$k].Current.Name.Contains($labels[$k])) { throw 'Unexpected attachment warning.' }
+            }
+            if (!$alerts[3].Current.Name.Contains('25 MiB')) { throw 'Missing size limit warning.' }
+            Write-Host "PASS  Distinct file type, cloud link, Outlook item, missing type and size warnings ($Theme)."
+        }
     }
     Write-Host "PASS  External label, partner, namesake and separate reply warning ($Theme)."
 }
