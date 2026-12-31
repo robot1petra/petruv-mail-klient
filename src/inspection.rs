@@ -15,6 +15,7 @@ pub struct Finding {
 }
 #[derive(Default)]
 pub(crate) struct Report {
+    pub typography: HashMap<usize, Typography>,
     // Text-node addresses are valid only during this immutable DOM conversion.
     pub joins: HashMap<usize, usize>,
     // Addresses of whole elements or individual text nodes in the same DOM.
@@ -100,8 +101,48 @@ impl From<&str> for PlainText {
 }
 type Props = HashMap<String, String>;
 // Compare importance, selector specificity, then source position.
-type Rules = HashMap<String, ((bool, u8, usize), String)>;
-fn cascade(dst: &mut Rules, src: &Rules, specificity: u8) {
+type Rules<T = String> = HashMap<String, ((bool, u8, usize), T)>;
+// Only these native choices survive the DOM pass. Keep the selector budget
+// separate so decorative rules cannot crowd out visibility checks.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct Typography {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub centered: Option<bool>,
+}
+
+fn typography_rules(css: &str, order: usize) -> Rules<bool> {
+    let mut result = Rules::<bool>::new();
+    for (name, raw) in css.split(';').filter_map(|s| s.split_once(':')) {
+        let name = name.trim().to_ascii_lowercase();
+        if !matches!(name.as_str(), "font-weight" | "font-style" | "text-align") {
+            continue;
+        }
+        let (raw, important) = match raw.split_once('!') {
+            Some((v, flag)) if flag.trim().eq_ignore_ascii_case("important") => (v, true),
+            Some(_) => continue,
+            None => (raw, false),
+        };
+        let value = raw.trim().to_ascii_lowercase();
+        let on = match (name.as_str(), value.as_str()) {
+            ("font-weight", "bold" | "bolder" | "600" | "700" | "800" | "900")
+            | ("font-style", "italic" | "oblique")
+            | ("text-align", "center") => true,
+            ("font-weight", "normal" | "lighter" | "100" | "200" | "300" | "400" | "500")
+            | ("font-style", "normal")
+            | ("text-align", "left" | "start" | "right" | "end" | "justify") => false,
+            _ => continue,
+        };
+        if result
+            .get(&name)
+            .is_none_or(|((old, _, _), _)| important || !*old)
+        {
+            result.insert(name, ((important, 0, order), on));
+        }
+    }
+    result
+}
+fn cascade<T: Clone>(dst: &mut Rules<T>, src: &Rules<T>, specificity: u8) {
     for (prop, ((important, _, position), value)) in src {
         let rank = (*important, specificity, *position);
         if dst.get(prop).is_none_or(|(old, _)| rank >= *old) {
@@ -474,6 +515,7 @@ impl Report {
 pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
     let mut report = Report::default();
     let mut rules = HashMap::<String, Rules>::new();
+    let mut typography = HashMap::<String, Rules<bool>>::new();
     let mut order = 0usize;
     for el in html.root_element().descendent_elements() {
         if el.value().name() == "link" {
@@ -493,18 +535,18 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             order += 1;
             let mut props = Rules::new();
             declarations(body, &mut props, order, &mut report.incomplete);
-            if props.is_empty() {
+            let hints = typography_rules(body, order);
+            if props.is_empty() && hints.is_empty() {
                 continue;
             }
             for selector in selectors.split(',').map(str::trim) {
                 let id = selector.strip_prefix(['.', '#']).unwrap_or(selector);
-                if rules.len() >= 512
-                    || id.is_empty()
+                if id.is_empty()
                     || !id
                         .chars()
                         .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
                 {
-                    report.incomplete = true;
+                    report.incomplete |= !props.is_empty();
                     continue;
                 }
                 let selector = if selector.starts_with(['.', '#']) {
@@ -512,7 +554,18 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                 } else {
                     selector.to_ascii_lowercase()
                 };
-                cascade(rules.entry(selector).or_default(), &props, 0);
+                if !hints.is_empty()
+                    && (typography.len() < 512 || typography.contains_key(&selector))
+                {
+                    cascade(typography.entry(selector.clone()).or_default(), &hints, 0);
+                }
+                if !props.is_empty() {
+                    if rules.len() >= 512 {
+                        report.incomplete = true;
+                        continue;
+                    }
+                    cascade(rules.entry(selector).or_default(), &props, 0);
+                }
             }
         }
     }
@@ -546,7 +599,11 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             props.insert("color".into(), fg.to_ascii_lowercase());
         }
         let mut selected = Rules::new();
+        let mut hints = Rules::<bool>::new();
         let mut apply = |s: &str, specificity| {
+            if let Some(values) = typography.get(s) {
+                cascade(&mut hints, values, specificity);
+            }
             if let Some(values) = rules.get(s) {
                 cascade(&mut selected, values, specificity);
             }
@@ -566,6 +623,20 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             &mut report.incomplete,
         );
         cascade(&mut selected, &inline, 4);
+        if let Some(style) = el.attr("style") {
+            cascade(&mut hints, &typography_rules(style, order + 1), 4);
+        }
+        if !hints.is_empty() {
+            let flag = |name: &str| hints.get(name).map(|(_, v)| *v);
+            report.typography.insert(
+                key(el),
+                Typography {
+                    bold: flag("font-weight"),
+                    italic: flag("font-style"),
+                    centered: flag("text-align"),
+                },
+            );
+        }
         for (k, (_, value)) in selected {
             if (k == "background-color" && transparent(&value))
                 || (matches!(k.as_str(), "color" | "background-color") && value == "inherit")
