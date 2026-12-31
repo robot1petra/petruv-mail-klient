@@ -8,6 +8,9 @@
   .\scripts\Test-Mail.ps1 -Exe .\dist\petr-mail.exe -Lang en
 .EXAMPLE
   .\Test-Mail.ps1 -Live -ProcessId 1234
+.EXAMPLE
+  .\Test-Mail.ps1 -Live -ProcessId 1234 -CheckNewsletterRows
+  Requires the reference newsletter in the inbox and a wide window (1280 DIP).
 .NOTES
   Use 64-bit Windows PowerShell. Default mode starts only the offline self-test.
   For -Live, leave the signed-in client on its inbox. The test also starts a
@@ -26,10 +29,12 @@ param(
     [ValidateRange(1, 2147483647)][int] $ProcessId,
     [Parameter(ParameterSetName = 'Live')][ValidatePattern('^[0-9]{8}-[0-9]{6}-[0-9]{3}$')][string] $DeliveryTag,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter,
+    [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletterRows,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckWhiteLinks
 )
 
 Set-StrictMode -Version Latest
+if ($CheckNewsletterRows) { $CheckNewsletter = $true }
 if ($CheckWhiteLinks -and !$DeliveryTag) { throw 'CheckWhiteLinks requires DeliveryTag.' }
 $ErrorActionPreference = 'Stop'
 $app = $null
@@ -150,6 +155,52 @@ function Assert-NewsletterTypography {
     Write-Host 'PASS  Both plan headings, primary actions, monthly links and footer have distinct sizes.'
 }
 
+function Assert-NewsletterRows {
+    $script:stage = 'checking visible newsletter row positions'
+    $body = Get-PilotElements 'HtmlBody'
+    $script:stage = 'getting the newsletter scroll pattern'
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $saved = $scroll.Current.VerticalScrollPercent
+    $checked = @{}
+    try {
+        $positions = if ($scroll.Current.VerticallyScrollable) { @(100,90,80,70,60,50,40,30,20,10,0) } else { @(-1) }
+        foreach ($position in $positions) {
+            $script:stage = "moving to newsletter position $position"
+            if ($position -ge 0) {
+                $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $position)
+                Start-Sleep -Milliseconds 420
+            }
+            $script:stage = 'reading visible newsletter positions'
+            $rect = $body.Current.BoundingRectangle
+            $rows = @{ price=@(); primary=@(); monthly=@() }
+            foreach ($item in Get-PilotElements 'HtmlParagraph') {
+                $meta = $item.Current
+                $box = $meta.BoundingRectangle
+                if ($meta.IsOffscreen -or $box.IsEmpty -or $box.Width -le 0 -or $box.Height -le 0 -or
+                    $box.Top -le $rect.Top -or $box.Bottom -ge $rect.Bottom -or !$rect.IntersectsWith($box)) { continue }
+                if ($meta.Name.Contains('Microsoft 365')) { $rows.price += $box }
+                if ($meta.Name.Contains('Get more space') -or $meta.Name.Contains('Upgrade now')) { $rows.primary += $box }
+                if ($meta.Name.Contains('Or buy at')) { $rows.monthly += $box }
+            }
+            foreach ($key in $rows.Keys) {
+                $pair = $rows[$key]
+                if ($pair.Count -ne 2) { continue }
+                $dx = [Math]::Abs($pair[0].Left - $pair[1].Left)
+                $dy = [Math]::Abs($pair[0].Top - $pair[1].Top)
+                $script:stage = "measuring $key row, dx $dx px, dy $dy px"
+                if ($dx -lt 100 -or $dy -gt 3) { throw 'Unexpected newsletter row positions.' }
+                $checked[$key] = [Math]::Round($dy,1)
+            }
+            if ($checked.Count -eq 3) { break }
+        }
+        $script:stage = "finding complete offer rows, measured $($checked.Count) of 3"
+        if ($checked.Count -ne 3) { throw 'Row comparison needs a wide reading pane.' }
+        Write-Host "PASS  Visible newsletter offsets in pixels: prices $($checked.price), primary $($checked.primary), monthly $($checked.monthly)."
+    } finally {
+        if ($saved -ge 0) { $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $saved) }
+    }
+}
+
 function Assert-Newsletter {
     $script:stage = 'checking newsletter in native reader'
     $title = 'Welcome to your Microsoft OneDrive'
@@ -174,6 +225,7 @@ function Assert-Newsletter {
         $missing = @($expected | Where-Object { !$combined.Contains($_) })
         if ($missing.Count -eq 0 -and !$combined.Contains('https://')) {
             Assert-NewsletterTypography
+            if ($CheckNewsletterRows) { Assert-NewsletterRows }
             Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
             return
         }

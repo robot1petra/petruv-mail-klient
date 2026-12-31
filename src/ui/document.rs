@@ -156,7 +156,15 @@ pub(super) fn render(
                     )
                     && left.content.len() == right.content.len()
                     && left.content.iter().zip(&right.content).all(|(a, b)| {
-                        matches!((a, b), (Block::Paragraph { .. }, Block::Paragraph { .. }))
+                        matches!(
+                            (a, b),
+                            (Block::Paragraph { .. }, Block::Paragraph { .. })
+                                | (
+                                    Block::Placeholder { logo: false, .. },
+                                    Block::Placeholder { logo: false, .. }
+                                )
+                                | (Block::Link(_), Block::Link(_))
+                        )
                     })
                 {
                     let mut items = Vec::<View>::new();
