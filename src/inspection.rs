@@ -32,16 +32,20 @@ fn pict(c: char) -> bool {
     matches!(c,'\u{1f000}'..='\u{1faff}'|'\u{2600}'..='\u{27ff}'|'\u{fe0f}')
 }
 pub(crate) fn mark(input: &str) -> String {
+    mark_with(input, |_, _| {})
+}
+fn mark_with(input: &str, mut found: impl FnMut(usize, char)) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
+    let mut chars = input.char_indices().peekable();
     let mut prev = '\0';
-    while let Some(c) = chars.next() {
-        let next = chars.peek().copied().unwrap_or_default();
+    while let Some((offset, c)) = chars.next() {
+        let next = chars.peek().map(|&(_, c)| c).unwrap_or_default();
         let legitimate = matches!(c, '\u{200c}' | '\u{200d}')
             && ((joining(prev) && joining(next)) || (c == '\u{200d}' && pict(prev) && pict(next)));
         if !legitimate
             && matches!(c,'\u{00ad}'|'\u{061c}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{e0000}'..='\u{e007f}'|'\u{feff}')
         {
+            found(offset, c);
             let _ = write!(out, "[U+{:04X}]", c as u32);
         } else if c.is_control() && !c.is_whitespace() {
             out.push('�')
@@ -51,6 +55,48 @@ pub(crate) fn mark(input: &str) -> String {
         prev = c;
     }
     out
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Locations {
+    pub total: usize,
+    pub entries: Vec<(usize, usize, u32)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlainText {
+    pub text: String,
+    pub(crate) locations: Locations,
+}
+impl From<&str> for PlainText {
+    fn from(raw: &str) -> Self {
+        // Count original Unicode scalars, not bytes or the expanded [U+…] labels.
+        // Normalize line breaks before counting so CRLF is one line boundary.
+        let normalized = raw
+            .replace("\r\n", "\n")
+            .replace(['\r', '\u{2028}', '\u{2029}'], "\n");
+        let mut locations = Locations::default();
+        let (mut line, mut column, mut start) = (1, 1, 0);
+        let text = mark_with(&normalized, |offset, c| {
+            locations.total += 1;
+            if locations.entries.len() < 128 {
+                for ch in normalized[start..offset].chars() {
+                    if ch == '\n' {
+                        line += 1;
+                        column = 1;
+                    } else {
+                        column += 1;
+                    }
+                }
+                locations.entries.push((line, column, c as u32));
+                start = offset;
+            }
+        });
+        Self {
+            text: text.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), "�"),
+            locations,
+        }
+    }
 }
 type Props = HashMap<String, String>;
 // Compare importance, selector specificity, then source position.
@@ -624,6 +670,34 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plain_locations_use_original_columns_and_ignore_literal_labels() {
+        let p = PlainText::from("č😀\u{200b}\u{202e}\r\ně\u{e0041}\u{2028}\u{2060}\r[U+200B]");
+        assert_eq!(
+            p.locations.entries,
+            [
+                (1, 3, 0x200b),
+                (1, 4, 0x202e),
+                (2, 2, 0xe0041),
+                (3, 1, 0x2060)
+            ]
+        );
+        assert_eq!(
+            p.text,
+            "č😀[U+200B][U+202E]\ně[U+E0041]\n[U+2060]\n[U+200B]"
+        );
+        let normal = "Čeština سلام می‌روم 👨‍👩‍👧‍👦 [U+202E]";
+        let p = PlainText::from(normal);
+        assert_eq!(p.text, normal);
+        assert_eq!(p.locations.total, 0);
+    }
+    #[test]
+    fn long_plain_input_bounds_panel_without_losing_markers() {
+        let p = PlainText::from("\u{200b}".repeat(257).as_str());
+        assert_eq!(p.locations.total, 257);
+        assert_eq!(p.locations.entries.len(), 128);
+        assert_eq!(p.text, "[U+200B]".repeat(257));
+    }
     #[test]
     fn equivalent_colours_and_alpha_are_checked_before_quoting() {
         for (a, b) in [

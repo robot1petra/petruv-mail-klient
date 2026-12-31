@@ -155,7 +155,7 @@ fn calendar_week(
 
 #[derive(Clone)]
 pub enum Reading {
-    UnverifiedText(String),
+    UnverifiedText(crate::inspection::PlainText),
     Document(Vec<crate::html::Block>),
 }
 
@@ -254,11 +254,17 @@ pub fn reading(
         Err(e) if e != InvalidData => return Err(e),
         _ => {}
     }
-    body(token, id).map(Reading::UnverifiedText)
+    inspected_body(token, id).map(Reading::UnverifiedText)
 }
 
 /// Request the selected message only. This never changes isRead.
 pub fn body(token: &str, message_id: &str) -> Result<String, GraphError> {
+    inspected_body(token, message_id).map(|p| p.text)
+}
+fn inspected_body(
+    token: &str,
+    message_id: &str,
+) -> Result<crate::inspection::PlainText, GraphError> {
     let url = body_url(message_id)?;
     let result: BodyRow = get(&client()?, token, url, Some(TEXT_BODY), 5 * MIB)?;
     result.plain_text(message_id)
@@ -503,7 +509,7 @@ impl Profile {
             .flatten()
             .map(str::trim)
             .find(|s| !s.is_empty())
-            .map(|s| display_text(s, false))
+            .map(display_text)
             .ok_or(InvalidData)
     }
 }
@@ -534,7 +540,7 @@ impl Recipient {
             .as_ref()
             .and_then(|a| a.address.as_deref())
             .unwrap_or_default();
-        display_text(value, false)
+        display_text(value)
     }
 }
 
@@ -581,11 +587,11 @@ impl MailRow {
         };
         Ok(Message {
             id: self.id,
-            subject: display_text(self.subject.as_deref().unwrap_or_default(), false),
+            subject: display_text(self.subject.as_deref().unwrap_or_default()),
             name: if name.trim().is_empty() {
                 from.clone()
             } else {
-                display_text(&name, false)
+                display_text(&name)
             },
             from,
             sender: self.sender.unwrap_or_default().address(),
@@ -614,14 +620,14 @@ struct ItemBody {
 }
 
 impl BodyRow {
-    fn plain_text(self, expected: &str) -> Result<String, GraphError> {
+    fn plain_text(self, expected: &str) -> Result<crate::inspection::PlainText, GraphError> {
         if self.id != expected
             || !self.body.content_type.eq_ignore_ascii_case("text")
             || self.body.content.len() > MIB
         {
             return Err(InvalidData);
         }
-        Ok(display_text(&self.body.content, true))
+        Ok(self.body.content.as_str().into())
     }
 }
 
@@ -652,7 +658,7 @@ fn original_zone(raw: Option<String>) -> Option<String> {
     if value.is_empty() || value.len() > 128 {
         return None;
     }
-    Some(display_text(value, false))
+    Some(display_text(value))
 }
 
 #[derive(Deserialize)]
@@ -720,11 +726,11 @@ impl EventRow {
             .unwrap_or_default();
         Ok(Event {
             id: self.id,
-            subject: display_text(self.subject.as_deref().unwrap_or_default(), false),
+            subject: display_text(self.subject.as_deref().unwrap_or_default()),
             start,
             end,
             all_day: self.is_all_day,
-            location: display_text(&place, false),
+            location: display_text(&place),
             organizer: self.organizer.unwrap_or_default().address(),
             attendance,
             original_start_zone: original_zone(self.original_start_time_zone),
@@ -734,8 +740,8 @@ impl EventRow {
 }
 
 // Keep headers on one line and make direction overrides and invisible
-// separators conspicuous. Preserve ordinary newlines and tabs in the reader.
-fn display_text(raw: &str, multiline: bool) -> String {
+// separators conspicuous.
+fn display_text(raw: &str) -> String {
     let mut text = String::with_capacity(raw.len());
     let marked = crate::inspection::mark(raw);
     let mut chars = marked.chars().peekable();
@@ -745,9 +751,8 @@ fn display_text(raw: &str, multiline: bool) -> String {
                 if c == '\r' {
                     chars.next_if_eq(&'\n');
                 }
-                text.push(if multiline { '\n' } else { ' ' });
+                text.push(' ');
             }
-            '\t' if multiline => text.push(c),
 
             _ if c.is_control() => text.push('�'),
             _ => text.push(c),
@@ -788,7 +793,7 @@ mod tests {
             Err(InvalidData)
         ));
         assert!(
-            matches!(row(false,"text","a\u{202e}b").notes("A", |_| panic!()),Ok(EventNotes::Body(Reading::UnverifiedText(t))) if t.contains("[U+202E]"))
+            matches!(row(false,"text","a\u{202e}b").notes("A", |_| panic!()),Ok(EventNotes::Body(Reading::UnverifiedText(t))) if t.text.contains("[U+202E]") && t.locations.entries==[(1,2,0x202e)])
         );
     }
     use super::*;
@@ -938,7 +943,7 @@ mod tests {
                     content: text.into(),
                 },
             };
-            row.plain_text("Aa")
+            row.plain_text("Aa").map(|p| p.text)
         };
         assert_eq!(accept("Text", "Aa", "a\r\nb\tc"), Ok("a\nb\tc".into()));
         assert_eq!(

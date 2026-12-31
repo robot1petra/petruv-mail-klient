@@ -718,16 +718,7 @@ impl Client {
             } else if let Some(error) = self.connection.error {
                 pieces.push(warning(connected::explain(error, l).to_owned()));
             } else {
-                pieces.push(incomplete_warning(l));
-                if item.body.contains("[U+") {
-                    pieces.push(warning(
-                        l.pick(
-                            "V textu jsou označené neviditelné znaky Unicode.",
-                            "Invisible Unicode characters are marked in the text.",
-                        )
-                        .to_owned(),
-                    ));
-                }
+                plain_notices(&item.plain_locations, l, &mut pieces);
                 let body = if item.body.trim().is_empty() {
                     l.pick("(prázdná zpráva)", "(empty message)")
                 } else {
@@ -1063,6 +1054,71 @@ fn warning_box(label: TextBlock) -> View {
         .into()
 }
 
+fn plain_notices(locations: &crate::inspection::Locations, l: Language, pieces: &mut Vec<View>) {
+    pieces.push(incomplete_warning(l));
+    if locations.total == 0 {
+        return;
+    }
+    pieces.push(warning(
+        l.pick(
+            "V textu jsou označené neviditelné znaky Unicode.",
+            "Invisible Unicode characters are marked in the text.",
+        )
+        .to_owned(),
+    ));
+    let label = format!(
+        "{} ({})",
+        l.pick("Zobrazit skrytý obsah", "Show hidden content"),
+        locations.total
+    );
+    let mut details = Vec::<View>::new();
+    if locations.total > locations.entries.len() {
+        details.push(
+            text(l.pick(
+                "Zobrazeno prvních 128 nálezů. V textu jsou označeny všechny.",
+                "Showing the first 128 findings. All are marked in the text.",
+            ))
+            .into(),
+        );
+    }
+    for &(line, column, code) in &locations.entries {
+        let reason = match code {
+            0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069 => {
+                l.pick("Řízení směru textu", "Text direction control")
+            }
+            0xe0000..=0xe007f => l.pick("Skrytá značka Unicode", "Invisible Unicode tag"),
+            _ => l.pick("Neviditelný znak", "Invisible character"),
+        };
+        let description = format!(
+            "{} {line} · {} {column} · {reason}",
+            l.pick("Řádek", "Line"),
+            l.pick("Znak", "Character")
+        );
+        details.push(
+            TextBox::new()
+                .automation_id("PlainFinding")
+                .automation_name(&description)
+                .header(
+                    text(&description)
+                        .font_size(14.)
+                        .is_text_selection_enabled(false),
+                )
+                .text(format!("[U+{code:04X}]"))
+                .is_read_only(true)
+                .into(),
+        );
+    }
+    pieces.push(
+        Expander::new()
+            .automation_id("PlainInspectionPanel")
+            .automation_name(&label)
+            .header(text(&label).is_text_selection_enabled(false))
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .content(StackPanel::new().spacing(12.).children(details))
+            .into(),
+    );
+}
+
 fn reader_notices(blocks: &[crate::html::Block], l: Language, pieces: &mut Vec<View>) {
     if crate::html::images_without_text(blocks) {
         pieces.push(Border::new().background(ThemeBrush::CardBackground).padding(12.).corner_radius(6.)
@@ -1204,8 +1260,8 @@ impl Client {
         );
         match status {
             Reading::UnverifiedText(value) => {
-                pieces.push(incomplete_warning(l));
-                pieces.push(text(value).automation_id("EventPlainText").into());
+                plain_notices(&value.locations, l, &mut pieces);
+                pieces.push(text(&value.text).automation_id("EventPlainText").into());
             }
             Reading::Document(blocks) => {
                 reader_notices(blocks, l, &mut pieces);
