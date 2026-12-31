@@ -1506,6 +1506,49 @@ function Assert-ReplyHeaders {
     Write-Host 'PASS  Reply-all shows original addresses, excludes self and Bcc, requires confirmation.'
 }
 
+function Assert-DateRange([string] $Mode, [datetime] $First) {
+    $list = Wait-PilotControl "${Mode}Dates" -Absent 'PeriodLoading'
+    $scroll = $list.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+    $vertical = $Mode -eq 'Agenda' -and $scroll.Current.VerticallyScrollable
+    $horizontal = $Mode -eq 'Week' -and $scroll.Current.HorizontallyScrollable
+    if ($vertical) { $scroll.SetScrollPercent(-1,0) }
+    if ($horizontal) { $scroll.SetScrollPercent(0,-1) }
+    foreach ($n in 0..6) {
+        $day = $First.AddDays($n)
+        $expected = $day.ToString('yyyy-MM-dd',[Globalization.CultureInfo]::InvariantCulture)
+        $id = "Pilot${Mode}Day$n"
+        $script:stage = "checking visible date $id"
+        for ($step = 0; $step -lt 100; $step++) {
+            Start-Sleep -Milliseconds 140
+            $item = Find-PilotControl $list $id
+            if ($item) { break }
+            if ($vertical -and $scroll.Current.VerticalScrollPercent -lt 100) {
+                $scroll.Scroll([Windows.Automation.ScrollAmount]::NoAmount,[Windows.Automation.ScrollAmount]::LargeIncrement)
+            } elseif ($horizontal -and $scroll.Current.HorizontalScrollPercent -lt 100) {
+                $scroll.Scroll([Windows.Automation.ScrollAmount]::LargeIncrement,[Windows.Automation.ScrollAmount]::NoAmount)
+            } else { throw 'Date heading unavailable after scrolling.' }
+        }
+        if (!$item) { throw 'Date heading missing.' }
+        if (!$item.Current.Name.StartsWith("$expected ")) { throw 'Wrong calendar day.' }
+        if (($item.Current.Name -match '\b(Dnes|Today)\b') -ne ($day.Date -eq [datetime]::Today)) {
+            throw 'Wrong current-day label.'
+        }
+    }
+    if ($vertical) { $scroll.SetScrollPercent(-1,0) }
+    if ($horizontal) { $scroll.SetScrollPercent(0,-1) }
+}
+
+function Select-TestPeriod([string] $Mode, [datetime] $First, [datetime] $Target) {
+    $steps = [Math]::Floor(($Target.Date-$First.Date).TotalDays / 7)
+    if ([Math]::Abs($steps) -gt 12) { throw 'Test event is more than twelve periods away.' }
+    $direction = if ($steps -lt 0) { 'PeriodPrevious' } else { 'PeriodNext' }
+    for ($i=0; $i -lt [Math]::Abs($steps); $i++) {
+        Invoke-PilotButton $direction
+        $First = $First.AddDays(7 * [Math]::Sign($steps))
+        Assert-DateRange $Mode $First
+    }
+}
+
 function Assert-CalendarAttendance([string] $Id, [string] $View) {
     $script:stage = "checking attendance in $View"
     $names = @(Get-PilotElements $Id | ForEach-Object { $_.Current.Name })
@@ -2002,12 +2045,42 @@ try {
         }
     }
     Invoke-PilotButton 'PilotCalendar'
-    [void](Wait-PilotControl 'PilotWeekDay0')
-    if ($DeliveryTag) { Assert-DeliveredEvent }
+    $calendarToday = [datetime]::Today
+    $monday = $calendarToday.AddDays(-(([int]$calendarToday.DayOfWeek + 6) % 7))
+    Assert-DateRange 'Agenda' $calendarToday
+    Write-Host 'PASS  From mail to seven agenda dates starting today.'
+    if ($owned) {
+        Invoke-PilotButton 'PeriodPrevious'
+        Assert-DateRange 'Agenda' $calendarToday.AddDays(-7)
+        Invoke-PilotButton 'PeriodNext'
+        Assert-DateRange 'Agenda' $calendarToday
+    }
+    Invoke-PilotButton 'PilotWeek'
+    Assert-DateRange 'Week' $monday
+    Write-Host 'PASS  Week starts on Monday and ends on Sunday, today marked once.'
+    if ($owned) {
+        Invoke-PilotButton 'PeriodNext'
+        Assert-DateRange 'Week' $monday.AddDays(7)
+        Invoke-PilotButton 'PeriodToday'
+        Assert-DateRange 'Week' $monday
+        Write-Host 'PASS  Previous, next and today across agenda and week.'
+    }
+    if ($DeliveryTag) {
+        $testDate = [datetime]::ParseExact($DeliveryTag.Substring(0,8),'yyyyMMdd',[Globalization.CultureInfo]::InvariantCulture).AddDays(1)
+        Select-TestPeriod 'Week' $monday $testDate
+        Assert-DeliveredEvent
+        Invoke-PilotButton 'PeriodToday'
+        Assert-DateRange 'Week' $monday
+    }
     if ($owned) { Assert-CalendarAttendance 'PilotEvent' 'week' }
     Invoke-PilotButton 'PilotAgenda'
-    [void](Wait-PilotControl 'PilotAgendaDay0')
-    if ($DeliveryTag) { Assert-DeliveredEvent -Detail }
+    Assert-DateRange 'Agenda' $calendarToday
+    if ($DeliveryTag) {
+        Select-TestPeriod 'Agenda' $calendarToday $testDate
+        Assert-DeliveredEvent -Detail
+        Invoke-PilotButton 'PeriodToday'
+        Assert-DateRange 'Agenda' $calendarToday
+    }
     if ($owned) {
         Assert-CalendarAttendance 'PilotEvent' 'agenda'
         Invoke-PilotButton 'PilotEvent'
@@ -2037,7 +2110,11 @@ try {
         [void](Wait-PilotControl 'DayDate')
         Invoke-PilotButton 'PilotWeek'
         Invoke-PilotButton 'PilotWeekDay0'
-        [void](Wait-PilotControl 'DayDate')
+        if ((Wait-PilotControl 'DayDate').Current.Name -ne $monday.ToString('dd.MM.yyyy')) { throw 'Week header did not select Monday.' }
+        Invoke-PilotButton 'DayPrevious'
+        if ((Wait-PilotControl 'DayDate').Current.Name -ne $monday.AddDays(-1).ToString('dd.MM.yyyy')) { throw 'Cannot move to previous Sunday.' }
+        Invoke-PilotButton 'DayToday'
+        if ((Wait-PilotControl 'DayDate').Current.Name -ne $today) { throw 'Today after range change failed.' }
         Write-Host 'PASS  Spiral, detail, tomorrow, today and both date headers.'
     }
     Invoke-PilotButton 'PilotWeek'

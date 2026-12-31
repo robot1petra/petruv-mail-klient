@@ -129,6 +129,14 @@ pub(crate) fn fetch_folder(
     })
 }
 
+#[cfg(windows)]
+pub(crate) fn read_period(token: &str, first: NaiveDate) -> Result<Vec<Event>, GraphError> {
+    let client = client()?;
+    calendar_week(first, |url| {
+        get(&client, token, url, Some(UTC_EVENTS), 4 * MIB)
+    })
+}
+
 // Publish only a complete week. Pagination can overlap while an occurrence
 // is moving. Keep one row per immutable ID and never revive a cancellation.
 fn calendar_week(

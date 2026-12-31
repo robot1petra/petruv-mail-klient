@@ -408,6 +408,15 @@ impl Account {
     }
 
     #[cfg(windows)]
+    pub(crate) fn read_period(&self, first: chrono::NaiveDate) -> Result<Vec<Event>, GraphError> {
+        match &self.source {
+            Source::Graph(session) => {
+                session.get(&self.data, |token| graph::read_period(token, first))
+            }
+            Source::Local => Ok(self.data.events.clone()),
+        }
+    }
+    #[cfg(windows)]
     pub(crate) fn event_notes(
         &self,
         id: &str,

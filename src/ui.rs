@@ -23,7 +23,8 @@ pub enum Command {
     ConfirmLink(std::sync::Arc<crate::html::Review>),
     Calendar(bool),
     Week(bool),
-    Day(u8),
+    Day(chrono::NaiveDate),
+    Period(i8),
     Clock,
     SelectEvent(Option<String>),
     Account(usize),
@@ -47,9 +48,8 @@ pub struct Client {
     compact_images: bool,
     logo: bool,
     calendar: bool,
-    week: bool,
+    period: calendar::Period,
     spiral: bool,
-    day: u8,
     clock: Option<ComponentTask>,
     selected_event: Option<String>,
     folded: bool,
@@ -172,9 +172,8 @@ impl Component for Client {
             session,
             width: options.width as f64,
             calendar: false,
-            week: true,
+            period: calendar::Period::new(chrono::Local::now().date_naive(), false),
             spiral: false,
-            day: 0,
             clock: None,
             selected_event: None,
             folded: false,
@@ -277,16 +276,33 @@ impl Component for Client {
                 }
                 self.select_event(None, cx);
                 self.calendar = value;
-                if !value {
-                    self.spiral = false;
-                    self.clock = None;
+                self.spiral = false;
+                self.clock = None;
+                if value {
+                    self.period = calendar::Period::new(chrono::Local::now().date_naive(), false);
+                    self.load_period(cx);
+                } else {
+                    self.connection.period_task = None;
                 }
             }
             Command::Day(day) => {
                 self.spiral = true;
-                self.day = day.min(6);
+                let first = self.period.first;
+                self.period = self.period.select(day);
                 self.select_event(None, cx);
+                if first != self.period.first {
+                    self.load_period(cx);
+                }
                 self.schedule_clock(cx);
+            }
+            Command::Period(direction) => {
+                self.select_event(None, cx);
+                self.period = if direction == 0 {
+                    calendar::Period::new(chrono::Local::now().date_naive(), self.period.week)
+                } else {
+                    self.period.shift(direction)
+                };
+                self.load_period(cx);
             }
             Command::Clock => {
                 if self.calendar && self.spiral {
@@ -296,8 +312,12 @@ impl Component for Client {
             Command::Week(value) => {
                 self.spiral = false;
                 self.clock = None;
-                self.week = value;
+                let first = self.period.first;
+                self.period = calendar::Period::new(self.period.selected, value);
                 self.select_event(None, cx);
+                if self.period.first != first {
+                    self.load_period(cx);
+                }
             }
             Command::SelectEvent(id) => self.select_event(id, cx),
             Command::Account(i) => {
@@ -862,7 +882,7 @@ impl Client {
 
     fn schedule_clock(&mut self, cx: &ComponentContext<Self>) {
         self.clock = None;
-        if self.day == 0 {
+        if self.period.selected == chrono::Local::now().date_naive() {
             self.clock = Some(cx.spawn_background(|stop| {
                 let delay = 60 - chrono::Local::now().timestamp().rem_euclid(60);
                 for _ in 0..delay {
@@ -885,19 +905,19 @@ impl Client {
                     tab(
                         l.pick("Agenda", "Agenda"),
                         Symbol::List,
-                        !self.week && !self.spiral,
+                        !self.period.week && !self.spiral,
                         cx.message(Command::Week(false)),
                     ),
                     tab(
                         l.pick("Týden", "Week"),
                         Symbol::CalendarWeek,
-                        self.week && !self.spiral,
+                        self.period.week && !self.spiral,
                         cx.message(Command::Week(true)),
                     ),
                     Button::new()
                         .content(l.pick("Spirála", "Spiral"))
                         .automation_id("PilotSpiral")
-                        .on_click(cx.message(Command::Day(self.day))),
+                        .on_click(cx.message(Command::Day(self.period.selected))),
                 )),
                 Border::new().grid_row(1).content(self.calendar_content(cx)),
             ))

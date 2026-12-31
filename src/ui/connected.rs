@@ -17,6 +17,8 @@ pub(super) struct Pictures {
 
 #[derive(Default)]
 pub(super) struct Connection {
+    pub period_task: Option<ComponentTask>,
+    period_request: u64,
     pub directories: Vec<Arc<Directory>>,
     pub event_request: u64,
     pub event_task: Option<ComponentTask>,
@@ -46,6 +48,12 @@ pub enum Browse {
 
 #[derive(Clone)]
 pub enum Request {
+    PeriodLoaded(
+        u64,
+        u64,
+        chrono::NaiveDate,
+        Result<Vec<crate::model::Event>, GraphError>,
+    ),
     BrowseFolders(u64, Browse),
     Listed(u64, Result<Arc<Directory>, Failure>),
     Address(String),
@@ -143,7 +151,7 @@ Login(_) => l.pick(
 impl Client {
     fn disconnect(&mut self, issue: Option<Failure>) {
         self.clock = None;
-        self.day = 0;
+        self.period = calendar::Period::new(chrono::Local::now().date_naive(), false);
         self.spiral = false;
         self.connection = Connection {
             error: issue,
@@ -154,7 +162,6 @@ impl Client {
             ..Default::default()
         };
         self.calendar = false;
-        self.week = true;
         self.selected_event = None;
     }
 
@@ -177,6 +184,29 @@ impl Client {
             other => other,
         };
         match req {
+            PeriodLoaded(epoch, request, first, result)
+                if self.calendar
+                    && self.session.epoch == epoch
+                    && link.period_request == request
+                    && link.period_task.is_some()
+                    && self.period.first == first =>
+            {
+                link.period_task = None;
+                let Some(account) = link.account.as_mut() else {
+                    return;
+                };
+                match result {
+                    Ok(events) => {
+                        account.calendar_issue = None;
+                        Arc::make_mut(&mut account.data).events = events.clone();
+                        self.session.accounts[self.session.current].events = events;
+                    }
+                    Err(error @ (GraphError::Access | GraphError::WrongAccount)) => {
+                        self.disconnect(Some(Failure::Read(error)))
+                    }
+                    Err(error) => account.calendar_issue = Some(error),
+                }
+            }
             Connected(result, refreshed) if link.task.is_some() => {
                 link.task = None;
                 match result {
@@ -211,7 +241,9 @@ impl Client {
                         link.event_notes = None;
                         if !refreshed {
                             self.calendar = false;
-                            self.week = true;
+                            link.period_task = None;
+                        } else if self.calendar {
+                            self.load_period(cx);
                         }
                         if let Some(i) = reload {
                             self.load_body(i, cx);
@@ -476,6 +508,10 @@ impl Client {
                     }));
                 }
             }
+            Refresh if self.calendar => {
+                self.select_event(None, cx);
+                self.load_period(cx);
+            }
             Refresh => {
                 if let Some(account) = link.account.clone() {
                     link.refreshed = false;
@@ -501,13 +537,35 @@ impl Client {
         }
     }
 
+    pub(super) fn load_period(&mut self, cx: &ComponentContext<Self>) {
+        let link = &mut self.connection;
+        link.period_task = None;
+        link.period_request += 1;
+        let Some(account) = link.account.clone().filter(Account::is_live) else {
+            return;
+        };
+        let epoch = self.session.epoch;
+        let request = link.period_request;
+        let first = self.period.first;
+        link.period_task = Some(cx.spawn_background(move |_| {
+            Command::Network(Request::PeriodLoaded(
+                epoch,
+                request,
+                first,
+                account.read_period(first),
+            ))
+        }));
+    }
+
     pub(super) fn select_event(&mut self, id: Option<String>, cx: &ComponentContext<Self>) {
         let link = &mut self.connection;
         link.event_request += 1;
         link.event_task = None;
         link.event_notes = None;
         self.selected_event = id.filter(|key| {
-            self.calendar && self.session.active().events.iter().any(|e| e.id == *key)
+            self.calendar
+                && link.period_task.is_none()
+                && self.session.active().events.iter().any(|e| e.id == *key)
         });
         if let (Some(account), Some(id)) = (link.account.clone(), self.selected_event.clone()) {
             let epoch = self.session.epoch;
@@ -1050,19 +1108,10 @@ impl Client {
 
     pub(super) fn read_calendar(&self, cx: &Ctx, account: &Account) -> View {
         let l = self.lang;
-        if let Some(error) = account.calendar_issue {
-            return text(format!(
-                "{} · {}",
-                l.pick("Kalendář není dostupný", "Calendar unavailable"),
-                explain(Failure::Read(error), l)
-            ))
-            .margin(20.)
-            .into();
-        }
         let mut controls: Vec<View> = vec![
             tool(Symbol::CalendarWeek, l.pick("Týden", "Week"), true)
                 .automation_id("PilotWeek")
-                .style(if self.week && !self.spiral {
+                .style(if self.period.week && !self.spiral {
                     ButtonStyle::Accent
                 } else {
                     ButtonStyle::Subtle
@@ -1071,7 +1120,7 @@ impl Client {
                 .into(),
             tool(Symbol::List, "Agenda", true)
                 .automation_id("PilotAgenda")
-                .style(if self.week || self.spiral {
+                .style(if self.period.week || self.spiral {
                     ButtonStyle::Subtle
                 } else {
                     ButtonStyle::Accent
@@ -1088,17 +1137,30 @@ impl Client {
                 } else {
                     ButtonStyle::Subtle
                 })
-                .on_click(cx.message(Command::Day(self.day)))
+                .on_click(cx.message(Command::Day(self.period.selected)))
                 .into(),
         );
-        if self.width >= 710. {
-            let count = account.data.events.len();
+        if self.width >= 710.
+            && self.connection.period_task.is_none()
+            && account.calendar_issue.is_none()
+            && !self.spiral
+        {
+            let first = self.period.first;
+            let last = first + chrono::Days::new(6);
+            let count = account
+                .data
+                .events
+                .iter()
+                .filter(|e| {
+                    e.start.date_naive() <= last
+                        && (e.end.date_naive() > first
+                            || (e.end.date_naive() == first
+                                && e.end.time() != chrono::NaiveTime::MIN))
+                })
+                .count();
             let summary = if count == 0 {
-                l.pick(
-                    "Žádné události v příštích 7 dnech",
-                    "No events in the next 7 days",
-                )
-                .to_owned()
+                l.pick("Žádné události v období", "No events in this period")
+                    .to_owned()
             } else {
                 format!(
                     "{} · {count}",

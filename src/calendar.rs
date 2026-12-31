@@ -1,4 +1,70 @@
-//! Seven local dates, shared by the agenda and the week grid. All actions are read-only.
+//! Seven local dates anchored to the agenda start or to Monday.
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Period {
+    pub first: chrono::NaiveDate,
+    pub selected: chrono::NaiveDate,
+    pub week: bool,
+}
+#[cfg(any(windows, test))]
+impl Period {
+    pub fn new(selected: chrono::NaiveDate, week: bool) -> Self {
+        use chrono::Datelike;
+        let first = if week {
+            selected - chrono::Days::new(selected.weekday().num_days_from_monday().into())
+        } else {
+            selected
+        };
+        Self {
+            first,
+            selected,
+            week,
+        }
+    }
+    pub fn shift(self, direction: i8) -> Self {
+        let delta = chrono::Duration::days(7 * i64::from(direction));
+        Self {
+            first: self.first + delta,
+            selected: self.selected + delta,
+            ..self
+        }
+    }
+    pub fn select(self, selected: chrono::NaiveDate) -> Self {
+        if (0..7).contains(&(selected - self.first).num_days()) {
+            Self { selected, ..self }
+        } else {
+            Self::new(selected, self.week)
+        }
+    }
+}
+#[test]
+fn week_covers_monday_to_sunday_while_agenda_starts_on_selection() {
+    use chrono::{Days, NaiveDate};
+    let monday = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+    for offset in 0..7 {
+        let date = monday + Days::new(offset);
+        let agenda = Period::new(date, false);
+        let week = Period::new(date, true);
+        assert_eq!(agenda.first, date);
+        assert_eq!(week.first, monday);
+        assert_eq!(
+            week.shift(1).first,
+            NaiveDate::from_ymd_opt(2027, 1, 4).unwrap()
+        );
+        assert_eq!(week.shift(-1).shift(1), week);
+        assert_eq!(agenda.shift(1).shift(-1), agenda);
+        assert_eq!(week.select(monday).first, monday);
+        assert_eq!(
+            week.select(monday - Days::new(1)).first,
+            week.shift(-1).first
+        );
+        assert_eq!(
+            week.select(monday + Days::new(7)).first,
+            week.shift(1).first
+        );
+    }
+}
 
 #[cfg(any(windows, test))]
 pub(crate) mod layout {
@@ -167,7 +233,7 @@ fn original_zones(
 }
 
 #[cfg(windows)]
-pub use ui::{detail, view};
+pub(crate) use ui::{detail, view};
 
 #[cfg(windows)]
 mod ui {
@@ -204,16 +270,16 @@ mod ui {
 
     type SelectEvent<'a> = &'a dyn Fn(Option<String>) -> Callback<()>;
 
-    type ChooseDay<'a> = &'a dyn Fn(u8) -> Callback<()>;
-    pub fn view(
+    type ChooseDay<'a> = &'a dyn Fn(NaiveDate) -> Callback<()>;
+    pub(crate) fn view(
         events: &[Event],
         lang: Language,
-        week: bool,
+        period: super::Period,
         width: f32,
         select: SelectEvent<'_>,
         choose: ChooseDay<'_>,
     ) -> View {
-        let first = Local::now().date_naive();
+        let first = period.first;
         let days: Vec<_> = (0..7)
             .map(|offset| {
                 let date = first + Days::new(offset);
@@ -241,24 +307,30 @@ mod ui {
             })
             .collect();
 
-        if week {
+        if period.week {
             timeline(&days, lang, width, select, choose)
         } else {
             agenda(&days, lang, width, select, choose)
         }
     }
 
-    fn day_button(day: &Day<'_>, index: usize, lang: Language, choose: ChooseDay<'_>) -> Button {
+    fn day_button(day: &Day<'_>, lang: Language, choose: ChooseDay<'_>) -> Button {
+        let today = day.date == Local::now().date_naive();
         Button::new()
             .style(ButtonStyle::Subtle)
             .padding(0.)
             .automation_name(format!(
-                "{} · {}",
-                day.heading,
+                "{} · {} · {}",
+                day.date.format("%Y-%m-%d"),
+                if today {
+                    format!("{} · {}", lang.pick("Dnes", "Today"), day.heading)
+                } else {
+                    day.heading.clone()
+                },
                 lang.pick("Spirála", "Spiral")
             ))
-            .content(heading(day, index == 0, lang))
-            .on_click(choose(index as u8))
+            .content(heading(day, today, lang))
+            .on_click(choose(day.date))
     }
     fn heading(day: &Day<'_>, today: bool, lang: Language) -> TextBlock {
         let label = if today {
@@ -436,8 +508,7 @@ mod ui {
         for (index, day) in days.iter().enumerate() {
             blocks.push(keyed(
                 day.date.to_string(),
-                day_button(day, index, lang, choose)
-                    .automation_id(format!("PilotAgendaDay{index}")),
+                day_button(day, lang, choose).automation_id(format!("PilotAgendaDay{index}")),
             ));
             if day.items.is_empty() {
                 blocks.push(keyed(
@@ -494,6 +565,7 @@ mod ui {
             }
         }
         ScrollViewer::new()
+            .automation_id("AgendaDates")
             .content(
                 StackPanel::new()
                     .margin(Thickness::xy(16.0, 8.0))
@@ -565,7 +637,7 @@ mod ui {
                 .max(92.0 * max_count as f64);
             columns.push(GridLength::Pixel(day_width));
             headers.push(
-                day_button(day, index, lang, choose)
+                day_button(day, lang, choose)
                     .automation_id(format!("PilotWeekDay{index}"))
                     .grid_column(column)
                     .into(),
@@ -663,6 +735,7 @@ mod ui {
                     .content(body),
             ));
         ScrollViewer::new()
+            .automation_id("WeekDates")
             .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)
             .vertical_scroll_bar_visibility(ScrollBarVisibility::Disabled)
             .content(grid)
