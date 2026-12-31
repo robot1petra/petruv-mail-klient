@@ -107,7 +107,15 @@ impl RowStyle {
             .padding(Thickness::xy(5., 9.))
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .horizontal_content_alignment(HorizontalAlignment::Stretch)
-            .automation_name(format!("{state} · {from} · {subject} · {}", m.time))
+            .automation_name(format!(
+                "{state} · {from} · {subject} · {}{}",
+                m.time,
+                if m.attachment {
+                    l.pick(" · Příloha", " · Attachment")
+                } else {
+                    ""
+                }
+            ))
             .on_click(act(Action::Open(i)))
             .content(
                 Grid::new()

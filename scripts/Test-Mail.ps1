@@ -28,6 +28,7 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')]
     [ValidateRange(1, 2147483647)][int] $ProcessId,
     [Parameter(ParameterSetName = 'Live')][ValidatePattern('^[0-9]{8}-[0-9]{6}-[0-9]{3}$')][string] $DeliveryTag,
+    [Parameter(ParameterSetName = 'Live')][switch] $CheckAttachmentList,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletterRows,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckWhiteLinks
@@ -103,6 +104,30 @@ function Get-PilotElements([string] $Id) {
 }
 
 # Optional reference check. Do not output message data or navigate to any link.
+function Assert-AttachmentList {
+    $script:stage = 'locating the first message with an attachment'
+    $suffix = " $([char]0x00b7) P$([char]0x159)$([char]0xed)loha"
+    foreach ($number in 0..49) {
+        $row = Get-PilotElements "PilotMessage$number"
+        if ($null -eq $row -or !($row.Current.Name.EndsWith($suffix) -or $row.Current.Name.EndsWith(" $([char]0x00b7) Attachment"))) { continue }
+        $row.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        [void](Wait-PilotControl 'AttachmentName' -Absent 'AttachmentsLoading')
+        $script:stage = 'verifying metadata in the live reader'
+        $names = @(Get-PilotElements 'AttachmentName')
+        $details = @(Get-PilotElements 'AttachmentDetails')
+        if (!$names.Count -or $names.Count -ne $details.Count) { throw 'Incomplete attachment list.' }
+        foreach ($name in $names) {
+            if ($name.Current.Name -match '[\x00-\x1f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]') { throw 'Unsafe attachment label.' }
+        }
+        foreach ($detail in $details) {
+            if ($detail.Current.Name -notmatch '\s[0-9]+ B$') { throw 'Missing byte length.' }
+        }
+        Write-Host 'PASS  Attachment names, separate extensions and byte lengths. No file opened.'
+        return
+    }
+    Write-Host 'SKIP  No attachment marker among loaded inbox rows.'
+}
+
 function Assert-NewsletterTypography {
     $script:stage = 'checking relative newsletter text sizes'
     $items = @(Get-PilotElements 'HtmlParagraph')
@@ -501,6 +526,11 @@ try {
         if ($owned) {
             [void](Wait-PilotControl 'HtmlParagraph')
             Write-Host 'PASS  Native HTML paragraph.'
+            $fileLabel = Wait-PilotControl 'AttachmentName'
+            $fileSize = Wait-PilotControl 'AttachmentDetails'
+            $stage = 'checking synthetic attachment metadata'
+            if (!$fileLabel.Current.Name.EndsWith('Program porady.pdf') -or !$fileSize.Current.Name.EndsWith(".pdf $([char]0x00b7) 184000 B") -or (Get-PilotElements 'AttachmentWarning')) { throw 'Bad attachment metadata.' }
+            Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
             Assert-WhiteLinks -LocalSample
         }
         Write-Host 'PASS  Message body view.'
@@ -517,6 +547,7 @@ try {
         Invoke-PilotButton 'PilotFolderInbox'
         [void](Wait-PilotControl 'PilotListInbox')
     }
+    if ($CheckAttachmentList) { Assert-AttachmentList }
     if ($CheckNewsletter) { Assert-Newsletter }
     if ($DeliveryTag -and (Get-PilotElements 'SearchServer')) {
         $stage = 'searching mailbox for synthetic HTML marker'

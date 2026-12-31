@@ -290,7 +290,7 @@ impl Account {
                 time: "09:15".into(),
                 preview: "Plain text only.".into(),
                 unread: true,
-                attachment: false,
+                attachment: true,
             }],
             events: [
                 (540, 30, "Demo · 09"),
@@ -358,6 +358,11 @@ mod tests {
         );
         assert!(refreshed.body(0).unwrap().contains("<b>Test</b>"));
         assert!(refreshed.data.messages[0].unread);
+        assert_eq!(
+            refreshed.attachments(0).unwrap().entries[0].name,
+            "Program porady.pdf"
+        );
+        assert_eq!(refreshed.attachments(1), Err(GraphError::InvalidData));
         assert_eq!(refreshed.body(1), Err(GraphError::InvalidData));
     }
 

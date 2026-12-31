@@ -61,3 +61,5 @@ Při úplném posunu se navíc vyžaduje viditelnost konkrétních částí zpr�
 ### Metadata příloh
 
 V živém režimu otevřete zprávu označenou sponkou. Čtečka samostatně žádá pouze jméno, velikost a příznak vložené přílohy. Zkontrolujte přepnutí na jinou zprávu před dokončením dotazu, návrat, opakované načtení a odpojení. Při chybě nebo další stránce se musí ukázat upozornění. Bez sponky se seznam nenačítá, takže samotné vložené obrázky nemusí být uvedeny. Kontrola přípony nezjišťuje skutečný formát souboru. Ukládání a kontrola pomocí Windows Attachment Services zůstávají otevřené.
+
+Volba `Test-Mail.ps1 -Live -ProcessId 1234 -CheckAttachmentList` otevře první zprávu se sponkou mezi prvními 50 načtenými řádky Doručené pošty. Do protokolu nevypisuje názvy ani adresy. Pokud žádnou takovou zprávu nenajde, vrátí u této kontroly SKIP. Místní test pro oba jazyky používá vzorový PDF záznam bez dat souboru.
