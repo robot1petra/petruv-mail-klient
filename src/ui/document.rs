@@ -8,6 +8,24 @@ pub(super) struct Images<'a> {
     pub request: u64,
     pub index: usize,
 }
+fn paragraph_view(rich: RichTextBlock, quote: usize) -> View {
+    if quote == 0 {
+        return rich.into();
+    }
+    Border::new()
+        .border_brush(ThemeBrush::Accent)
+        .border_thickness(Thickness::new(2., 0., 0., 0.))
+        .margin(Thickness::new(
+            (quote.saturating_sub(1).min(4) * 14) as f64,
+            0.,
+            0.,
+            0.,
+        ))
+        .padding(Thickness::new(10., 0., 0., 0.))
+        .content(rich)
+        .into()
+}
+
 pub(super) fn render(
     blocks: &[Block],
     lang: Language,
@@ -33,7 +51,11 @@ pub(super) fn render(
         .is_some();
     let mut after_note = false;
     let mut previous_fine_print = false;
-    for b in blocks {
+    let mut resume = 0;
+    for (position, b) in blocks.iter().enumerate() {
+        if position < resume {
+            continue;
+        }
         // Collapse adjacent placeholders in the layout only. The details
         // panel keeps a separate entry and position for every finding.
         let is_hidden = matches!(b, Block::Placeholder{label,logo:false,..} if label==hidden);
@@ -91,6 +113,39 @@ pub(super) fn render(
                 action,
                 ..
             } => {
+                let count = crate::html::reading_group(&blocks[position..]);
+                if count > 1 {
+                    resume = position + count;
+                    let group = &blocks[position..resume];
+                    let mut paragraphs = Vec::with_capacity(count);
+                    let mut name = String::new();
+                    for entry in group {
+                        let Block::Paragraph { runs, .. } = entry else {
+                            unreachable!()
+                        };
+                        if !name.is_empty() {
+                            name.push('\n');
+                        }
+                        name.extend(runs.iter().map(|r| r.text.as_str()));
+                        paragraphs.push(RichTextParagraph::new(runs.iter().map(|r| {
+                            RichTextInline::Run(RichTextRun {
+                                text: r.text.clone(),
+                                is_bold: r.bold,
+                                is_italic: r.italic,
+                            })
+                        })));
+                    }
+                    let body = RichTextBlock::new()
+                        .automation_id("HtmlParagraph")
+                        .automation_name(&name)
+                        .paragraphs(RichText::new(paragraphs))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .font_size(16.)
+                        .is_text_selection_enabled(true);
+                    result.push(paragraph_view(body, *quote));
+                    previous_fine_print = false;
+                    continue;
+                }
                 let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
                 let size = if *large {
                     (available * 0.071).clamp(26., 42.)
@@ -290,21 +345,8 @@ pub(super) fn render(
                         .font_size(size)
                         .line_height(24.)
                         .into()
-                } else if *quote == 0 {
-                    rich.into()
                 } else {
-                    Border::new()
-                        .border_brush(ThemeBrush::Accent)
-                        .border_thickness(Thickness::new(2., 0., 0., 0.))
-                        .margin(Thickness::new(
-                            (quote.saturating_sub(1).min(4) * 14) as f64,
-                            0.,
-                            0.,
-                            0.,
-                        ))
-                        .padding(Thickness::new(10., 0., 0., 0.))
-                        .content(rich)
-                        .into()
+                    paragraph_view(rich, *quote)
                 }
             }
             Block::Table { rows, cols, cells } => {

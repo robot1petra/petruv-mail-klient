@@ -120,3 +120,9 @@ Test dále porovnává všech 28 odstavců. Počet řádků musí odpovídat PDF
 Při -MeasureNewsletter se porovnají také řezy písma a role barev. Pro běžný text se očekává váha 400, pro nadpisy a hlavní i měsíční volby 600. V obou smíšených cenových odstavcích musí být částka tučnější než název a podmínky. Alespoň 23 odstavců má mít písmo Segoe UI. U smíšeného textu používá RichTextBlock systémové písmo. Odkazy musí mít jinou barvu než běžný text při standardním světlém či tmavém motivu. Konkrétní barvu volí Windows. Šedá z tiskového náhledu se nepřebírá.
 
 Test sesbírá největší současně viditelné obdélníky šesti hlavních tlačítek. Porovnává jejich vnitřní rozměry bez okraje s tolerancí 6 DIP na šířku a 2 DIP na výšku. Všech deset samostatných odkazů včetně měsíčních voleb se jednotlivě vyvolá přes UI Automation. Po kontrole popisku, přítomnosti hostitele a adresy HTTPS následuje návrat. Test nepotvrzuje otevření prohlížeče ani neprotokoluje adresy. Kontrola barev v rozhraní UI Automation nepokrývá kresbu na obrazovce ani kontrast s pozadím.
+
+## Souvislý výběr ve formátované zprávě
+
+Přilehlé běžné odstavce stejné úrovně citace mají společný RichTextBlock. Hranicí zůstává například nadpis, samostatný odkaz, změna úrovně citace, obrázek, tabulka či upozornění. Pro přenos celé zprávy včetně více typů bloků je k dispozici původní pole pro výběr textu. Prostá citace zachovává označení citovaných řádků a zalomení mezi řádky tabulky. Obsah sloučené buňky se uvádí jen jednou.
+
+Místní zpráva zahrnuje český text s tučným úsekem a kurzívou, dvě citované věty, tabulku, skrytý obsah, samostatné odkazy a obrázek CID. Test-Mail.ps1 sleduje souvislý výběr od tučného úseku po druhý odstavec. Skutečná kontrola obsahu schránky Windows probíhá jen na dočasném stroji GitHub Actions nad syntetickými daty.

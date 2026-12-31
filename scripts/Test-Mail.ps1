@@ -649,6 +649,64 @@ function Show-ReaderControl([string] $Id) {
     throw 'Reader control never became visible.'
 }
 
+# Verify one native TextPattern spans both formatted paragraphs. No clipboard
+# access on the user's computer. Only the disposable hosted test can copy.
+function Assert-FormattedSelection {
+    if ($Live -or !$owned) { throw 'Synthetic message required.' }
+    $script:stage = 'locating formatted paragraphs in reading order'
+    $body = Get-PilotElements 'HtmlBody'
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    if ($scroll.Current.VerticallyScrollable) {
+        $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,0)
+        Start-Sleep -Milliseconds 500
+    }
+    $paragraphs = @(Get-PilotElements 'HtmlParagraph')
+    $group = @($paragraphs | Where-Object { $_.Current.Name.Contains('END-PASSAGE') })
+    $quote = @($paragraphs | Where-Object { $_.Current.Name.Contains('QUOTE-A') })
+    if ($group.Count -ne 1 -or $quote.Count -ne 1 -or !$quote[0].Current.Name.Contains('QUOTE-B')) {
+        throw 'Missing formatted group.'
+    }
+    $element = $group[0]
+    if ($element.Current.ProcessId -ne $app.Id -or $element.Current.IsOffscreen) {throw 'Expected visible body.'}
+    $script:stage = 'reading the native range spanning two paragraphs'
+    $tp = [System.Windows.Automation.TextPattern]
+    $pattern = $element.GetCurrentPattern($tp::Pattern)
+    $start = $pattern.DocumentRange.FindText('HTML',$false,$false)
+    $end = $pattern.DocumentRange.FindText('END-PASSAGE',$false,$false)
+    $ep = [System.Windows.Automation.Text.TextPatternRangeEndpoint]
+    $start.MoveEndpointByRange($ep::End,$end,$ep::End)
+    $expected = $start.GetText(-1)
+    if ($expected -notmatch '^HTML .+test\.[\r\n\u2029]+SECOND-PARAGRAPH .+ END-PASSAGE$' -or
+        $expected -match 'PRIVATE-|https:|QUOTE-A') { throw 'Wrong paragraph boundary.' }
+    $script:stage = 'selecting across formatted paragraphs'
+    $start.Select()
+    $selection = @($pattern.GetSelection())
+    if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected) { throw 'Selection was truncated.' }
+    Write-Host 'PASS  One native selection crosses two formatted paragraphs.'
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+        $env:GITHUB_REPOSITORY -ne 'robot1petra/petruv-mail-klient') { return }
+    $script:stage = 'focusing the synthetic formatted selection'
+    Add-Type -AssemblyName System.Windows.Forms
+    $element.SetFocus()
+    $start.Select()
+    Start-Sleep -Milliseconds 200
+    $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($focus.Current.ProcessId -ne $app.Id -or $focus.Current.AutomationId -ne 'HtmlParagraph') { throw 'Wrong focus.' }
+    $script:stage = 'copying the native formatted selection'
+    [System.Windows.Forms.Clipboard]::Clear()
+    [System.Windows.Forms.SendKeys]::SendWait('^c')
+    Start-Sleep -Milliseconds 350
+    $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+    if (!$data -or !$data.GetDataPresent('UnicodeText',$false)) { throw 'Missing formatted copy.' }
+    $script:stage = 'checking native clipboard formats'
+    if ($data.GetFormats($false) -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich format.' }
+    $script:stage = 'checking native clipboard content'
+    $actual = [string]$data.GetData('UnicodeText',$false)
+    if (($actual -replace '[\r\n\u2029]+',' ') -cne ($expected -replace '[\r\n\u2029]+',' ')) { throw 'Selection mismatch.' }
+    [System.Windows.Forms.Clipboard]::Clear()
+    Write-Host 'PASS  Plain clipboard from selection in the formatted body.'
+}
+
 function Assert-WhiteLinks([switch] $LocalSample) {
     $panel = Wait-PilotControl 'InspectionPanel'
     $script:stage = 'checking separate hidden text findings'
