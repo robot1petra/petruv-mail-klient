@@ -2220,10 +2220,7 @@ mod tests {
                     "<pre>A  <span style='white-space:normal'>B\n   C</span>  D</pre>",
                     "A  B C  D",
                 ),
-                (
-                    "<p style='white-space:break-spaces'>A  B\nC</p>",
-                    "A  B\nC",
-                ),
+                ("<p style='white-space:break-spaces'>A  B\nC</p>", "A  B\nC"),
                 // The hidden-content notice separates visible paragraphs. Never
                 // join tokens across that boundary in the outgoing citation.
                 (

@@ -1,5 +1,44 @@
 # Ověření na místních vzorech
 
+## Místní běh CI na Windows 11 x64
+
+Nad důvěryhodnou místní kopií repozitáře spusťte v PowerShellu 7.2+
+z kořene projektu následující příkaz. Cílová složka musí být nová.
+
+```powershell
+pwsh -NoProfile -File .\scripts\Run-WindowsLocal.ps1 -OutputDir ..\ci-001
+```
+
+Skript předpokládá Windows App Runtime 2 x64 od 2.6.4.0, verzi Rustu
+z rust-toolchain.toml, rustfmt, Clippy, MSVC x64 a Windows SDK.
+Ověří formátování bez změn zdrojů, spustí Clippy a testy, sestaví EXE,
+ověří formát AMD64 GUI a připraví nepodepsaný balíček v dist.
+Následuje Test-Mail.ps1 v obou jazycích a 96 kombinací HTML při dvou
+šířkách. Používají se pouze syntetické zprávy. Skript se k Outlooku
+nepřipojuje, nepoužívá systémovou schránku a nepřijímá vzdálené úlohy.
+
+Na stroji s připravenou přenosnou sadou GNU je dostupný také režim
+bez stahování závislostí. Hodí se pro místní kontrolu před odesláním
+změn. Sestavení GNU a MSVC mají různé binární soubory i kontrolní součty.
+
+```powershell
+pwsh -NoProfile -File .\scripts\Run-WindowsLocal.ps1 -OutputDir ..\ci-002 -PortableTools ..\.build -ContentOnly
+```
+
+V adresáři předaném přes -PortableTools se očekává GNU Rust v gnu,
+rustfmt a cargo-fmt v bin, MinGW v msys\mingw64, jedna instalace
+llvm-mingw-* s bin\llvm-dlltool.exe a připravená cache Cargo v cargo.
+Použije se podadresář target a pro testy knihovny i EXE linker rust-lld.
+Sadu nástrojů připravte mimo nedůvěryhodný zdrojový strom.
+
+Výsledek a poslední fázi uvádí result.json. Při chybě skript skončí
+s nenulovým kódem. Nikdy nezaměňujte existenci dist za dokončení testů.
+Režim -ContentOnly je určen pro kontroly UI Automation bez snímků.
+Stav passed-content-only nepokrývá vizuální část T20. Pro snímky
+spusťte test znovu na odemčené ploše bez tohoto přepínače. I po úspěšném
+místním běhu zbývá kontrola schránky na izolovaném stroji a ruční přejímka.
+Místní výsledek nemění stav kontrol GitHub Actions.
+
 Pro tento postup používejte jen smyšlená data. Pokyny pro [ověření s přihlášením](WINDOWS-TEST.md) jsou samostatně.
 
 ## Automatické kontroly
