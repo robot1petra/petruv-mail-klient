@@ -252,6 +252,11 @@ function Measure-NewsletterSpacing {
         throw 'Reference viewport unavailable.'
     }
     Write-Host "Reference viewport $width px at $dpi DPI."
+    # PDF font size, line count and first-line width, in reading order.
+    $sizes = @(10,42,16,18,32,16,32,32,16,18,32,16,18,32,16,18,32,21,16,18,16,21,16,18,16,14,10,10)
+    $wraps = @(1,1,2,1,1,1,1,1,2,1,1,1,1,1,2,1,2,1,3,1,1,1,3,1,1,2,1,1)
+    $widths = @(67.24,416.27,587.06,168.72,502.28,400.98,459.12,364.66,581.19,104.27,536.29,453.45,133.83,512.53,570.39,175.94,576.43,216.78,131.41,127.08,169.82,191.25,154.61,110.63,172.32,598.88,78.55,273.68)
+    $geometry = @{}
     $measured = @{}
     try {
         $script:stage = 'sampling visible first lines in the reference newsletter'
@@ -271,6 +276,11 @@ function Measure-NewsletterSpacing {
                 $lines = @($pattern.DocumentRange.GetBoundingRectangles() | Where-Object Width -gt 0)
                 if (!$lines.Count) { continue }
                 $tops[$n] = $lines[0].Top
+                $font = [double]$pattern.DocumentRange.GetAttributeValue([System.Windows.Automation.TextPattern]::FontSizeAttribute)
+                $geometry[$n] = @{
+                    font=$font; count=$lines.Count; width=$lines[0].Width*96/$dpi
+                    start=($lines[0].Left-$rect.Left-$rect.Width/2)*96/$dpi
+                }
                 if ($expectedGap.ContainsKey($n) -and $tops.ContainsKey(($n-1))) {
                     $measured[$n] = [Math]::Round(($tops[$n]-$tops[$n-1])*96/$dpi,1)
                 }
@@ -278,6 +288,32 @@ function Measure-NewsletterSpacing {
         }
         $script:stage = "checking $($measured.Count) of 23 direct reference distances"
         if ($measured.Count -ne 23) { throw 'Missing direct observation.' }
+        $script:stage = 'comparing reference line breaks, size, width and horizontal alignment'
+        if ($geometry.Count -ne 28) { throw 'Reference geometry missing.' }
+        $maxDx = 0.0
+        $fontMatches = 0
+        $widthMatches = 0
+        $wrapMatches = 0
+        foreach ($n in 1..28) {
+            $g = $geometry[$n]
+            if ([Math]::Abs($g.font-$sizes[$n-1]) -le 1) { $fontMatches++ }
+            if ($g.count -eq $wraps[$n-1]) { $wrapMatches++ }
+            if ([Math]::Abs($g.width/$widths[$n-1]-1) -le 0.1) { $widthMatches++ }
+            # PDF column starts relative to its center, with 21 DIP button inset.
+            if ($n -le 7 -or $n -eq 17) { $dx = $g.start + $g.width/2 }
+            elseif ($n -ge 18 -and $n -le 25) {
+                $target = if ($n -lt 22) { -280 } else { 30 }
+                if ($n -eq 20 -or $n -eq 24) { $target += 21 }
+                $dx = $g.start - $target
+            } elseif ($n -in 10,13,16) { $dx = $g.start + 279 }
+            else { $dx = $g.start + 300 }
+            $maxDx = [Math]::Max($maxDx,[Math]::Abs($dx))
+            Write-Host ("P{0} font={1} lines={2} width={3:F1} dx={4:F1} DIP" -f $n,$g.font,$g.count,$g.width,$dx)
+        }
+        $maxDx = [Math]::Round($maxDx,1)
+        $script:stage = "checking font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP"
+        if ($fontMatches -lt 25 -or $widthMatches -lt 25 -or $wrapMatches -ne 28 -or $maxDx -gt 10) { throw 'Geometry regression.' }
+        Write-Host "PASS  Reference font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP."
         $sum = 0.0
         $worst = 0.0
         foreach ($n in ($expectedGap.Keys | Sort-Object)) {

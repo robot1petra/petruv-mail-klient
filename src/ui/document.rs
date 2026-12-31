@@ -333,6 +333,9 @@ pub(super) fn render(
                     })
                 {
                     let mut items = Vec::<View>::new();
+                    // Allow more leading space on desktop while preserving a
+                    // minimum content width before the cards switch to stacking.
+                    let inset = (available / 2. - 270.).clamp(7., 24.);
                     for cell in [left, right] {
                         for (row, block) in cell.content.iter().enumerate() {
                             if matches!(block, Block::Link(_)) {
@@ -354,7 +357,7 @@ pub(super) fn render(
                                     .grid_row(row as i32)
                                     .vertical_alignment(VerticalAlignment::Top)
                                     .padding(Thickness::new(
-                                        7.,
+                                        inset,
                                         if row == 0 {
                                             7.
                                         } else if primary {
@@ -374,7 +377,7 @@ pub(super) fn render(
                                     .content(render(
                                         std::slice::from_ref(block),
                                         lang,
-                                        available / 2. - 16.,
+                                        available / 2. - inset - 9.,
                                         logo,
                                         true,
                                         reveal.clone(),
