@@ -42,7 +42,7 @@ Jedenáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovn
 | 10 | Okraj tabulky | Čítárna a hodnota 7 v poslední buňce. |
 | 11 | Rozměry | Obě pololetí a konec zprávy. |
 
-Volba `-AllVariants` spouští češtinu i angličtinu v obou motivech. V CI jde o 88 kombinací včetně dvou šířek. Každý případ ověřuje jazyk hlavičky a jas těla (`bodyLuma`). U galerie se kontroluje i poloha nadpisů (`planXs`). Motiv v režimu `--fixture` je ve výchozím stavu světlý. Běžný účet dál sleduje systém.
+Volba `-AllVariants` spouští češtinu i angličtinu v obou motivech. V CI jde o 88 kombinací včetně dvou šířek. Každý případ ověřuje jazyk hlavičky a jas těla (`bodyLuma`). U galerie se kontroluje i poloha nadpisů (`planXs`). Ve širokém okně měříme také svislý rozdíl horních okrajů dvojic cenových odstavců, hlavních akcí a měsíčních odkazů (`rowOffsets`). Povolená odchylka je 2 DIP i při zalomení jednoho nadpisu. Motiv v režimu `--fixture` je ve výchozím stavu světlý. Běžný účet dál sleduje systém.
 
 Virtuální plocha hostovaného runneru omezila původní pokus o 1280 DIP na 1028 DIP. V CI proto kontrolujeme dvě výslovné šířky 1024 a 465 DIP. Měření skutečné plochy zůstává zapnuté. Na samostatném Windows 11 je výchozí sada 1280 a 465 DIP.
 

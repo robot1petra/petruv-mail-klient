@@ -136,6 +136,76 @@ pub(super) fn render(
                     }
                     continue;
                 }
+                // Match heights across corresponding offer rows, while keeping
+                // the visual tree and text selection in column reading order.
+                if pair
+                    && let [left, right] = cells.as_slice()
+                    && matches!(
+                        left.content.first(),
+                        Some(Block::Paragraph {
+                            compact_heading: true,
+                            ..
+                        })
+                    )
+                    && matches!(
+                        right.content.first(),
+                        Some(Block::Paragraph {
+                            compact_heading: true,
+                            ..
+                        })
+                    )
+                    && left.content.len() == right.content.len()
+                    && left.content.iter().zip(&right.content).all(|(a, b)| {
+                        matches!(
+                            (a, b),
+                            (Block::Paragraph { .. }, Block::Paragraph { .. })
+                                | (
+                                    Block::Placeholder { logo: false, .. },
+                                    Block::Placeholder { logo: false, .. }
+                                )
+                                | (Block::Link(_), Block::Link(_))
+                        )
+                    })
+                {
+                    let mut items = Vec::<View>::new();
+                    for cell in [left, right] {
+                        for (row, block) in cell.content.iter().enumerate() {
+                            items.push(
+                                Border::new()
+                                    .grid_column(cell.col as i32)
+                                    .grid_row(row as i32)
+                                    .vertical_alignment(VerticalAlignment::Top)
+                                    .padding(Thickness::new(
+                                        7.,
+                                        if row == 0 { 7. } else { 5. },
+                                        7.,
+                                        if row + 1 == cell.content.len() {
+                                            7.
+                                        } else {
+                                            5.
+                                        },
+                                    ))
+                                    .content(render(
+                                        std::slice::from_ref(block),
+                                        lang,
+                                        available / 2. - 16.,
+                                        logo,
+                                        reveal.clone(),
+                                    ))
+                                    .into(),
+                            );
+                        }
+                    }
+                    result.push(
+                        Grid::new()
+                            .rows(vec![G::Auto; left.content.len()])
+                            .columns(vec![G::STAR; 2])
+                            .width(available)
+                            .children(items)
+                            .into(),
+                    );
+                    continue;
+                }
                 // ScrollViewer measures in infinite horizontal space. Constrain the
                 // star columns so long labels wrap and totals stay in view when possible.
                 // Reserve the minimum width for the narrowest actual cell.

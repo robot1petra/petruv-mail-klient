@@ -1079,15 +1079,19 @@ mod tests {
                 .unwrap();
             assert_eq!(cells.len(), 2);
             for cell in cells {
+                assert!(matches!(
+                    &cell.content[2],
+                    Block::Placeholder { logo: false, .. }
+                ));
                 assert!(
                     matches!(&cell.content[1],Block::Paragraph{runs,..} if runs.len()==3 && runs[1].bold && !runs[2].bold)
                 );
                 assert!(matches!(
-                    &cell.content[2],
+                    &cell.content[3],
                     Block::Paragraph { emphasis: true, .. }
                 ));
                 assert!(matches!(
-                    &cell.content[3],
+                    &cell.content[4],
                     Block::Paragraph {
                         secondary: true,
                         emphasis: false,
