@@ -109,6 +109,28 @@ pub(crate) struct Typography {
     pub bold: Option<bool>,
     pub italic: Option<bool>,
     pub centered: Option<bool>,
+    pub size: Option<TextSize>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum TextSize {
+    Small,
+    Body,
+    Compact,
+    Heading,
+    Large,
+}
+impl TextSize {
+    fn classify(px: f64) -> Option<Self> {
+        match px {
+            8.0..=13.0 => Some(Self::Small),
+            21.0..25.0 => Some(Self::Compact),
+            25.0..34.0 => Some(Self::Heading),
+            34.0..=96.0 => Some(Self::Large),
+            8.0..=96.0 => Some(Self::Body),
+            _ => None,
+        }
+    }
 }
 
 fn typography_rules(css: &str, order: usize) -> Rules<bool> {
@@ -391,23 +413,44 @@ fn zero(s: &str) -> bool {
         .unwrap_or(s);
     v.parse::<f32>() == Ok(0.)
 }
-fn tiny_font(font: &str, inherited: bool, incomplete: &mut bool) -> bool {
-    if zero(font) {
-        return true;
+// Use a stable reference in the inert document, independent of display DPI.
+const INITIAL_FONT: f64 = 16.;
+fn font_pixels(font: &str, parent: f64, root: f64, incomplete: &mut bool) -> Option<f64> {
+    if matches!(font, "" | "inherit" | "unset") {
+        return None;
     }
-    for (unit, limit) in [("px", 1.0), ("pt", 0.75)] {
-        if let Some(size) = font.strip_suffix(unit).and_then(|v| v.parse::<f32>().ok())
-            && size.is_finite()
-            && size >= 0.0
-        {
-            return size <= limit;
+    if font.parse::<f64>() == Ok(0.) {
+        return Some(0.);
+    }
+    for (unit, scale) in [
+        ("px", 1.),
+        ("pt", 4. / 3.),
+        ("pc", 16.),
+        ("in", 96.),
+        ("mm", 96. / 25.4),
+        ("cm", 96. / 2.54),
+        ("q", 96. / 101.6),
+        ("rem", root),
+        ("em", parent),
+        ("%", parent / 100.),
+    ] {
+        if let Some(raw) = font.strip_suffix(unit) {
+            if let Ok(number) = raw.parse::<f64>()
+                && number >= 0.
+                && (number * scale).is_finite()
+            {
+                // Preserve the conservative treatment of a hidden ancestor.
+                if parent <= 1. && matches!(unit, "em" | "%" | "rem") && number != 0. {
+                    *incomplete = true;
+                    return None;
+                }
+                return Some(number * scale);
+            }
+            break;
         }
     }
-    if inherited && !matches!(font, "" | "inherit" | "unset") {
-        // A relative or unresolved value cannot prove a readable override.
-        *incomplete = true;
-    }
-    inherited
+    *incomplete = true;
+    None
 }
 fn subtree_reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
     let v = |k: &str| p.get(k).map(String::as_str).unwrap_or_default();
@@ -571,7 +614,8 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
     }
     let mut visible_body = false;
     let mut hidden_ink = HashMap::new();
-    let mut tiny = HashSet::new();
+    let mut font_sizes = HashMap::new();
+    let mut root_font = INITIAL_FONT;
     let mut colours = HashMap::<usize, (String, String)>::new();
     for (pos, el) in html.root_element().descendent_elements().enumerate() {
         if pos > 40000 {
@@ -626,7 +670,19 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         if let Some(style) = el.attr("style") {
             cascade(&mut hints, &typography_rules(style, order + 1), 4);
         }
-        if !hints.is_empty() {
+        let parent_font = parent
+            .and_then(|id| font_sizes.get(&id).copied())
+            .unwrap_or(INITIAL_FONT);
+        let size = selected
+            .get("font-size")
+            .and_then(|(_, v)| font_pixels(v, parent_font, root_font, &mut report.incomplete));
+        let computed = size.unwrap_or(parent_font);
+        if el == html.root_element() {
+            root_font = computed;
+        }
+        font_sizes.insert(key(el), computed);
+        let size = size.and_then(TextSize::classify);
+        if !hints.is_empty() || size.is_some() {
             let flag = |name: &str| hints.get(name).map(|(_, v)| *v);
             report.typography.insert(
                 key(el),
@@ -634,6 +690,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                     bold: flag("font-weight"),
                     italic: flag("font-style"),
                     centered: flag("text-align"),
+                    size,
                 },
             );
         }
@@ -667,11 +724,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             report.incomplete = true;
             ink = Some(why);
         }
-        let small = tiny_font(
-            props.get("font-size").map_or("", String::as_str),
-            parent.is_some_and(|id| tiny.contains(&id)),
-            &mut report.incomplete,
-        );
+        let small = computed <= 1.;
         let hidden_text = if small {
             Some(lang.pick("Písmo do 1 px", "Font size up to 1 px"))
         } else {
@@ -681,9 +734,6 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             && let Some(why) = hidden_text
             && text_container(el)
         {
-            if small {
-                tiny.insert(key(el));
-            }
             if let Some(reason) = ink {
                 hidden_ink.insert(key(el), reason);
             }

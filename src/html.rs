@@ -139,6 +139,8 @@ enum Spacing {
 
 #[derive(Clone, Copy, Default)]
 struct Style {
+    heading_tag: bool,
+    title_tag: bool,
     bold: bool,
     heavy_face: bool,
     italic: bool,
@@ -564,6 +566,7 @@ impl Builder {
         }
     }
     fn typography_for(&self, el: Element<'_>, mut s: Style) -> Style {
+        use crate::inspection::TextSize;
         let tag = name(el);
         let hints = self
             .typography
@@ -583,6 +586,21 @@ impl Builder {
         } else if tag == "center" {
             s.centered = true;
         }
+        if let Some(size) = hints.size {
+            s.small = size == TextSize::Small;
+            s.compact_heading = size == TextSize::Compact;
+            s.large = size == TextSize::Large;
+            s.heading = matches!(
+                size,
+                TextSize::Compact | TextSize::Heading | TextSize::Large
+            );
+        } else if matches!(tag, "footer" | "small") {
+            s.small = true;
+        }
+        s.title_tag |= tag == "h1";
+        s.heading_tag |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        s.large |= s.title_tag;
+        s.heading |= s.heading_tag;
         s
     }
     fn element(&mut self, el: Element<'_>, mut s: Style) {
@@ -627,32 +645,12 @@ impl Builder {
             .iter()
             .any(|suffix| face.ends_with(suffix));
         }
-        s.heading |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
-        // Map typographic hints to a small native hierarchy. Never pass CSS to WinUI.
-        let size = style_value(el, "font-size");
-        let px = size
-            .strip_suffix("px")
-            .and_then(|v| v.parse::<f32>().ok())
-            .or_else(|| {
-                size.strip_suffix("pt")
-                    .and_then(|v| v.parse::<f32>().ok())
-                    .map(|pt| pt * 4. / 3.)
-            })
-            .unwrap_or_default();
-        if px.is_finite() && px >= 8. {
-            s.small = px <= 13.;
-            s.compact_heading = (21.0..25.0).contains(&px);
-        } else if matches!(tag, "footer" | "small") {
-            s.small = true;
-        }
         if tag == "a"
             && (style_value(el, "text-decoration").contains("underline")
                 || style_value(el, "text-decoration-line").contains("underline"))
         {
             s.secondary = true;
         }
-        s.large |= tag == "h1" || (34.0..=96.0).contains(&px);
-        s.heading |= s.large || (21.0..34.0).contains(&px);
         s.emphasis |= matches!(tag, "a" | "td")
             && (!style_value(el, "background-color").is_empty()
                 || (tag == "a"
@@ -1687,6 +1685,72 @@ pub fn plain(blocks: &[Block]) -> String {
 mod tests {
     use super::*;
     use Language::{Cs, En};
+
+    #[test]
+    fn computed_sizes_follow_the_cascade_and_native_hierarchy() {
+        let blocks = convert(
+            "<style>html{font-size:20px}.hero{font-size:2rem!important}#note{font-size:9PT}</style><div class='hero' style='font-size:12px'><p>Title</p><p style='font-size:55%'>Section</p><p id='note'>Note</p><p style='font-size:24px;font-size:16px'>Body</p></div>",
+            En,
+        );
+        assert!(matches!(blocks[0], Block::Paragraph { large: true, .. }));
+        assert!(matches!(
+            blocks[1],
+            Block::Paragraph {
+                heading: true,
+                large: false,
+                compact_heading: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            blocks[2],
+            Block::Paragraph {
+                heading: false,
+                small: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            blocks[3],
+            Block::Paragraph {
+                heading: false,
+                small: false,
+                ..
+            }
+        ));
+        assert_eq!(citation(&blocks), "Title\nSection\nNote\nBody");
+    }
+
+    #[test]
+    fn relative_one_pixel_text_is_reported_and_never_quoted() {
+        for size in ["10%", "0.1em", "0.0625rem", "0.75pt", "0.01in", "0.25mm"] {
+            let input = format!(
+                "<style>.tiny{{font-size:{size}}}</style><p>First</p><div style='font-size:20px'><div style='font-size:50%'><span class='tiny'>PRIVATE</span></div></div><p>Last</p>"
+            );
+            let blocks = convert(&input, En);
+            assert!(!plain(&blocks).contains("PRIVATE"), "{size}");
+            assert_eq!(citation(&blocks), "First\nLast", "{size}");
+            assert!(blocks.iter().any(|b|matches!(b,Block::Inspection{entries,incomplete:false} if entries.iter().any(|e|e.text=="PRIVATE" && e.reason.contains("1 px")))),"{size}");
+        }
+    }
+
+    #[test]
+    fn relative_text_above_threshold_survives_and_unknown_size_blocks_quotation() {
+        let blocks = convert(
+            "<p style='font-size:10px'><span style='font-size:10.1%'>Visible</span></p>",
+            En,
+        );
+        assert_eq!(citation(&blocks), "Visible");
+        let blocks = convert("<p style='font-size:calc(1em - 15px)'>Unknown</p>", En);
+        assert!(citation(&blocks).is_empty());
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            Block::Inspection {
+                incomplete: true,
+                ..
+            }
+        )));
+    }
 
     #[test]
     fn native_typography_follows_specificity_and_resets_inside_a_paragraph() {
