@@ -301,6 +301,7 @@ function Measure-NewsletterSpacing {
         $byIndex[$n] = $matched[0]
     }
     $buttonMetrics = @{}
+    $buttonLabels = @{}
     $styles = @{}
     $tp = [System.Windows.Automation.TextPattern]
     $geometry = @{}
@@ -348,6 +349,7 @@ function Measure-NewsletterSpacing {
                     if (!$target.IsEmpty -and $target.Top -gt $rect.Top -and $target.Bottom -lt $rect.Bottom -and
                         (!$buttonMetrics.ContainsKey($n) -or $target.Height -gt $buttonMetrics[$n].Height)) {
                         $buttonMetrics[$n] = $target
+                        $buttonLabels[$n] = $lines[0]
                     }
                 }
                 $font = [double]$pattern.DocumentRange.GetAttributeValue([System.Windows.Automation.TextPattern]::FontSizeAttribute)
@@ -402,9 +404,20 @@ function Measure-NewsletterSpacing {
             $w = [Math]::Round($button.Width*96/$dpi,1)
             $h = [Math]::Round($button.Height*96/$dpi,1)
             $script:stage = "checking P$n action width $w and height $h DIP"
-            if ([Math]::Abs($w - $rectWidths[$n]) -gt 6 -or [Math]::Abs($h - 40) -gt 2) { throw 'Action size mismatch.' }
-            Write-Host "P$n native action $w x $h DIP."
+            if ([Math]::Abs($w - $rectWidths[$n]) -gt 4 -or [Math]::Abs($h - 40) -gt 2) { throw 'Action size mismatch.' }
+            # Compare the text and target from the same scroll position.
+            $label = $buttonLabels[$n]
+            $left = [Math]::Round(($label.Left-$button.Left)*96/$dpi,1)
+            $right = [Math]::Round(($button.Right-$label.Right)*96/$dpi,1)
+            $dy = [Math]::Round(($label.Top+$label.Bottom-$button.Top-$button.Bottom)*48/$dpi,1)
+            $script:stage = "checking P$n insets $left and $right, vertical center offset $dy DIP"
+            if ([Math]::Abs($left-20) -gt 3 -or [Math]::Abs($right-20) -gt 3 -or
+                [Math]::Abs($dy) -gt 3 -or $label.Top -lt $button.Top -or $label.Bottom -gt $button.Bottom) {
+                throw 'Clipped or misplaced action label.'
+            }
+            Write-Host "P$n native action $w x $h DIP, insets $left and $right, center offset $dy DIP."
         }
+        Write-Host 'PASS  All six action labels centered inside their native targets.'
         $familyMatches = 0
         foreach ($n in 1..28) {
             $script:stage = "checking typeface and text role in paragraph $n"
@@ -431,7 +444,7 @@ function Measure-NewsletterSpacing {
         $avg = [Math]::Round($sum/23,2)
         $worst = [Math]::Round($worst,1)
         $script:stage = "checking mean absolute error $avg DIP and maximum $worst DIP"
-        if ($sum/23 -gt 4 -or $worst -gt 12) { throw 'Spacing regression.' }
+        if ($sum/23 -gt 2.5 -or $worst -gt 8) { throw 'Spacing regression.' }
         Write-Host "PASS  23 reference distances, mean absolute error $avg DIP, maximum $worst DIP."
     } finally {
         $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$saved)
