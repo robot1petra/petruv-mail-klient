@@ -71,7 +71,7 @@ pub fn sign_in(client_id: &str, remember: bool) -> Result<Grant, AuthError> {
     run_flow(
         client_id,
         remember,
-        false,
+        None,
         |url| open::that_detached(url.as_str()).map_err(|_| AuthError::Browser),
         &http,
     )
@@ -104,9 +104,42 @@ pub(crate) fn delivery_sign_in() -> Result<Grant, AuthError> {
     run_flow(
         crate::connection::CLIENT_ID,
         false,
-        true,
+        Some(DELIVERY),
         |url| open::that_detached(url.as_str()).map_err(|_| AuthError::Browser),
         &transport()?,
+    )
+}
+
+const REPORT: &str = "User.Read Mail.ReadWrite";
+
+#[cfg(windows)]
+pub(crate) fn report_sign_in() -> Result<Grant, AuthError> {
+    run_flow(
+        crate::connection::CLIENT_ID,
+        false,
+        Some(REPORT),
+        |url| open::that_detached(url.as_str()).map_err(|_| AuthError::Browser),
+        &transport()?,
+    )
+}
+
+fn report_grant(mut response: BasicTokenResponse) -> Result<Grant, AuthError> {
+    response.set_refresh_token(None);
+    let scopes = response.scopes().ok_or(AuthError::Rejected)?;
+    if !REPORT.split_whitespace().all(|required| {
+        scopes.iter().any(|s| {
+            s.strip_prefix("https://graph.microsoft.com/")
+                .or_else(|| s.strip_prefix("https%3A%2F%2Fgraph.microsoft.com%2F"))
+                .unwrap_or(s)
+                .eq_ignore_ascii_case(required)
+        })
+    }) {
+        return Err(AuthError::Rejected);
+    }
+    checked_token(
+        response,
+        false,
+        "User.Read Mail.Read Mail.ReadWrite Calendars.Read offline_access",
     )
 }
 
@@ -114,12 +147,12 @@ pub(crate) fn delivery_sign_in() -> Result<Grant, AuthError> {
 fn run_flow(
     client_id: &str,
     remember: bool,
-    delivery: bool,
+    interactive: Option<&str>,
     launch: impl FnOnce(&Url) -> Result<(), AuthError>,
     http: &impl SyncHttpClient<Error = HttpClientError<reqwest::Error>>,
 ) -> Result<Grant, AuthError> {
-    let scope = if delivery {
-        DELIVERY.to_owned()
+    let scope = if let Some(scopes) = interactive {
+        scopes.to_owned()
     } else if remember {
         PERSISTENT.to_owned()
     } else {
@@ -140,7 +173,7 @@ fn run_flow(
         .set_pkce_challenge(challenge)
         .add_extra_param(
             "prompt",
-            if delivery {
+            if interactive.is_some() {
                 "consent"
             } else {
                 "select_account"
@@ -163,7 +196,9 @@ fn run_flow(
             _ => AuthError::Exchange,
         })
         .and_then(|response| {
-            if delivery {
+            if interactive == Some(REPORT) {
+                report_grant(response)
+            } else if interactive == Some(DELIVERY) {
                 delivery_grant(response)
             } else {
                 read_only_token(response, remember)
@@ -473,6 +508,36 @@ mod tests {
     }
 
     #[test]
+    fn reporting_requires_explicit_temporary_write_access() {
+        let mut token = BasicTokenResponse::new(
+            AccessToken::new("fixture".into()),
+            BasicTokenType::Bearer,
+            EmptyExtraTokenFields {},
+        );
+        for (scopes, valid) in [
+            (REPORT, true),
+            (PERSISTENT, false),
+            ("Mail.ReadWrite", false),
+            ("User.Read Mail.ReadWrite Mail.Send", false),
+        ] {
+            token.set_scopes(Some(
+                scopes
+                    .split_whitespace()
+                    .map(|s| Scope::new(s.to_owned()))
+                    .collect(),
+            ));
+            token.set_refresh_token(Some(RefreshToken::new("fixture".into())));
+            assert_eq!(
+                report_grant(token.clone()).is_ok_and(|g| g.refresh.is_none()),
+                valid
+            );
+            if valid {
+                assert!(read_only_token(token.clone(), true).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn delivery_permissions_do_not_enable_normal_or_persistent_writes() {
         let mut response = BasicTokenResponse::new(
             AccessToken::new("fixture".into()),
@@ -602,7 +667,7 @@ mod tests {
                 .header("Content-Type", "application/json")
                 .body(br#"{"access_token":"fixture-token","token_type":"Bearer","scope":"User.Read Mail.Read Calendars.Read"}"#.to_vec()).unwrap())
         };
-        let token = run_flow(TEST_ID, remember, false, launch, &exchange).unwrap();
+        let token = run_flow(TEST_ID, remember, None, launch, &exchange).unwrap();
         assert_eq!(token.access.as_str(), "fixture-token");
         let mut reply = String::new();
         browser.unwrap().read_to_string(&mut reply).unwrap();

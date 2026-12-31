@@ -5,6 +5,115 @@
 pub mod attachments;
 pub(crate) mod delivery;
 pub mod folders;
+
+#[cfg(any(test, windows))]
+pub mod reporting {
+    use super::*;
+    use reqwest::blocking::Request;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Kind {
+        Spam,
+        Phishing,
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn report(account: &Snapshot, id: &str, kind: Kind) -> Result<(), GraphError> {
+        let grant = crate::auth::report_sign_in().map_err(|_| GraphError::Unauthorized)?;
+        let token = grant.access.as_str();
+        let http = client()?;
+        submit(
+            &http,
+            token,
+            id,
+            kind,
+            || verify_renewed(token, &account.address, &account.id),
+            |request| {
+                http.execute(request)
+                    .map(|r| r.status())
+                    .map_err(|_| GraphError::Network)
+            },
+        )
+    }
+
+    fn submit(
+        http: &Client,
+        token: &str,
+        id: &str,
+        kind: Kind,
+        verify: impl FnOnce() -> Result<(), GraphError>,
+        send: impl FnOnce(Request) -> Result<StatusCode, GraphError>,
+    ) -> Result<(), GraphError> {
+        validate_id(id)?;
+        verify()?;
+        let mut url = endpoint(&["messages", id, "reportMessage"], "id")?;
+        url.set_query(None);
+        let action = match kind {
+            Kind::Spam => "junk",
+            Kind::Phishing => "phish",
+        };
+        let request = http
+            .post(url)
+            .bearer_auth(token)
+            .header("Prefer", IMMUTABLE)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(
+                serde_json::json!({"ReportAction":action,"IsMessageMoveRequested":false})
+                    .to_string(),
+            )
+            .build()
+            .map_err(|_| InvalidData)?;
+        match send(request)? {
+            StatusCode::OK => Ok(()),
+            StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => Err(GraphError::Access),
+            StatusCode::TOO_MANY_REQUESTS => Err(GraphError::Throttled),
+            _ => Err(GraphError::Service),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn both_reports_target_only_the_selected_message_without_moving_it() {
+            for (kind, action) in [(Kind::Spam, "junk"), (Kind::Phishing, "phish")] {
+                submit(&client().unwrap(),"fixture","A/B=",kind,||Ok(()),|request|{
+                    assert_eq!(request.method(),reqwest::Method::POST);
+                    assert_eq!(request.url().as_str(),"https://graph.microsoft.com/v1.0/me/messages/A%2FB=/reportMessage");
+                    assert_eq!(request.headers()["authorization"],"Bearer fixture");
+                    let body: serde_json::Value=serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
+                    assert_eq!(body,serde_json::json!({"ReportAction":action,"IsMessageMoveRequested":false}));
+                    Ok(StatusCode::OK)
+                }).unwrap();
+            }
+        }
+        #[test]
+        fn failures_never_report_success_or_retry() {
+            let http = client().unwrap();
+            for id in ["A", "../B"] {
+                assert!(
+                    submit(
+                        &http,
+                        "fixture",
+                        id,
+                        Kind::Spam,
+                        || Err(GraphError::WrongAccount),
+                        |_| panic!("unexpected write")
+                    )
+                    .is_err()
+                );
+            }
+            for status in [
+                Ok(StatusCode::FORBIDDEN),
+                Ok(StatusCode::TOO_MANY_REQUESTS),
+                Ok(StatusCode::BAD_GATEWAY),
+                Err(GraphError::Network),
+            ] {
+                assert!(submit(&http, "fixture", "A", Kind::Spam, || Ok(()), |_| status).is_err());
+            }
+        }
+    }
+}
 #[cfg(any(test, windows))]
 pub(crate) mod images;
 
