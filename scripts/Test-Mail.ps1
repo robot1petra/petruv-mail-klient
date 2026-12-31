@@ -622,7 +622,7 @@ try {
             if (!$notice.Current.Name.StartsWith($prefix) -or $fallback.Current.Name -cne 'PLAIN-FALLBACK a[U+200B]b END-PLAIN') {
                 throw 'Missing visible fallback warning or Unicode marker.'
             }
-            foreach ($old in 'HtmlParagraph','CopyPanel','InspectionPanel','InspectionFinding','AttachmentName','AttachmentDetails') {
+            foreach ($old in 'HtmlParagraph','HtmlLinkTarget','HtmlLinkUnicode','CopyPanel','InspectionPanel','InspectionFinding','AttachmentName','AttachmentDetails') {
                 if (Get-PilotElements $old) { throw 'Previous reader data retained.' }
             }
             Write-Host 'PASS  Unverified text has a warning, visible Unicode marker and no previous metadata.'
