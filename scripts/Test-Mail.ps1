@@ -708,18 +708,37 @@ public static class PilotTextPointer {
 '@
     }
     $script:stage = 'checking visible text and foreground pilot before pointer input'
-    $rects = @($start.GetBoundingRectangles() | Where-Object { $_.Width -gt 3 -and $_.Height -gt 3 })
-    if (!$rects.Count) { throw 'No visible text.' }
-    $x = [int]($rects[0].Left+2)
-    $y = [int]($rects[0].Top+$rects[0].Height/2)
-    $point = [System.Windows.Point]::new($x,$y)
+    $point = $null
+    foreach ($pos in 0,15,30,45,60,75,90,100) {
+        if ($scroll.Current.VerticallyScrollable) {
+            $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$pos)
+            Start-Sleep -Milliseconds 400
+        }
+        $view = $body.Current.BoundingRectangle
+        $box = $element.Current.BoundingRectangle
+        if ($box.IsEmpty -or $box.Top -lt $view.Top -or $box.Bottom -gt $view.Bottom) { continue }
+        $rects = @($start.GetBoundingRectangles() | Where-Object { $_.Width -gt 3 -and $_.Height -gt 3 })
+        if (!$rects.Count) { continue }
+        $x = [int]($rects[0].Left+$rects[0].Width/2)
+        $y = [int]($rects[0].Top+$rects[0].Height/2)
+        $candidate = [System.Windows.Point]::new($x,$y)
+        if ($view.Contains($candidate) -and $box.Contains($candidate)) { $point = $candidate; break }
+    }
+    if ($null -eq $point) { throw 'No visible text.' }
+    $script:stage = 'checking formatted text hit in the owned pilot'
+    # The hit can be a child run without an automation ID. Check the process,
+    # exact selected range rectangle and parent bounds instead of the run ID.
     $uia = [System.Windows.Automation.AutomationElement]
     $hit = $uia::FromPoint($point)
-    if ($hit.Current.ProcessId -ne $app.Id -or $hit.Current.AutomationId -ne 'HtmlParagraph' -or
-        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
-        ![PilotTextPointer]::SetCursorPos($x,$y)) { throw 'Wrong click target.' }
+    if ($hit.Current.ProcessId -ne $app.Id -or $element.Current.AutomationId -ne 'HtmlParagraph') { throw 'Wrong control.' }
+    $script:stage = 'checking foreground pilot before pointer input'
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Wrong foreground.' }
+    $script:stage = 'targeting text on the disposable desktop'
+    if (![PilotTextPointer]::SetCursorPos($x,$y)) { throw 'Pointer unavailable.' }
     Start-Sleep -Milliseconds 150
-    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Lost foreground.' }
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
+        $uia::FromPoint($point).Current.ProcessId -ne $app.Id -or
+        !$element.Current.BoundingRectangle.Contains($point)) { throw 'Lost foreground.' }
     [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
     [PilotTextPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
     Start-Sleep -Milliseconds 200
