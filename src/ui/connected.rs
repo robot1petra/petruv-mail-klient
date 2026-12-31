@@ -117,7 +117,7 @@ Login(_) => l.pick(
             "Přihlášení nebylo přijato. Ověřte registraci a oprávnění aplikace.",
             "Sign-in rejected. Check registration and permissions.",
         ),
-        Read(GraphError::Access) => l.pick(
+        Read(GraphError::Access | GraphError::Unauthorized) => l.pick(
             "Přístup vypršel nebo byl zamítnut. Přihlaste se znovu.",
             "Access expired or was denied. Sign in again.",
         ),

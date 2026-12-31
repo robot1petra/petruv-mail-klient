@@ -33,7 +33,83 @@ pub enum Failure {
 #[derive(Clone)]
 enum Source {
     Local,
-    Graph(Arc<Zeroizing<String>>),
+    Graph(Arc<ReadSession>),
+}
+
+struct ReadSession {
+    current: std::sync::Mutex<Arc<Zeroizing<String>>>,
+    remembered: Option<Options>,
+}
+
+impl ReadSession {
+    fn get<T>(
+        &self,
+        account: &Snapshot,
+        request: impl Fn(&str) -> Result<T, GraphError>,
+    ) -> Result<T, GraphError> {
+        self.with_renewal(request, |options| {
+            #[cfg(not(windows))]
+            {
+                let _ = (options, account);
+                Err(GraphError::Access)
+            }
+            #[cfg(windows)]
+            {
+                let (address, saved) = crate::credentials::load(options)
+                    .map_err(|_| GraphError::Access)?
+                    .ok_or(GraphError::Access)?;
+                if !address.eq_ignore_ascii_case(&account.address) {
+                    return Err(GraphError::Access);
+                }
+                let grant = auth::renew(&saved).map_err(|e| match e {
+                    AuthError::Network => GraphError::Network,
+                    _ => GraphError::Access,
+                })?;
+                graph::verify_renewed(&grant.access, &address, &account.id)?;
+                crate::credentials::rotate(
+                    options,
+                    &address,
+                    &saved,
+                    grant.refresh.as_ref().map(|r| r.as_str()),
+                )
+                .map_err(|_| GraphError::Access)?;
+                Ok(grant.access)
+            }
+        })
+    }
+
+    // Only used for idempotent reads. Concurrent workers that observed the
+    // same rejected grant share one renewal and each retry at most once.
+    fn with_renewal<T>(
+        &self,
+        request: impl Fn(&str) -> Result<T, GraphError>,
+        renew: impl FnOnce(Options) -> Result<Zeroizing<String>, GraphError>,
+    ) -> Result<T, GraphError> {
+        let current = || self.current.lock().map_err(|_| GraphError::Access);
+        let used = current()?.clone();
+        match request(&used) {
+            Err(GraphError::Unauthorized) => {}
+            result => return result,
+        }
+        let options = self
+            .remembered
+            .filter(|o| !o.delivery && !o.offline_test && o.fixture.is_none())
+            .ok_or(GraphError::Access)?;
+        let renewed = {
+            let mut active = current()?;
+            if Arc::ptr_eq(&active, &used) {
+                *active = Arc::new(renew(options).map_err(Self::denied)?);
+            }
+            active.clone()
+        };
+        request(&renewed).map_err(Self::denied)
+    }
+    fn denied(error: GraphError) -> GraphError {
+        match error {
+            GraphError::Unauthorized | GraphError::WrongAccount => GraphError::Access,
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -65,7 +141,7 @@ impl Account {
             }
             let grant = auth::delivery_sign_in().map_err(Failure::Login)?;
             let token = Arc::new(grant.access);
-            let mut account = Self::read(token.clone(), address).map_err(Failure::Read)?;
+            let mut account = Self::read(token.clone(), address, None).map_err(Failure::Read)?;
             let report = graph::delivery::send(&token, address).map_err(Failure::Read)?;
             // Never repeat writes if a subsequent read fails.
             for delay in [2, 4, 6] {
@@ -107,7 +183,8 @@ impl Account {
                 return Err(Failure::Address);
             }
             let grant = auth::sign_in(CLIENT_ID, remember).map_err(Failure::Login)?;
-            let account = Self::read(Arc::new(grant.access), address).map_err(Failure::Read)?;
+            let account = Self::read(Arc::new(grant.access), address, remember.then_some(options))
+                .map_err(Failure::Read)?;
             (account, address, grant.refresh)
         };
         #[cfg(not(windows))]
@@ -137,16 +214,24 @@ impl Account {
         } else {
             let grant = auth::renew(&saved).map_err(Failure::Login)?;
             // Graph verifies the stored address before fetching mail or calendar data.
-            let account = Self::read(Arc::new(grant.access), &address).map_err(Failure::Read)?;
+            let account = Self::read(Arc::new(grant.access), &address, Some(options))
+                .map_err(Failure::Read)?;
             (account, grant.refresh)
         };
-        if let Some(rotated) = rotated {
-            crate::credentials::save(options, &address, &rotated)?;
-        }
+        crate::credentials::rotate(
+            options,
+            &address,
+            &saved,
+            rotated.as_ref().map(|r| r.as_str()),
+        )?;
         Ok(Some(account))
     }
 
-    fn read(token: Arc<Zeroizing<String>>, expected: &str) -> Result<Self, GraphError> {
+    fn read(
+        token: Arc<Zeroizing<String>>,
+        expected: &str,
+        remembered: Option<Options>,
+    ) -> Result<Self, GraphError> {
         let graph::FolderData {
             snapshot: data,
             issue: calendar_issue,
@@ -155,7 +240,10 @@ impl Account {
         Ok(Self {
             folder: Folder::Inbox,
             other: None,
-            source: Source::Graph(token),
+            source: Source::Graph(Arc::new(ReadSession {
+                current: std::sync::Mutex::new(token),
+                remembered,
+            })),
             next,
             search: None,
             data: Arc::new(data),
@@ -177,7 +265,9 @@ impl Account {
         next: Option<&url::Url>,
     ) -> Result<graph::folders::Directory, Failure> {
         match &self.source {
-            Source::Graph(token) => graph::folders::read(token, parent, next),
+            Source::Graph(session) => session.get(&self.data, |token| {
+                graph::folders::read(token, parent.clone(), next)
+            }),
             Source::Local => {
                 let nested = parent.is_some();
                 let entry = graph::folders::Entry {
@@ -206,7 +296,10 @@ impl Account {
         };
         let key = graph::folder_key(self.folder, self.other.as_ref().map(|f| f.id.as_str()))
             .map_err(Failure::Read)?;
-        let (rows, next) = graph::more_messages(token, next, key, self.search.as_deref())
+        let (rows, next) = token
+            .get(&self.data, |token| {
+                graph::more_messages(token, next, key, self.search.as_deref())
+            })
             .map_err(Failure::Read)?;
         let mut result = self.clone();
         let data = Arc::make_mut(&mut result.data);
@@ -248,7 +341,10 @@ impl Account {
                     snapshot: data,
                     issue: calendar_issue,
                     next,
-                } = graph::fetch_folder(token, &self.data.address, key, search.as_deref())
+                } = token
+                    .get(&self.data, |token| {
+                        graph::fetch_folder(token, &self.data.address, key, search.as_deref())
+                    })
                     .map_err(Failure::Read)?;
                 let updated = Self {
                     data: Arc::new(data),
@@ -278,7 +374,7 @@ impl Account {
             return Err(GraphError::InvalidData);
         }
         match &self.source {
-            Source::Graph(token) => graph::event_notes(token,id,lang),
+            Source::Graph(session) => session.get(&self.data,|token|graph::event_notes(token,id,lang)),
             Source::Local => crate::isolated::read(
                 "<h2>Program</h2><p>AGENDA-START <b>10:15</b></p><p style='color:white;background-color:white'>PRIVATE-EVENT</p><p><a href='https://example.org/details'>Agenda</a></p><img src='https://example.org/banner.png' alt='Banner'><p>AGENDA-END</p>".into(),lang)
                 .map(graph::Reading::Document).map(graph::EventNotes::Body).ok_or(GraphError::InvalidData),
@@ -297,7 +393,7 @@ impl Account {
             .get(index)
             .ok_or(GraphError::InvalidData)?;
         match &self.source{
-            Source::Graph(token)=>graph::reading(token,&row.id,lang),
+            Source::Graph(session)=>session.get(&self.data,|token|graph::reading(token,&row.id,lang)),
             Source::Local if index==1=>self.body(index).map(|body|graph::Reading::UnverifiedText(body.as_str().into())),
             Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>SECOND-PARAGRAPH <i>příliš žluťoučký</i> END-PASSAGE</p><p hidden>PRIVATE-A&#x202e;X</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<blockquote><p>QUOTE-A</p><p>QUOTE-B</p></blockquote><table><tr><th>Plan</th><th>Count</th></tr><tr><td>June</td><td>12</td></tr></table><p>KONEC-HTML</p><img src='cid:sample@local' alt='Pilot CID'>" ).into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(|body|graph::Reading::UnverifiedText(body.as_str().into())),Ok),
         }
@@ -315,7 +411,9 @@ impl Account {
             .get(index)
             .ok_or(GraphError::InvalidData)?;
         match &self.source {
-            Source::Graph(token) => graph::images::fetch(token, &row.id, ids),
+            Source::Graph(session) => session.get(&self.data, |token| {
+                graph::images::fetch(token, &row.id, ids)
+            }),
             Source::Local if index == 0 && ids == ["sample@local"] => {
                 let image = crate::isolated::picture(
                     crate::inline::PNG,
@@ -336,7 +434,9 @@ impl Account {
             .filter(|m| m.attachment)
             .ok_or(GraphError::InvalidData)?;
         match &self.source {
-            Source::Graph(token) => graph::attachments::list(token, &row.id),
+            Source::Graph(session) => {
+                session.get(&self.data, |token| graph::attachments::list(token, &row.id))
+            }
             Source::Local => graph::attachments::sample(false),
         }
     }
@@ -350,7 +450,7 @@ impl Account {
         match &self.source {
             Source::Local if index == 1 => Ok("PLAIN-FALLBACK a\u{200b}b END-PLAIN".into()),
             Source::Local => Ok("Pilot · 123\nPlain text only. <b>Test</b>".into()),
-            Source::Graph(token) => graph::body(token, &row.id),
+            Source::Graph(session) => session.get(&self.data, |token| graph::body(token, &row.id)),
         }
     }
 
@@ -428,6 +528,104 @@ impl Account {
 mod tests {
     use super::*;
     use crate::language::Language;
+
+    fn synthetic(remembered: Option<Options>) -> ReadSession {
+        ReadSession {
+            current: std::sync::Mutex::new(Arc::new(Zeroizing::new("first".into()))),
+            remembered,
+        }
+    }
+
+    #[test]
+    fn concurrent_unauthorized_reads_share_one_rotation() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let session = synthetic(Some(Options::parse(&[], Language::Cs).unwrap()));
+        let barrier = Barrier::new(2);
+        let rotations = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let result = session.with_renewal(
+                        |access| {
+                            if access == "first" {
+                                barrier.wait();
+                                Err(GraphError::Unauthorized)
+                            } else {
+                                Ok(access == "second")
+                            }
+                        },
+                        |_| {
+                            rotations.fetch_add(1, Ordering::SeqCst);
+                            Ok(Zeroizing::new("second".into()))
+                        },
+                    );
+                    assert_eq!(result, Ok(true));
+                });
+            }
+        });
+        assert_eq!(rotations.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            session.with_renewal(|s| Ok(s == "second"), |_| panic!()),
+            Ok(true)
+        );
+    }
+    #[test]
+    fn never_renew_temporary_delivery_or_forbidden_requests() {
+        let o = Options::parse(&[], Language::En).unwrap();
+        for mode in [
+            None,
+            Some(Options {
+                delivery: true,
+                ..o
+            }),
+            Some(Options {
+                offline_test: true,
+                ..o
+            }),
+            Some(Options {
+                fixture: Some(0),
+                ..o
+            }),
+        ] {
+            assert_eq!(
+                synthetic(mode).with_renewal::<()>(|_| Err(GraphError::Unauthorized), |_| panic!()),
+                Err(GraphError::Access)
+            );
+        }
+        for error in [
+            GraphError::Access,
+            GraphError::Throttled,
+            GraphError::Network,
+            GraphError::Service,
+        ] {
+            assert_eq!(
+                synthetic(Some(o)).with_renewal::<()>(|_| Err(error), |_| panic!()),
+                Err(error)
+            );
+        }
+    }
+    #[test]
+    fn identity_mismatch_prevents_replay_and_second_401_stops() {
+        let session = synthetic(Some(Options::parse(&[], Language::En).unwrap()));
+        let calls = std::cell::Cell::new(0);
+        let request = |_: &str| {
+            calls.set(calls.get() + 1);
+            Err::<(), _>(GraphError::Unauthorized)
+        };
+        assert_eq!(
+            session.with_renewal(request, |_| Err(GraphError::WrongAccount)),
+            Err(GraphError::Access)
+        );
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            session.with_renewal(request, |_| Ok(Zeroizing::new("second".into()))),
+            Err(GraphError::Access)
+        );
+        assert_eq!(calls.get(), 3);
+    }
 
     #[test]
     fn nested_folder_refresh_and_standard_navigation_keep_the_right_scope() {
