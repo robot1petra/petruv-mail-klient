@@ -408,12 +408,7 @@ impl Component for Client {
         };
         // In split view the list and search must stay mounted while the
         // reader changes. Removing the search row shifts the entire grid.
-        let show_search_row = if layout.nav == 0. {
-            a.selected.is_none()
-        } else {
-            a.read_only && self.width <= 840.
-        };
-        if !self.calendar && show_search_row {
+        if !self.calendar && layout.nav > 0. && a.read_only && self.width <= 840. {
             rows.push(
                 Border::new()
                     .grid_row(2)
@@ -429,11 +424,36 @@ impl Component for Client {
                 self.calendar_view(cx)
             }
         } else if layout.nav == 0. {
-            if a.selected.is_some() {
-                self.detail(cx, layout.reader)
-            } else {
-                self.list(cx, layout.list)
+            // Keep the native virtualized list and its scroll anchor alive.
+            // Only the detail is disposable when navigating back.
+            let reading = a.selected.is_some();
+            // Clip horizontally so the virtualizer keeps the same viewport
+            // height, including the space occupied by the search field.
+            let mut list = Grid::new()
+                .width(layout.list)
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .rows([G::Auto, G::STAR])
+                .children((
+                    Border::new()
+                        .margin(Thickness::xy(10., 4.))
+                        .content(self.search(cx).is_enabled(!reading)),
+                    Border::new()
+                        .grid_row(1)
+                        .content(self.list(cx, layout.list)),
+                ));
+            let mut detail = Border::new().grid_column(1);
+            if reading {
+                list = list.is_hit_test_visible(false).opacity(0.);
+                detail = detail.content(self.detail(cx, layout.reader));
             }
+            Grid::new()
+                .columns(if reading {
+                    [G::Pixel(0.), G::STAR]
+                } else {
+                    [G::STAR, G::Pixel(0.)]
+                })
+                .children((list, detail))
+                .into()
         } else {
             let panel = Grid::new()
                 .columns([G::Pixel(layout.list), G::Pixel(1.), G::STAR])

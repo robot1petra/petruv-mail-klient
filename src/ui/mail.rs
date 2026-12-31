@@ -1,6 +1,7 @@
 use super::*;
 
 struct RowStyle {
+    interactive: bool,
     read_only: bool,
     selected: Option<usize>,
     epoch: u64,
@@ -102,6 +103,7 @@ impl RowStyle {
             );
         }
         let open = Button::new()
+            .is_enabled(self.interactive)
             .automation_id(format!("PilotMessage{i}"))
             .style(ButtonStyle::Subtle)
             .padding(Thickness::xy(5., 9.))
@@ -131,6 +133,7 @@ impl RowStyle {
             let label = l.pick("Nahlásit spam", "Report spam");
             actions.push(
                 tool(Symbol::ReportHacked, label, false)
+                    .is_enabled(self.interactive)
                     .grid_column(1)
                     .vertical_alignment(VerticalAlignment::Center)
                     .automation_name(format!("{label} · {subject}"))
@@ -170,6 +173,7 @@ impl RowStyle {
 impl Client {
     pub(super) fn list(&self, cx: &Ctx, width: f64) -> View {
         let a = self.session.active();
+        let interactive = self.width > 680. || a.selected.is_none();
         let l = self.lang;
         let searching = self
             .connection
@@ -203,13 +207,15 @@ impl Client {
                     format!("PilotList{:?}", a.folder)
                 }),
                 hbox(3.).grid_column(1).children((
-                    toggle.tooltip(filter),
-                    labeled(
+                    toggle.is_enabled(interactive).tooltip(filter),
+                    tool(
                         if a.reverse { Symbol::Up } else { Symbol::Sort },
                         order,
                         false,
-                        self.act(cx, Action::Reverse),
-                    ),
+                    )
+                    .is_enabled(interactive)
+                    .on_click(self.act(cx, Action::Reverse))
+                    .tooltip(order),
                 )),
             ));
         let list: View = if a.visible.is_empty() {
@@ -227,6 +233,7 @@ impl Client {
             .into()
         } else {
             let style = RowStyle {
+                interactive,
                 read_only: a.read_only,
                 selected: a.selected,
                 epoch: self.session.epoch,

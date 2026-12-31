@@ -158,3 +158,9 @@ Pro průběžnou kontrolu v prostředí bez přístupu ke snímkům spusťte ve 
 ```
 
 Tento režim vždy posouvá čtečku až na konec a kontroluje texty i geometrii přes UI Automation. Vytvoří pouze `content-report.json` s příznakem `contentOnly`, seznamem poloh `viewports` a prázdnými `pages`. Nelze jej kombinovat s `-IsolatedRunner`. Neověřuje jas, skutečnou barvu motivu ani vykreslené pixely. Pro T20 je stále nutný běh s `-FullScroll` bez `-ContentOnly` a vizuální kontrola snímků.
+
+## Návrat ze zprávy do hledání v úzkém okně
+
+Test-Mail.ps1 v místním režimu otevře ukázkovou schránku s 10 000 zprávami v okně širokém 465 DIP. Po návratu ze vzoru 4 vyhledá „studio“, posune seznam na 46 % a otevře druhý celý viditelný řádek. Při čtení nesmí být seznam viditelný ani otevřený řádek aktivní. Po návratu musí zůstat hledaný výraz, identita seznamu a poloha řádku s tolerancí dvou fyzických pixelů. Ovládací prvek Zpět se vybírá podle názvu i typu, protože stejný název má nápověda.
+
+Zkouška neověřuje přesun po změně velikosti okna ani obnovu dat ze serveru. Pro ruční ověření vyzkoušejte klávesu Tab v detailu a ověřte, že se zaměření nepřesune do skrytého seznamu.
