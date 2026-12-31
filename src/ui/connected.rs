@@ -6,6 +6,35 @@ use crate::graph::GraphError;
 use crate::graph::folders::Directory;
 use std::sync::Arc;
 mod search;
+use crate::graph::reporting::{self, Kind};
+
+fn consume_report(
+    pending: &mut Option<(u64, usize)>,
+    target: (u64, usize),
+    choice: Option<Kind>,
+) -> Option<Kind> {
+    if pending.take() == Some(target) {
+        choice
+    } else {
+        None
+    }
+}
+
+#[test]
+fn report_requires_one_fresh_confirmation_for_the_current_selection() {
+    let target = (2, 4);
+    let mut pending = Some(target);
+    let spam = Some(Kind::Spam);
+    assert_eq!(consume_report(&mut pending, target, None), None);
+    assert_eq!(consume_report(&mut pending, target, spam), None);
+    for other in [(1, 4), (2, 5)] {
+        pending = Some(target);
+        assert_eq!(consume_report(&mut pending, other, spam), None);
+    }
+    pending = Some(target);
+    assert_eq!(consume_report(&mut pending, target, spam), spam);
+    assert_eq!(consume_report(&mut pending, target, spam), None);
+}
 
 #[derive(Default)]
 pub(super) struct Pictures {
@@ -17,6 +46,9 @@ pub(super) struct Pictures {
 
 #[derive(Default)]
 pub(super) struct Connection {
+    pub confirming: Option<(u64, usize)>,
+    pub reporting: bool,
+    pub outcome: Option<Result<Kind, GraphError>>,
     pub directories: Vec<Arc<Directory>>,
     pub event_request: u64,
     pub event_task: Option<ComponentTask>,
@@ -46,6 +78,9 @@ pub enum Browse {
 
 #[derive(Clone)]
 pub enum Request {
+    AskReport(u64, usize),
+    ConfirmReport(u64, usize, Option<Kind>),
+    Reported(Result<Kind, GraphError>),
     BrowseFolders(u64, Browse),
     Listed(u64, Result<Arc<Directory>, Failure>),
     Address(String),
@@ -172,7 +207,14 @@ impl Client {
             other => other,
         };
         match req {
+            Reported(result) if link.reporting => {
+                link.task = None;
+                link.reporting = false;
+                link.outcome = Some(result);
+            }
             Connected(result, refreshed) if link.task.is_some() => {
+                link.outcome = None;
+                link.confirming = None;
                 link.task = None;
                 match result {
                     Ok(account) => {
@@ -335,6 +377,43 @@ impl Client {
                 }));
             }
             _ if !link.directories.is_empty() => {}
+            AskReport(epoch, index) | ConfirmReport(epoch, index, _)
+                if !options.delivery
+                    && !options.offline_test
+                    && options.fixture.is_none()
+                    && epoch == self.session.epoch
+                    && !self.calendar =>
+            {
+                let Some(account) = link.account.as_ref().filter(|a| a.is_live()) else {
+                    return;
+                };
+                let active = self.session.active();
+                if active.selected != Some(index) || active.items[index].folder == Folder::Drafts {
+                    link.confirming = None;
+                    return;
+                }
+                let id = active.items[index].mail.id.clone();
+                if account.data.messages.get(index).is_none_or(|m| m.id != id) {
+                    return;
+                }
+                if matches!(req, AskReport(..)) {
+                    link.confirming = Some((epoch, index));
+                    link.outcome = None;
+                    return;
+                }
+                let ConfirmReport(_, _, choice) = req else {
+                    return;
+                };
+                let Some(kind) = consume_report(&mut link.confirming, (epoch, index), choice)
+                else {
+                    return;
+                };
+                let data = account.data.clone();
+                link.reporting = true;
+                link.task = Some(cx.spawn_background(move |_| {
+                    Command::Network(Reported(reporting::report(&data, &id, kind).map(|()| kind)))
+                }));
+            }
             ShowInline(epoch, request, index)
                 if epoch == self.session.epoch
                     && request == link.body_request
@@ -510,6 +589,8 @@ impl Client {
     }
 
     pub(super) fn load_body(&mut self, index: usize, cx: &ComponentContext<Self>) {
+        self.connection.outcome = None;
+        self.connection.confirming = None;
         if let Some(account) = self.connection.account.clone() {
             self.connection.error = None;
             self.connection.refreshed = false;
@@ -935,7 +1016,28 @@ impl Client {
     pub(super) fn read_status(&self) -> View {
         let l = self.lang;
         let count = self.session.active().items.len();
-        let msg = if self.connection.task.is_some() {
+        let msg = if self.connection.reporting {
+            l.pick(
+                "Potvrďte účet v prohlížeči. Čekám na hlášení…",
+                "Confirm the account in your browser. Waiting for report…",
+            )
+        } else if let Some(result) = self.connection.outcome {
+            match result {
+                Ok(Kind::Spam) => l.pick("Spam nahlášen Microsoftu", "Spam reported to Microsoft"),
+                Ok(Kind::Phishing) => l.pick(
+                    "Phishing nahlášen Microsoftu",
+                    "Phishing reported to Microsoft",
+                ),
+                Err(GraphError::WrongAccount) => l.pick(
+                    "Jiný účet. Hlášení neodesláno.",
+                    "Account mismatch. Report not sent.",
+                ),
+                Err(GraphError::Unauthorized | GraphError::Access) => {
+                    l.pick("Hlášení nebylo povoleno.", "Report not authorized.")
+                }
+                Err(_) => l.pick("Hlášení nebylo potvrzeno.", "Report not confirmed."),
+            }
+        } else if self.connection.task.is_some() {
             l.pick("Obnovuji…", "Refreshing…")
         } else if let Some(issue) = self.connection.error {
             explain(issue, l)
@@ -944,7 +1046,10 @@ impl Client {
         } else {
             l.pick("Pouze čtení", "Read only")
         };
-        let label = if self.connection.error.is_some() {
+        let label = if self.connection.error.is_some()
+            || self.connection.reporting
+            || self.connection.outcome.is_some()
+        {
             msg.to_string()
         } else if let Some(page) = self.connection.directories.last() {
             format!(
