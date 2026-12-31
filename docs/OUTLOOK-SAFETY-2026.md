@@ -1,6 +1,6 @@
 # Obranné testy čtečky podle kategorií chyb Outlooku v roce 2026
 
-Jde o tři nezávadné místní zprávy. Žádná neobsahuje reprodukci chyby Outlooku. Záznamy uvádějí jednotlivé třídy chyb. Volba formuláře a tabulek je naše a nepopisuje mechanismus útoku na Outlook. Není doloženo, že se uvedené chyby v roce 2026 zneužívaly v doručených zprávách.
+Jde o tři nezávadné místní zprávy. Žádná neobsahuje reprodukci chyby Outlooku. Záznamy uvádějí jednotlivé třídy chyb. Volba formuláře a tabulek je naše a nepopisuje mechanismus útoku na Outlook. [NVD u CVE-2026-124194](https://nvd.nist.gov/vuln/detail/cve-2026-124194) uvádí zařazení do katalogu zneužívaných zranitelností CISA. Z toho nevyplývá způsob doručení. U dalších dvou zde neprokazujeme zneužití v praxi.
 
 | Veřejný záznam | Vzorek a kontrola Petr Mailu | Kód neúspěšné kontroly obsahu |
 |---|---|---|
@@ -14,4 +14,6 @@ Jde o tři nezávadné místní zprávy. Žádná neobsahuje reprodukci chyby Ou
 - `petr-mail.exe --probe-reader` spouští každý vzorek v samostatném izolovaném převodníku. Kontroluje anglický výstup včetně koncové značky. Nula označuje úspěch. Chyby spuštění a převodu mají vlastní kódy.
 - `Test-Mail.ps1 -Lang cs` a `Test-Mail.ps1 -Lang en` tuto sondu spouštějí při lokálním testu. Vzorky se neodesílají, nepřidávají se do schránky a cíle odkazů se neotvírají.
 
-Úspěch dokládá popsané vlastnosti datového modelu čtečky a průchod přes izolovaný proces. Neprokazuje imunitu vůči konkrétním CVE, bezpečnost všech formátů ani skutečný vzhled varování na obrazovce. Nezahrnuje síťové trasování ani audit paměti.
+- `scripts/Capture-Html.ps1 -Fixture 9,10,11 -Width 1024,465 -FullScroll -AllVariants` ověřuje v okně obě jazykové verze varování, cílovou doménu a obsah tabulek ve světlém i tmavém motivu. Výsledkem jsou snímky a report.json. Jednotlivé příklady otevře `petr-mail.exe --fixture 9`, případně 10 nebo 11.
+
+Úspěch dokládá popsané vlastnosti datového modelu čtečky a průchod přes izolovaný proces. Neprokazuje imunitu vůči konkrétním CVE, bezpečnost všech formátů ani úplnou čitelnost všech znaků. Nezahrnuje síťové trasování ani audit paměti.

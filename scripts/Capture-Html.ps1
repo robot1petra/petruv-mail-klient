@@ -16,7 +16,9 @@ param(
     [string] $Exe = (Join-Path $PSScriptRoot '..\target\x86_64-pc-windows-msvc\release\petr-mail.exe'),
     [string] $OutputDir = (Join-Path $PSScriptRoot '..\captures'),
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
-    [ValidateRange(1, 7)][int[]] $Fixture = (1..7),
+    [ValidateRange(1, 11)][int[]] $Fixture = (1..11),
+    [ValidateSet('auto','light','dark')][string] $Theme = 'auto',
+    [switch] $AllVariants,
     [ValidateSet('1280', '1024', '465')][int[]] $Width = @(1280, 465),
     [ValidateRange(5, 90)][int] $TimeoutSeconds = 20,
     [switch] $FullScroll,
@@ -29,11 +31,15 @@ $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPS
 if ([IO.Directory]::GetFileSystemEntries($OutputDir).Length) {
     throw 'Choose an empty capture directory so existing files cannot be overwritten or mistaken for new renders.'
 }
+if ($IsolatedRunner -and !$PSBoundParameters.ContainsKey('Lang') -and !$PSBoundParameters.ContainsKey('Theme')) { $AllVariants = $true }
+$languages = @($Lang)
+$themes = @($Theme)
+if ($AllVariants) { $languages = @('cs','en'); $themes = @('light','dark') }
 $report = [ordered]@{
     ok = $false
-    language = $Lang
+    languages = $languages
     fullScroll = [bool]$FullScroll
-    requested = $Fixture.Count * $Width.Count
+    requested = $Fixture.Count * $Width.Count * $languages.Count * $themes.Count
     windows = [Environment]::OSVersion.Version.ToString()
     cases = @()
     error = $null
@@ -155,8 +161,18 @@ public static class DemoCapture {
             body.Offset(-area.X,-area.Y);
             int edges=Edges(image,body);
             if (edges<30) return null;
+            body.Intersect(new Rectangle(Point.Empty,image.Size));
+            long sum=0;
+            int samples=0;
+            for(int y=body.Top+4;y<body.Bottom;y+=13)
+                for(int x=body.Left+4;x<body.Right;x+=13) {
+                    Color c=image.GetPixel(x,y);
+                    sum+=3*c.R+6*c.G+c.B;
+                    samples++;
+                }
+            if(samples==0) return null;
             image.Save(path,ImageFormat.Png);
-            return new int[]{image.Width,image.Height,edges,client.Width,client.Height};
+            return new int[]{image.Width,image.Height,edges,client.Width,client.Height,(int)(sum/(10*samples))};
         }
     }
 }
@@ -176,8 +192,8 @@ function Get-Sentinel($Root, [string] $Id, [int] $Owner) {
 }
 
 function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
-    $arguments = "--lang $Lang --fixture $Number --width $Size"
-    if ($Number -eq 7) { $arguments += ' --dark' }
+    $arguments = "--lang $($Case.language) --fixture $Number --width $Size"
+    if ($Case.theme -eq 'dark') { $arguments += ' --dark' }
     $markers = $checks.PSObject.Properties["$Number"].Value
     $seen = @{}
     $info = [Diagnostics.ProcessStartInfo]::new($binary, $arguments)
@@ -213,6 +229,14 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
         if (!$Case.subjectMatched) { throw 'Fixture subject not found in the reader. Verify Windows App Runtime 2.6.4 x64, an unlocked desktop, and the HTML demo build.' }
         if (!$Case.htmlReady -or !$Case.htmlBody) { throw 'Visible UI Automation sentinels HtmlReady and HtmlBody were not both found.' }
 
+        $sender = Get-Sentinel $root 'MessageFrom' $app.Id
+        $expected = if ($Case.language -eq 'cs') { '^Od\s+' } else { '^From\s+' }
+        if (!$sender -or $sender.Current.Name -notmatch $expected) { throw 'Incorrect sender header language.' }
+        if ($Number -in 5,8) {
+            $count = if ($Number -eq 5) { 5 } else { 1 }
+            $panel = Get-Sentinel $root 'InspectionPanel' $app.Id
+            if (!$panel -or !$panel.Current.Name.EndsWith("($count)")) { throw 'Unexpected hidden content count.' }
+        }
         $Case.dpi = [DemoCapture]::GetDpiForWindow($hwnd)
         if (!$Case.dpi) { throw 'Cannot determine window DPI.' }
         $scale = $Case.dpi / 96.0
@@ -220,6 +244,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
         if ($FullScroll) {
             [void]$body.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll)
         }
+        if ($FullScroll -and !$scroll) { throw 'No scroll pattern on reader.' }
         $page = 1
         $lastPosition = -1.0
         do {
@@ -239,11 +264,31 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $cond = [System.Windows.Automation.PropertyCondition]::new(
                 [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'HtmlParagraph')
             $paragraphs = $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            if ($Number -eq 9) {
+                foreach ($id in 'HtmlNotice','HtmlLinkTarget') {
+                    $filter = [System.Windows.Automation.PropertyCondition]::new(
+                        [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+                    foreach ($node in $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)) {
+                        $item = $node.Current
+                        if ($item.IsOffscreen -or !$item.BoundingRectangle.IntersectsWith($rect) -or $item.ProcessId -ne $app.Id) { continue }
+                        if ($id -eq 'HtmlLinkTarget' -and $item.Name.EndsWith('destination.example')) { $Case.target = $true }
+                        if ($id -eq 'HtmlNotice') {
+                            $form = if ($Case.language -eq 'cs') { 'Formul' } else { 'Form disabled' }
+                            $button = if ($Case.language -eq 'cs') { 'Neaktivn' } else { 'Disabled button' }
+                            if ($item.Name.StartsWith($form)) { $Case.form = $true }
+                            if ($item.Name.StartsWith($button)) { $Case.button = $true }
+                        }
+                    }
+                }
+            }
             foreach ($paragraph in $paragraphs) {
                 $meta = $paragraph.Current
                 $box = $meta.BoundingRectangle
                 if ($meta.IsOffscreen -or $box.IsEmpty -or $box.Width -le 0 -or $box.Height -le 0 -or
                     !$box.IntersectsWith($rect) -or $meta.ProcessId -ne $app.Id) { continue }
+                if ($Number -eq 8 -and $meta.Name -match '^(25 GB|2 TB) ') {
+                    $Case.planXs[$Matches[1]] = [Math]::Round(($box.Left-$rect.Left)/$scale,1)
+                }
                 foreach ($marker in $markers) {
                     if ($meta.Name.Contains($marker)) { $seen[$marker] = $true }
                 }
@@ -252,6 +297,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $Case.missing = @($markers | Where-Object { !$seen.ContainsKey($_) })
             $region = [Drawing.Rectangle]::FromLTRB([int]$rect.Left,[int]$rect.Top,[int]$rect.Right,[int]$rect.Bottom)
             $name = "html-$Number-$Size"
+            if ($AllVariants) { $name = "$($Case.language)-$($Case.theme)-$name" }
             if ($page -gt 1) { $name += "-p$page" }
             $name += '.png'
             $path = Join-Path $OutputDir $name
@@ -271,9 +317,12 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             }
             $Case.pages += [ordered]@{
                 file = $name; method = $method; widthPx = $pixels[0]; heightPx = $pixels[1]
-                bodyEdges = $pixels[2]; scrollPercent = $position
+                bodyEdges = $pixels[2]; bodyLuma = $pixels[5]; scrollPercent = $position
                 clientWidthDip = [Math]::Round($pixels[3]/$scale, 1)
                 clientHeightDip = [Math]::Round($pixels[4]/$scale, 1)
+            }
+            if (($Case.theme -eq 'dark' -and $pixels[5] -gt 120) -or ($Case.theme -eq 'light' -and $pixels[5] -lt 135)) {
+                throw 'Body brightness inconsistent with requested theme.'
             }
             if ([Math]::Abs($pixels[3]/$scale-$Size) -gt 16 -or [Math]::Abs($pixels[4]/$scale-800) -gt 48) {
                 throw 'Client dimensions differ from requested size. Check desktop resolution, DPI and minimum window constraints.'
@@ -287,6 +336,15 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $next)
             $page++
         } while ($true)
+        if ($FullScroll -and $Number -eq 9 -and !($Case.target -and $Case.form -and $Case.button)) {
+            throw 'Missing link target or disabled control notices.'
+        }
+        if ($FullScroll -and $Number -eq 8) {
+            $dx = $Case.planXs['2 TB'] - $Case.planXs['25 GB']
+            if ($Case.planXs.Count -ne 2 -or ($Size -eq 465 -and [Math]::Abs($dx) -gt 30) -or ($Size -ge 1024 -and $dx -lt 140)) {
+                throw 'Incorrect plan arrangement.'
+            }
+        }
         if ($FullScroll -and $Case.missing.Count) {
             throw "Visible paragraphs missing in UI Automation: $($Case.missing -join ', ')"
         }
@@ -309,9 +367,15 @@ try {
     if ([IO.Path]::GetFileName($binary) -ne 'petr-mail.exe') { throw 'Only petr-mail.exe with packaged HTML fixtures is accepted.' }
     $previousDpi = [DemoCapture]::SetThreadDpiAwarenessContext([IntPtr](-4))
     if ($previousDpi -eq [IntPtr]::Zero) { throw 'Could not enable per-monitor DPI awareness.' }
+    foreach ($locale in $languages) {
+    foreach ($palette in $themes) {
     foreach ($number in $Fixture) {
+        $mode = $palette
+        if ($palette -eq 'auto') { $mode = if ($number -eq 7) { 'dark' } else { 'light' } }
         foreach ($size in $Width) {
             $case = [ordered]@{
+                language = $locale; theme = $mode; planXs = @{}
+                target = $false; form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false
                 blank = $false; pages = @(); error = $null; observed = @(); missing = @()
@@ -319,14 +383,16 @@ try {
             try {
                 Invoke-CaptureCase $number $size $case
                 $case.ok = $true
-                Write-Host "HTML $number x $size - $($case.pages.Count) capture(s)"
+                Write-Host "$locale $mode HTML $number x $size - $($case.pages.Count) capture(s)"
             } catch {
                 $case.error = $_.Exception.Message
-                Write-Warning "HTML $number x $size - $($case.error)"
+                Write-Warning "$locale $mode HTML $number x $size - $($case.error)"
             }
             $report.cases += $case
             Write-Report
         }
+    }
+    }
     }
     $report.ok = $report.cases.Count -eq $report.requested -and !($report.cases | Where-Object { !$_.ok })
     if (!$report.ok) { throw 'One or more HTML fixture captures failed. See report.json.' }

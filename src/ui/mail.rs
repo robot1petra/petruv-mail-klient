@@ -570,11 +570,12 @@ impl Client {
                     }
                 }
             }
+            let framed = read_only || i == crate::html::PLAN_FIXTURE + 3;
             let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
             let content = document::render(
                 blocks,
                 l,
-                if read_only {
+                if framed {
                     (available - 40.).clamp(100., 640.)
                 } else {
                     available
@@ -582,7 +583,7 @@ impl Client {
                 self.logo,
                 cx.message(Command::Logo(self.session.epoch, i)),
             );
-            if read_only {
+            if framed {
                 pieces.push(
                     Border::new()
                         .automation_id("FormattedDocument")

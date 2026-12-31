@@ -6,7 +6,8 @@ use crate::language::Language;
 use scraper::{ElementRef as Element, Html, Node};
 use serde::{Deserialize, Serialize};
 
-pub const FIXTURES: [(&str, &str); 7] = [
+pub const PLAN_FIXTURE: usize = 7;
+pub const FIXTURES: [(&str, &str); 11] = [
     (
         "Jarní ateliér",
         include_str!("../fixtures/html/01-newsletter.html"),
@@ -35,6 +36,16 @@ pub const FIXTURES: [(&str, &str); 7] = [
         "Noční čítárna",
         include_str!("../fixtures/html/07-dark.html"),
     ),
+    (
+        "Galerie na cestách",
+        include_str!("../fixtures/html/08-plans.html"),
+    ),
+    (
+        "Kontrola oznámení",
+        include_str!("../fixtures/safety/notice.html"),
+    ),
+    ("Oddělení", include_str!("../fixtures/safety/edge.html")),
+    ("Rok", include_str!("../fixtures/safety/size.html")),
 ];
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Run {
@@ -582,6 +593,15 @@ pub fn document(index: usize, l: Language) -> Vec<Block> {
     let Some((_, input)) = FIXTURES.get(index) else {
         return vec![];
     };
+    #[cfg(any(windows, test))]
+    if index >= PLAN_FIXTURE {
+        let mut blocks = convert(input, l);
+        return if validate(&mut blocks) {
+            newsletter(blocks, l)
+        } else {
+            Vec::new()
+        };
+    }
     convert(input, l)
 }
 fn paired_columns(el: Element<'_>) -> bool {
@@ -1016,6 +1036,14 @@ mod tests {
                 "Poslední řádek zápisu",
             ],
             ["23 hodin", "Večerní program", "Tým noční čítárny"],
+            [
+                "Vybrat prostor",
+                "25 GB pro fotografie",
+                "Podmínky členství",
+            ],
+            ["https://label.example", "destination.example", "END-NOTICE"],
+            ["Čítárna", "7", "END-EDGE"],
+            ["Pololetí A", "Pololetí B", "END-SIZE"],
         ];
         for (i, (start, _)) in FIXTURES.iter().enumerate() {
             for l in [Cs, En] {
@@ -1027,6 +1055,45 @@ mod tests {
                         .unwrap_or_else(|| panic!("Missing or misplaced {term} in {body}"))
                         .1;
                 }
+            }
+        }
+    }
+    #[test]
+    fn plan_fixture_preserves_distinct_actions_and_preview() {
+        for lang in [Cs, En] {
+            let blocks = document(PLAN_FIXTURE, lang);
+            let text = citation(&blocks);
+            assert!(!text.contains("PREVIEW") && !text.contains("example"));
+            assert!(
+                matches!(blocks.last(),Some(Block::Inspection{entries,incomplete:false}) if entries.len()==1 && entries[0].preview)
+            );
+            let cells = blocks
+                .iter()
+                .find_map(|b| {
+                    if let Block::Table { cells, .. } = b {
+                        Some(cells)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap();
+            assert_eq!(cells.len(), 2);
+            for cell in cells {
+                assert!(
+                    matches!(&cell.content[1],Block::Paragraph{runs,..} if runs.len()==3 && runs[1].bold && !runs[2].bold)
+                );
+                assert!(matches!(
+                    &cell.content[2],
+                    Block::Paragraph { emphasis: true, .. }
+                ));
+                assert!(matches!(
+                    &cell.content[3],
+                    Block::Paragraph {
+                        secondary: true,
+                        emphasis: false,
+                        ..
+                    }
+                ));
             }
         }
     }

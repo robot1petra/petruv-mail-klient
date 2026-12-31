@@ -138,7 +138,10 @@ pub(super) fn render(
                 }
                 // ScrollViewer measures in infinite horizontal space. Constrain the
                 // star columns so long labels wrap and totals stay in view when possible.
-                let table_width = available.max(92. * *cols as f64);
+                // Reserve the minimum width for the narrowest actual cell.
+                // A six-column span needs one readable label, not six.
+                let narrowest = cells.iter().map(|c| c.across).min().unwrap_or(1).max(1);
+                let table_width = available.max(92. * *cols as f64 / narrowest as f64);
                 let cells = cells
                     .iter()
                     .map(|c| {
@@ -214,7 +217,7 @@ pub(super) fn render(
                 .border_brush(ThemeBrush::CardStroke)
                 .corner_radius(5.)
                 .padding(8.)
-                .content(text(label).font_size(12.))
+                .content(text(label).automation_id("HtmlNotice").font_size(12.))
                 .into(),
             Block::Rule => Border::new()
                 .height(1.)

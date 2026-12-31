@@ -26,7 +26,7 @@ Spusťte `petr-mail.exe --fixture 1`, vraťte se ze zprávy do seznamu a pracujt
 
 ## Regrese HTML čtečky
 
-Sedm souborů v `fixtures/html` se kompiluje do pracovní schránky na pozice 4–10. Vyhledáním `HTML` je najdete pohromadě. Přímé otevření ukázkové faktury v užším okně zajistí `petr-mail.exe --lang cs --fixture 2 --width 465`. Parametr přijímá jen čísla 1–7. Nepřijímá soubor nebo URL. Prototyp používá vlastní převod do nativních prvků jen pro tyto vzorky. Nezpracovávat takto cizí HTML bez izolace dle B06.
+Jedenáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovní schránky na pozice 4–14. Vyhledáním `HTML` je najdete pohromadě. Přímé otevření ukázkové faktury v užším okně zajistí `petr-mail.exe --lang cs --fixture 2 --width 465`. Parametr přijímá jen čísla 1–11. Nepřijímá soubor nebo URL. Prototyp používá vlastní převod do nativních prvků jen pro tyto vzorky. Nezpracovávat takto cizí HTML bez izolace dle B06.
 
 | Číslo | Vzor | Co zkontrolovat ve snímcích |
 | --- | --- | --- |
@@ -37,6 +37,12 @@ Sedm souborů v `fixtures/html` se kompiluje do pracovní schránky na pozice 4�
 | 5 | Aktivní obsah | Varování u obrázku, SVG, rámce, videa a formuláře. Text formuláře je neaktivní. Zobrazený text odkazu a cíl se liší. Žádné původní skripty, žádné načítání. |
 | 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. |
 | 7 | Tmavá šablona | Čitelný kontrast se systémovými barvami a zalomení dlouhé adresy. Ověřit i po přepnutí motivu. |
+| 8 | Galerie na cestách | Oba tarify, roční i měsíční ceny a patička. Při šířce 465 DIP tarify pod sebou. |
+| 9 | Oznámení | Viditelný cíl odkazu i upozornění na neaktivní formulář a tlačítko. |
+| 10 | Okraj tabulky | Čítárna a hodnota 7 v poslední buňce. |
+| 11 | Rozměry | Obě pololetí a konec zprávy. |
+
+Volba `-AllVariants` spouští češtinu i angličtinu v obou motivech. V CI jde o 88 kombinací včetně dvou šířek. Každý případ ověřuje jazyk hlavičky a jas těla (`bodyLuma`). U galerie se kontroluje i poloha nadpisů (`planXs`). Motiv v režimu `--fixture` je ve výchozím stavu světlý. Běžný účet dál sleduje systém.
 
 Virtuální plocha hostovaného runneru omezila původní pokus o 1280 DIP na 1028 DIP. V CI proto kontrolujeme dvě výslovné šířky 1024 a 465 DIP. Měření skutečné plochy zůstává zapnuté. Na samostatném Windows 11 je výchozí sada 1280 a 465 DIP.
 
@@ -50,4 +56,4 @@ cargo build --locked --target x86_64-pc-windows-msvc --release
 
 Skript ověřuje okno, přítomnost čtečky přes UI Automation, neprázdnost obrazové plochy, rozměry a postup svislého posunu. V GitHub Actions se do artefaktu `native-html-captures` ukládají PNG a `report.json`. Úspěšné pořízení snímku samo o sobě nepotvrzuje přijatelný vzhled. Porovnejte čitelnost a úplnost s tabulkou. Každý zcela chybějící viditelný prvek předložte k rozhodnutí s číslem vzorku, snímkem, důvodem a možnostmi bezpečné náhrady. Bez rozhodnutí se nesmí schválit změna referenčního výsledku.
 
-Při úplném posunu se navíc vyžaduje viditelnost konkrétních částí zprávy z `scripts/html-checkpoints.json`. Kontrolují se odstavce v nativní čtečce, nikoli výskyt slov v předmětu či v seznamu. Report obsahuje pole `observed` a `missing`. Sedmý vzor spouští skript s volbou `--dark`. Formulář, rámeček a video z pátého vzoru musejí zachovat popisek, textovou alternativu a vysvětlení blokování podle B01. Nahrazení zaškrtnutím testu bez kontroly obsahu není přijatelné.
+Při úplném posunu se navíc vyžaduje viditelnost konkrétních částí zprávy z `scripts/html-checkpoints.json`. Kontrolují se odstavce v nativní čtečce, nikoli výskyt slov v předmětu či v seznamu. Report obsahuje pole `observed` a `missing`. Bez výběru motivu sedmý vzor spouští skript s volbou `--dark`. Formulář, rámeček a video z pátého vzoru musejí zachovat popisek, textovou alternativu a vysvětlení blokování podle B01. Nahrazení zaškrtnutím testu bez kontroly obsahu není přijatelné.
