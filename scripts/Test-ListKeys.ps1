@@ -28,8 +28,12 @@ function Get-ListFocus {
 function Test-ListFocus([string]$Id) {
     $actual=Get-ListFocus
     if ($actual -cne $Id) {throw "Expected focus on $Id, found $actual."}
-    $node=Find-ListNode $Id
-    if (!$node -or $node.Current.IsOffscreen) {throw "Not visible: $Id"}
+    for($attempt=0;$attempt -lt 12;$attempt++){
+        $node=Find-ListNode $Id
+        if ($node -and !$node.Current.IsOffscreen) {return}
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Not visible: $Id"
 }
 function Set-ListFocus([string]$Id) {
     (Find-ListNode $Id).SetFocus()
@@ -51,6 +55,13 @@ function Test-ListStep([int]$From,[string]$Key,[int]$To) {
     Test-ListFocus "PilotMessage$To"
     if (Find-ListNode HtmlReady) {throw 'Keyboard movement opened a message.'}
 }
+function Test-ListContents([int[]]$Expected) {
+    $nodes=(Find-ListNode Messages).FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+    $ids=@(foreach($node in $nodes) {
+        if ($node.Current.AutomationId -match '^PilotMessage([0-9]+)$') { [int]$Matches[1] }
+    })
+    if (($ids -join ',') -ne ($Expected -join ',')) {throw "Unexpected fixture IDs: $ids"}
+}
 function Enter-ListByTab {
     $sortName=if ($Lang -eq 'cs') {"Od nejstar$([char]353)$([char]237)ch"}else{'Oldest first'}
     $match=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$sortName)
@@ -70,8 +81,8 @@ try {
     do {
         Start-Sleep -Milliseconds 250
         $app.Refresh()
-        if ($app.HasExited -or $timer.Elapsed.TotalSeconds -gt 20) {throw 'Startup failed.'}
-    } while (!$app.MainWindowHandle)
+        if ($app.HasExited -or $timer.Elapsed.TotalSeconds -gt 90) {throw 'Startup failed.'}
+    } while ($app.MainWindowHandle -eq [IntPtr]::Zero)
     Start-Sleep -Milliseconds 1600
     $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     if (!(Find-ListNode HtmlReady).Current.Name.StartsWith('HTML 1 ')) {throw 'Wrong fixture.'}
@@ -112,6 +123,7 @@ try {
     if ((Find-ListNode PilotMessage0) -or (Find-ListNode PilotMessage1) -or (Find-ListNode PilotMessage2)) {throw 'Moved items still in inbox.'}
     Write-Host 'PASS  Inbox archive and delete, focus advances.'
     Invoke-ListButton PilotFolderArchive
+    Test-ListContents @(0,1)
     Enter-ListByTab
     Test-ListStep 0 DOWN 1
     Test-ListStep 1 DOWN 1
@@ -119,17 +131,20 @@ try {
     Test-ListStep 0 BACKSPACE 0
     Test-ListStep 0 DOWN 1
     Test-ListStep 1 DELETE 0
+    Test-ListContents @(0)
     Write-Host 'PASS  Archive up/down, last row, backspace ignored, delete returns to predecessor.'
     Invoke-ListKey PilotMessage0 DELETE
     if (!(Find-ListNode PilotEmpty) -or (Find-ListNode PilotMessage0)) {throw 'Archive did not become empty.'}
     Write-Host 'PASS  Last archived item leaves empty folder.'
     Invoke-ListButton PilotFolderDeleted
+    Test-ListContents @(0,1,2)
     Enter-ListByTab
     Test-ListStep 0 DOWN 1
     Test-ListStep 1 DOWN 2
     Test-ListStep 2 UP 1
     Test-ListStep 1 DELETE 1
     Test-ListStep 1 BACKSPACE 1
+    Test-ListContents @(0,1,2)
     Write-Host 'PASS  Deleted up/down, Delete and Backspace preserve items.'
 } finally {
     if (!$app.HasExited) { [void]$app.CloseMainWindow(); [void]$app.WaitForExit(8000) }

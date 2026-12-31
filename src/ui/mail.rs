@@ -5,7 +5,7 @@ pub(super) struct RowRefs(
     Rc<std::cell::RefCell<std::collections::HashMap<usize, ElementRef<Button>>>>,
 );
 impl RowRefs {
-    fn button(&self, id: usize) -> ElementRef<Button> {
+    pub(super) fn button(&self, id: usize) -> ElementRef<Button> {
         self.0.borrow_mut().entry(id).or_default().clone()
     }
 }
@@ -131,7 +131,13 @@ impl RowStyle {
                         } else {
                             &down
                         };
-                        neighbor.as_ref().is_none_or(ElementRef::request_focus)
+                        if let Some(button) = neighbor {
+                            // Let the parent ScrollViewer process the arrow as well.
+                            let _ = button.request_focus();
+                            false
+                        } else {
+                            true
+                        }
                     }
                     VirtualKey::DELETE | VirtualKey::BACK => {
                         if read_only || key.status.was_down {
@@ -219,20 +225,6 @@ impl RowStyle {
 impl Client {
     pub(super) fn list(&self, cx: &mut Ctx, width: f64) -> View {
         let a = self.session.active();
-        let focus = self
-            .row_focus
-            .filter(|(rev, _)| *rev == self.session.revision);
-        let refs = self.row_refs.clone();
-        cx.use_effect(
-            "focus-row-after-move",
-            (self.session.epoch, focus),
-            move || {
-                if let Some((_, id)) = focus {
-                    let _ = refs.button(id).request_focus();
-                }
-                None
-            },
-        );
         let interactive = self.width > 680. || a.selected.is_none();
         let l = self.lang;
         let searching = self
@@ -298,7 +290,7 @@ impl Client {
                 "PreviousEmpty"
             } else if searching && a.items.is_empty() {
                 "SearchEmpty"
-            } else if a.items.is_empty() {
+            } else if a.query.trim().is_empty() && !a.unread && !searching {
                 "PilotEmpty"
             } else {
                 "NoMatches"
