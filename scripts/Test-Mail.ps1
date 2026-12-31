@@ -688,8 +688,10 @@ function Assert-Newsletter {
             Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
             return
         }
-        if ($NewsletterFitOnly -and !(Find-PilotControl ([Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)) 'Messages')) {
-            Return-ToTestList
+        if ($NewsletterFitOnly) {
+            # A clipped list may still report its old bounds during navigation.
+            # Use the reader's actual Back button whenever it is available.
+            Return-ToTestList -AllowSplit
         }
     }
     throw 'Newsletter incomplete or unavailable.'
@@ -1229,7 +1231,7 @@ function Assert-ReadingStability([string] $Width) {
     Write-Host "PASS  Stable list, search and toolbar across three selections, HTML reused at width $Width."
 }
 
-function Return-ToTestList {
+function Return-ToTestList([switch] $AllowSplit) {
     $script:stage = 'returning from the single-pane reader'
     $root = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     $filter = [Windows.Automation.PropertyCondition]::new(
@@ -1239,6 +1241,8 @@ function Return-ToTestList {
         $_.Current.ProcessId -eq $app.Id -and !$_.Current.IsOffscreen -and $_.Current.IsEnabled -and
         $_.Current.Name -cin $names
     })
+    if (!$back.Count -and $AllowSplit -and (Find-PilotControl $root 'Messages') -and
+        (Find-PilotControl $root 'HtmlReady')) { return }
     if ($back.Count -ne 1) { throw 'Back not found or ambiguous.' }
     $back[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     [void](Wait-PilotControl 'Messages' -Absent 'HtmlReady')
