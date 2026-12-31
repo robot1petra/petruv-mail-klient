@@ -82,3 +82,7 @@ Vzorek 9 obsahuje rozdílný popisek a cíl, zavádějící subdomény a meziná
 Po ověření dat převodníku nese každý platný odkaz HTTPS samostatný viditelný popisek a adresu. Přehled pod tělem seskupuje položky podle hostitele. Nad třemi položkami je seznam rozbalovací. Kontrola ukáže normalizovanou adresu včetně cesty a parametrů. Stejná adresa se po dalším výslovném potvrzení předává výchozímu prohlížeči. Přepis Safe Links se nerozbaluje. Údaje z kontroly se nepřidávají do prostého textu ani citace.
 
 Test-Mail.ps1 v obou jazycích otevře a zruší dvě kontroly na místních datech. Ověří přesný popisek, doménu a adresu, nepřítomnost skrytého cíle i absenci potvrzovacího tlačítka. Simulace a ukázky nikdy nespouštějí prohlížeč. V živé schránce je k předání potřeba aktuální zpráva, stejná adresa, aktivní účet a jednorázové potvrzení. Do protokolů nevypisujte cílové adresy. Ověření předání výchozímu prohlížeči vyžaduje samostatný test s kontrolovaným cílem. Tato změna nepřidává akce pro pozvánky v kalendáři.
+
+### Svislé mezery newsletteru
+
+U rozpoznané poznámky za dvěma nabídkami čtečka sdružuje sousední řádky drobného písma. Mezi řádky nesmí ležet jiný viditelný prvek. Capture-Html.ps1 kontroluje na vzorku 8 mezeru mezi jejich rámečky a ve širokém okně i vzdálenost horních hran roční a měsíční volby. Test-Mail.ps1 -Live -CheckNewsletterRows ověří v referenční zprávě po přesunu na konec současnou viditelnost a mezeru obou posledních řádků. V protokolu jsou pouze rozměry. Čitelnost má přednost před přesnou velikostí písma v tiskové předloze.
