@@ -1,4 +1,4 @@
-//! Read-only projection of the same seven local dates as calendar::view.
+//! Read-only day and range navigation using local calendar dates.
 use super::*;
 use crate::calendar::layout::{lanes, on_day, point};
 use chrono::{Days, Local, TimeZone, Timelike};
@@ -7,7 +7,7 @@ impl Client {
     pub(super) fn day_view(&self, cx: &Ctx) -> View {
         let lang = self.lang;
         let now = Local::now();
-        let date = now.date_naive() + Days::new(self.day as u64);
+        let date = self.period.selected;
         let active = self.session.active();
         let mut today = active
             .events
@@ -30,18 +30,16 @@ impl Client {
                         .content("‹")
                         .automation_name(lang.pick("Předchozí den", "Previous day"))
                         .automation_id("DayPrevious")
-                        .is_enabled(self.day > 0)
-                        .on_click(cx.message(Command::Day(self.day.saturating_sub(1)))),
+                        .on_click(cx.message(Command::Day(date - Days::new(1)))),
                     Button::new()
                         .content(lang.pick("Dnes", "Today"))
                         .automation_id("DayToday")
-                        .on_click(cx.message(Command::Day(0))),
+                        .on_click(cx.message(Command::Day(now.date_naive()))),
                     Button::new()
                         .content("›")
                         .automation_name(lang.pick("Další den", "Next day"))
                         .automation_id("DayNext")
-                        .is_enabled(self.day < 6)
-                        .on_click(cx.message(Command::Day(self.day + 1))),
+                        .on_click(cx.message(Command::Day(date + Days::new(1)))),
                     inline(date.format("%d.%m.%Y").to_string())
                         .automation_id("DayDate")
                         .font_weight(FontWeight::SEMI_BOLD),
@@ -190,7 +188,7 @@ impl Client {
                 ));
             }
         }
-        if self.day == 0 {
+        if date == now.date_naive() {
             let time = now.hour() * 60 + now.minute();
             let c = side / 2.;
             let tip = point(time as f64, side, 0.);
@@ -281,6 +279,61 @@ impl Client {
             .into()
     }
     pub(super) fn calendar_content(&self, cx: &Ctx) -> View {
+        let l = self.lang;
+        let first = self.period.first;
+        let last = first + Days::new(6);
+        let fmt = l.pick("%-d. %-m. %Y", "%b %-d, %Y");
+        let dates = format!("{} – {}", first.format(fmt), last.format(fmt));
+        let nav = hbox(6.).margin(Thickness::xy(8., 4.)).children((
+            Button::new()
+                .content("‹")
+                .automation_id("PeriodPrevious")
+                .automation_name(l.pick("Předchozích sedm dní", "Previous seven days"))
+                .on_click(cx.message(Command::Period(-1))),
+            Button::new()
+                .content(l.pick("Dnes", "Today"))
+                .automation_id("PeriodToday")
+                .on_click(cx.message(Command::Period(0))),
+            Button::new()
+                .content("›")
+                .automation_id("PeriodNext")
+                .automation_name(l.pick("Dalších sedm dní", "Next seven days"))
+                .on_click(cx.message(Command::Period(1))),
+            inline(dates)
+                .automation_id("PeriodDates")
+                .font_weight(FontWeight::SEMI_BOLD),
+        ));
+        let with_nav = |body: View| -> View {
+            Grid::new()
+                .rows([G::Auto, G::STAR])
+                .children((nav, Border::new().grid_row(1).content(body)))
+                .into()
+        };
+        if self.connection.period_task.is_some() {
+            return with_nav(
+                text(l.pick("Načítám události…", "Loading events…"))
+                    .automation_id("PeriodLoading")
+                    .margin(16.)
+                    .into(),
+            );
+        }
+        if let Some(error) = self
+            .connection
+            .account
+            .as_ref()
+            .and_then(|a| a.calendar_issue)
+        {
+            return with_nav(
+                text(format!(
+                    "{} · {}",
+                    l.pick("Kalendář není dostupný", "Calendar unavailable"),
+                    connected::explain(crate::connection::Failure::Read(error), l)
+                ))
+                .automation_id("PeriodError")
+                .margin(16.)
+                .into(),
+            );
+        }
         if let Some(event) = self
             .session
             .active()
@@ -298,14 +351,14 @@ impl Client {
         } else if self.spiral {
             self.day_view(cx)
         } else {
-            calendar::view(
+            with_nav(calendar::view(
                 &self.session.active().events,
                 self.lang,
-                self.week,
+                self.period,
                 self.width as f32,
                 &|id| cx.message(Command::SelectEvent(id)),
                 &|day| cx.message(Command::Day(day)),
-            )
+            ))
         }
     }
 }
