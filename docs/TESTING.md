@@ -184,3 +184,18 @@ celodenní událost bez převodu data a vynechání shodného místního pásma.
 Živá kontrola s parametrem `-DeliveryTag` používá existující vlastní událost
 z testu odeslání. Kontroluje organizátora a shodu účtu bez výpisu adresy.
 Mimo místní zónu UTC očekává v detailu také původní pásmo UTC.
+
+## P02 · Skutečné adresy ve čtečce a odpovědi
+
+Vzor 09 má dlouhé zobrazované jméno, odlišného odesílatele a adresu
+Reply-To v jiné doméně. Test-Mail.ps1 při šířce okna 360 DIP v obou jazycích
+ověří text a souřadnice všech tří adres před seznamem příjemců.
+Zobrazované jméno se ve čtečce zkracuje na dva řádky, celý název zůstává
+v přístupném názvu prvku. Skutečné adresy se zalamují.
+
+V místním editoru odpovědi všem test odlišuje účet odesílatele konceptu
+od původní adresy Od a zprostředkujícího odesílatele. Kontroluje původní
+Komu a Kopie, vynechání vlastní adresy z nových příjemců, prázdnou skrytou
+kopii a požadavek na potvrzení. Ve vzoru 05 se ověří i běžná odpověď bez
+změny adresy. Test neposílá zprávy. Kontrola při systémovém zvětšení
+textu na 200 % a ovládání s Předčítáním zůstávají samostatnými kroky T13.

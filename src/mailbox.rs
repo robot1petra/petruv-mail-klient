@@ -93,6 +93,7 @@ pub struct Item {
     pub approved: bool,
     pub quote: String,
     pub source: Option<usize>,
+    pub reply_all: bool,
     search: String,
 }
 impl Item {
@@ -265,6 +266,15 @@ impl Mailbox {
                         mail.subject = format!("HTML {} · {}", n + 1, crate::html::FIXTURES[n].0);
                         mail.name = "Ateliér HTML".into();
                         mail.from = "test@atelier.example".into();
+                        if n == 8 {
+                            mail.name = "Ateliér · ".repeat(24);
+                            mail.from = "koordinace-vystav-a-vernisazi@atelier.example".into();
+                            mail.sender = "asistent@atelier.example".into();
+                            mail.reply_to = vec!["rezervace@galerie.example".into()];
+                            mail.to_recipients =
+                                vec![snapshot.address.clone(), "host@atelier.example".into()];
+                            mail.cc_recipients = vec!["tym@atelier.example".into()];
+                        }
                         Rc::new(crate::html::document(n, lang))
                     });
                 let body = if let Some(blocks) = &html {
@@ -305,6 +315,7 @@ impl Mailbox {
                     folder: Folder::Inbox,
                     quote: String::new(),
                     source: None,
+                    reply_all: false,
                     search: String::new(),
                 };
                 item.index();
@@ -405,6 +416,7 @@ impl Mailbox {
             approved: false,
             quote,
             source,
+            reply_all: mode == Mode::All,
             search: String::new(),
         };
         item.index();
@@ -952,6 +964,7 @@ mod tests {
         s.dispatch(0, Action::ReplyAll(0));
         let id = s.active().selected.unwrap();
         let draft = &s.active().items[id];
+        assert!(draft.reply_all);
         assert_eq!(
             draft.to,
             "service@example.test; SUPPORT@example.test; a@example.test"
