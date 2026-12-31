@@ -599,8 +599,8 @@ impl Client {
             } else {
                 if delivery {
                     items.push(text(l.pick(
-                        "Živý test. Po ověření primární adresy odešle dvě zprávy pouze sobě a vytvoří zítra v 10:15 událost bez hostů. Neuloží přihlášení.",
-                        "Live test. After address verification, send two messages only to yourself and create an event tomorrow at 10:15 without guests. Sign-in will not be saved.",
+                        "Živý test. Po ověření adresy odešle jen sobě text s testovací přílohou TXT (41 B) a zprávu HTML. Na zítřek v 10:15 vytvoří událost bez hostů. Přihlášení neuloží.",
+                        "Live test. After address verification, send only yourself a text message with a sample TXT file (41 B) and an HTML message. Create an event tomorrow at 10:15 without guests. Sign-in will not be saved.",
                     )).into());
                 } else {
                     items.push(text(l.pick(

@@ -1,5 +1,6 @@
 //! Explicit live test. No recipient field, external resources, invitation or write retries.
 use super::{GraphError, Profile, client, endpoint, get};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Days, Local, TimeZone, Utc};
 use reqwest::{StatusCode, header};
 use serde_json::{Value, json};
@@ -8,6 +9,12 @@ use serde_json::{Value, json};
 pub(crate) struct Report {
     pub tag: String,
     pub accepted: [bool; 3],
+}
+
+// A fixed, in-memory sample only. The delivery test never reads the filesystem.
+pub(super) const SAMPLE_TEXT: &[u8] = b"Petr Mail\r\nTestovaci priloha\r\nKONEC-TXT\r\n";
+pub(super) fn sample_name(tag: &str) -> String {
+    format!("Petr-Mail-{tag}.txt")
 }
 
 fn examples(address: &str, tag: &str, start: DateTime<Utc>) -> [Value; 3] {
@@ -22,12 +29,20 @@ fn examples(address: &str, tag: &str, start: DateTime<Utc>) -> [Value; 3] {
         })
     };
     let time = |value: DateTime<Utc>| json!({"dateTime":value.format("%Y-%m-%dT%H:%M:%S").to_string(),"timeZone":"UTC"});
+    let mut text = mail(
+        "Text",
+        "Text",
+        "Příliš žluťoučký kůň úpěl ďábelské ódy.\r\n\r\nČástka 1 234,50 Kč · 50 % · ✓ 📬\r\nDlouhý řádek pro ověření zalamování ve čtečce na úzké i široké obrazovce. Za posledním slovem musí zůstat viditelná tečka.\r\nTestovací příloha · PETR-TXT-41\r\nKONEC-TEXT",
+    );
+    text["message"]["attachments"] = json!([{
+        "@odata.type":"#microsoft.graph.fileAttachment",
+        "name":sample_name(tag),
+        "contentType":"text/plain",
+        "isInline":false,
+        "contentBytes":STANDARD.encode(SAMPLE_TEXT)
+    }]);
     [
-        mail(
-            "Text",
-            "Text",
-            "Příliš žluťoučký kůň úpěl ďábelské ódy.\r\n\r\nČástka 1 234,50 Kč · 50 % · ✓ 📬\r\nDlouhý řádek pro ověření zalamování ve čtečce na úzké i široké obrazovce. Za posledním slovem musí zůstat viditelná tečka.\r\nKONEC-TEXT",
-        ),
+        text,
         mail(
             "HTML",
             "HTML",
@@ -104,6 +119,34 @@ pub(crate) fn send(token: &str, expected: &str) -> Result<Report, GraphError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_text_mail_has_one_fixed_non_inline_attachment() {
+        let [text, html, event] =
+            examples("fixture@outlook.com", "20260101-100000-123", Utc::now());
+        let files = text["message"]["attachments"].as_array().unwrap();
+        assert_eq!(files.len(), 1);
+        let file = &files[0];
+        assert_eq!(file["@odata.type"], "#microsoft.graph.fileAttachment");
+        assert_eq!(file["name"], "Petr-Mail-20260101-100000-123.txt");
+        assert_eq!(file["contentType"], "text/plain");
+        assert_eq!(file["isInline"], false);
+        assert_eq!(
+            STANDARD
+                .decode(file["contentBytes"].as_str().unwrap())
+                .unwrap(),
+            SAMPLE_TEXT
+        );
+        assert_eq!(SAMPLE_TEXT.len(), 41);
+        assert!(
+            text["message"]["body"]["content"]
+                .as_str()
+                .unwrap()
+                .contains("PETR-TXT-41")
+        );
+        assert!(html["message"].get("attachments").is_none());
+        assert!(event.get("attachments").is_none());
+        assert_eq!(text["saveToSentItems"], true);
+    }
     #[test]
     fn only_self_and_no_calendar_guests() {
         let address = "fixture@outlook.com";

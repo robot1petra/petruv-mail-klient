@@ -299,6 +299,16 @@ pub(crate) fn sample(unicode: bool) -> Result<List, GraphError> {
 }
 pub(crate) fn mixed_sample() -> Result<List, GraphError> {
     let mut list = sample(false)?;
+    list.entries.push(project(Row {
+        id: "SampleTxt".into(),
+        kind: Some("#microsoft.graph.fileAttachment".into()),
+        media: Some("text/plain".into()),
+        name: super::delivery::sample_name("20260101-100000-123"),
+        size: super::delivery::SAMPLE_TEXT.len() as u64,
+        inline: false,
+        _bytes: (),
+        _item: (),
+    })?);
     let json = r##"{"value":[
         {"id":"C","@odata.type":"#microsoft.graph.fileAttachment","contentType":"image/png","name":"Navrh.pdf","size":2048,"isInline":false},
         {"id":"D","@odata.type":"#microsoft.graph.referenceAttachment","name":"Online.pdf","size":80,"isInline":false},
@@ -378,7 +388,14 @@ mod tests {
                 .iter()
                 .map(|e| e.declaration)
                 .collect::<Vec<_>>(),
-            [File, ConflictingMedia, Reference, OutlookItem, UnknownMedia]
+            [
+                File,
+                File,
+                ConflictingMedia,
+                Reference,
+                OutlookItem,
+                UnknownMedia
+            ]
         );
         let entry = list.entries.last_mut().unwrap();
         assert!(entry.oversized());

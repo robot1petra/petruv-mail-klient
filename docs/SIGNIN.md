@@ -4,6 +4,8 @@
 
 ## Samostatný test doručení
 
+Textová zpráva obsahuje jeden soubor `Petr-Mail-<identifikátor>.txt` (41 B). Klient jej vytvoří v paměti z pevného testovacího textu. Z počítače žádný soubor nečte. HTML zpráva a událost zůstávají bez přílohy.
+
 Režim přijímá výhradně primární adresu @outlook.com. Přihlašovací jméno odlišné od primární adresy pro odeslání nestačí. Z uložené pracovní adresy s jinou doménou se formulář nevyplní.
 
 Pouze pro vyhrazený testovací účet. Spusťte `petr-mail.exe --test-delivery`, zkontrolujte předvyplněnou adresu (bez uloženého účtu ji zadejte) a zvolte **Přihlásit a spustit test odeslání**. Po přihlášení se ověří adresa. Jediným příjemcem je ověřená adresa z profilu. Program odešle prostý text a HTML ukázku a vytvoří na zítřek od 10.15 do 10.35 místního času událost bez hostů a připomínky se stavem Volno. Testovací položky zůstanou v účtu.
