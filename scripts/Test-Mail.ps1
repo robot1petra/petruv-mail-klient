@@ -1440,6 +1440,54 @@ function Assert-NarrowReturn {
         throw 'Search, list identity or row position changed.'
     }
     Write-Host 'PASS  Back restores filtered list and row within two pixels at width 465.'
+
+    # Cross the single/split boundary with the reader open. Only resize
+    # this script's synthetic window. No mouse, keyboard or screen capture.
+    $script:stage = 'resizing the filtered demo reader'
+    if (!('PilotResize' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PilotResize {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(
+        IntPtr h, IntPtr after, int x, int y, int width, int height, uint flags);
+}
+'@
+    }
+    $handle = $app.MainWindowHandle
+    $box = New-Object PilotResize+Rect
+    if (![PilotResize]::GetWindowRect($handle,[ref]$box)) { throw 'No bounds.' }
+    $width = $box.Right - $box.Left
+    $height = $box.Bottom - $box.Top
+    Invoke-PilotButton $id
+    [void](Wait-PilotControl 'HtmlReady' -Absent 'Messages')
+    foreach ($w in @([int]($width * 1.65),$width)) {
+        $script:stage = "changing demo reader width to $w"
+        $app.Refresh()
+        if ($app.HasExited -or $app.MainWindowHandle -ne $handle -or
+            ![PilotResize]::SetWindowPos($handle,[IntPtr]::Zero,0,0,$w,$height,22)) { throw 'Resize failed.' }
+        Start-Sleep -Milliseconds 1100
+        if ($w -ne $width) {
+            [void](Wait-PilotControl 'Messages')
+            [void](Wait-PilotControl 'HtmlReady')
+        } else {
+            [void](Wait-PilotControl 'HtmlReady' -Absent 'Messages')
+        }
+    }
+    Return-ToTestList
+    $script:stage = 'checking filtered list identity after resize'
+    if (((Get-PilotElements 'Messages').GetRuntimeId() -join ',') -ne $identity) { throw 'Recreated list.' }
+    $script:stage = 'checking filtered row and query after resize'
+    $row = Get-PilotElements $id
+    if (!$row -or $row.Current.IsOffscreen -or !$row.Current.IsEnabled -or
+        [Math]::Abs($before-$row.Current.BoundingRectangle.Top) -gt 2 -or
+        (Get-PilotElements 'Search').GetCurrentPattern($value).Current.Value -cne 'studio') {
+        throw 'Search or row position changed.'
+    }
+    Write-Host 'PASS  Filtered row, query and list survive single/split/single reader resize.'
 }
 
 function Restart-OfflinePilot {

@@ -406,83 +406,79 @@ impl Component for Client {
         } else {
             vec![self.header(cx), self.commands(cx)]
         };
-        // In split view the list and search must stay mounted while the
-        // reader changes. Removing the search row shifts the entire grid.
-        if !self.calendar && layout.nav > 0. && a.read_only && self.width <= 840. {
-            rows.push(
-                Border::new()
-                    .grid_row(2)
-                    .margin(Thickness::xy(10., 4.))
-                    .content(self.search(cx))
-                    .into(),
-            );
+        // Keep a stable child slot for the search row even when search
+        // moves into the title bar or into the single-pane list.
+        let single = layout.nav == 0.;
+        let mut search = Border::new().grid_row(2);
+        if !self.calendar && !single && a.read_only && self.width <= 840. {
+            search = search
+                .margin(Thickness::xy(10., 4.))
+                .content(self.search(cx));
         }
+        rows.push(search.into());
         let work: View = if self.calendar {
             if let Some(account) = &self.connection.account {
                 self.read_calendar(cx, account)
             } else {
                 self.calendar_view(cx)
             }
-        } else if layout.nav == 0. {
-            // Keep the native virtualized list and its scroll anchor alive.
-            // Only the detail is disposable when navigating back.
-            let reading = a.selected.is_some();
-            // Clip horizontally so the virtualizer keeps the same viewport
-            // height, including the space occupied by the search field.
+        } else {
+            // Keep the list and its scroll anchor mounted across resizes.
+            // A zero-width column clips the inactive pane without changing
+            // the list's viewport height when a message opens.
+            let reading = single && a.selected.is_some();
+            let mut local_search = Border::new();
+            let mut folders = Border::new();
+            let mut frame = Border::new().grid_column(1);
+            let mut detail = Border::new().grid_column(2);
+            if single {
+                local_search = local_search
+                    .margin(Thickness::xy(10., 4.))
+                    .content(self.search(cx).is_enabled(!reading));
+            } else {
+                folders = folders.content(self.folders(cx, layout.nav));
+                frame = frame
+                    .margin(Thickness::new(0., 0., 8., 0.))
+                    .corner_radius(8.)
+                    .border_brush(ThemeBrush::CardStroke)
+                    .border_thickness(1.)
+                    .background(ThemeBrush::CardBackground);
+                detail = detail.background(ThemeBrush::CardBackground);
+            }
+            if !single || reading {
+                detail = detail.content(self.detail(cx, layout.reader));
+            }
             let mut list = Grid::new()
                 .width(layout.list)
                 .horizontal_alignment(HorizontalAlignment::Left)
                 .rows([G::Auto, G::STAR])
                 .children((
-                    Border::new()
-                        .margin(Thickness::xy(10., 4.))
-                        .content(self.search(cx).is_enabled(!reading)),
+                    local_search,
                     Border::new()
                         .grid_row(1)
                         .content(self.list(cx, layout.list)),
                 ));
-            let mut detail = Border::new().grid_column(1);
             if reading {
                 list = list.is_hit_test_visible(false).opacity(0.);
-                detail = detail.content(self.detail(cx, layout.reader));
             }
+            let columns = if reading {
+                [G::Pixel(0.), G::Pixel(0.), G::STAR]
+            } else if single {
+                [G::STAR, G::Pixel(0.), G::Pixel(0.)]
+            } else {
+                [G::Pixel(layout.list), G::Pixel(1.), G::STAR]
+            };
+            let panel = Grid::new().columns(columns).children((
+                list,
+                Border::new()
+                    .grid_column(1)
+                    .background(ThemeBrush::CardStroke),
+                detail,
+            ));
             Grid::new()
-                .columns(if reading {
-                    [G::Pixel(0.), G::STAR]
-                } else {
-                    [G::STAR, G::Pixel(0.)]
-                })
-                .children((list, detail))
+                .columns([G::Pixel(layout.nav), G::STAR])
+                .children((folders, frame.content(panel)))
                 .into()
-        } else {
-            let panel = Grid::new()
-                .columns([G::Pixel(layout.list), G::Pixel(1.), G::STAR])
-                .children((
-                    self.list(cx, layout.list),
-                    Border::new()
-                        .grid_column(1)
-                        .background(ThemeBrush::CardStroke),
-                    Border::new()
-                        .grid_column(2)
-                        .background(ThemeBrush::CardBackground)
-                        .content(self.detail(cx, layout.reader)),
-                ));
-            {
-                Grid::new()
-                    .columns([G::Pixel(layout.nav), G::STAR])
-                    .children((
-                        self.folders(cx, layout.nav),
-                        Border::new()
-                            .grid_column(1)
-                            .margin(Thickness::new(0., 0., 8., 0.))
-                            .corner_radius(8.)
-                            .border_brush(ThemeBrush::CardStroke)
-                            .border_thickness(1.)
-                            .background(ThemeBrush::CardBackground)
-                            .content(panel),
-                    ))
-                    .into()
-            }
         };
         rows.push(
             Grid::new()
