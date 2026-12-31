@@ -8,8 +8,10 @@ publish = false
 [dependencies]
 scraper = { version = "=0.24.0", default-features = false }
 chrono = "=0.4.42"
+idna = "=1.1.0"
 oauth2 = { version = "=5.0.0", default-features = false, features = ["reqwest-blocking", "timing-resistant-secret-traits"] }
 open = { version = "=5.3.2", features = ["shellexecute-on-windows"] }
+psl = "=2.1.284"
 reqwest = { version = "=0.12.28", default-features = false, features = ["blocking", "native-tls"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.145" }

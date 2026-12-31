@@ -72,3 +72,7 @@ Místní Test-Mail.ps1 otevře po zprávě HTML druhou zprávu se simulovaným v
 ### Živá kontrola rozložení newsletteru
 
 Volba `Test-Mail.ps1 -Live -ProcessId 1234 -CheckNewsletterRows` vyžaduje široké okno (1280 DIP) a referenční zprávu z 15. listopadu s oddílem o mobilní aplikaci. Skript prochází čtečku posuvníkem, zkontroluje 28 odstavců a pořadí identifikačních textů. Ze souřadnic řádků kontroluje vystředění úvodu a nadpisů (nejvýše 1 % šířky čtečky, minimální tolerance 5 px), levý okraj sekcí a zápatí (3 px), odsazení akcí, hierarchii písma a pozice obou nabídek. Po každé fázi vrátí posuvník do původní polohy. Do protokolu nevypisuje tělo zprávy. Měření nepokrývá barevnost, obrysy, podtržení ani celkovou vizuální podobnost.
+
+### B03 – zobrazení hostitelů
+
+Vzorek 9 obsahuje rozdílný popisek a cíl, zavádějící subdomény a mezinárodní název. Capture-Html.ps1 kontroluje v panelu za tělem oba zápisy mezinárodního jména a přes TextPattern měří, že example.org je tučnější než microsoft v předchozí části názvu. Testy html::domains pokrývají také veřejné a privátní přípony, IP adresy, odkaz v tabulce a skrytý odkaz. Seznam hostitelů zachovává pořadí prvního výskytu. Je společný pro celou zprávu. Přípony se vyhodnocují místně pomocí verze psl připnuté v Cargo.lock. Seznam vyžaduje průběžnou aktualizaci. Odkazy zůstávají neaktivní. Individuální přiřazení cílů ke konkrétním popiskům, úplná adresa a potvrzené otevření HTTPS zůstávají k doplnění.
