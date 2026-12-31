@@ -505,6 +505,18 @@ function Assert-ReferenceLayout([string[]] $Labels) {
     }
 }
 
+function Assert-SyntheticLinkWarning([bool] $Different) {
+    $warning = Get-PilotElements 'ReviewMismatch'
+    if (!$Different) {
+        if ($warning) { throw 'Unexpected mismatch for an ordinary caption.' }
+        return
+    }
+    $prefix = if ($Lang -eq 'cs') { 'Popisek ' } else { 'The label shows ' }
+    if (!$warning -or !$warning.Current.Name.StartsWith($prefix) -or
+        !$warning.Current.Name.EndsWith(' label.example')) { throw 'Missing label host mismatch.' }
+    Write-Host 'PASS  Review warns about a different label host.'
+}
+
 function Assert-BodyReview([string] $Label, [string] $ExpectedAddress = '') {
     $script:stage = 'checking a standalone link in the message body'
     $matchesByLabel = @(Get-PilotElements 'BodyReview' | Where-Object { $_.Current.Name.EndsWith(" $Label",[StringComparison]::Ordinal) })
@@ -518,6 +530,7 @@ function Assert-BodyReview([string] $Label, [string] $ExpectedAddress = '') {
         ($ExpectedAddress -and ($address -cne $ExpectedAddress -or (Get-PilotElements 'ConfirmLink')))) {
         throw 'Incorrect review for a standalone link.'
     }
+    if ($ExpectedAddress) { Assert-SyntheticLinkWarning ($Label -eq 'https://label.example') }
     Invoke-PilotButton 'CancelLink'
     [void](Wait-PilotControl 'HtmlParagraph' -Absent 'ReviewAddress')
 }
@@ -1147,6 +1160,7 @@ try {
                 Invoke-PilotButton "ReviewLink$n"
                 [void](Wait-PilotControl 'ReviewOffline')
                 $stage = 'checking isolated address review and cancellation'
+                Assert-SyntheticLinkWarning ($n -eq 1)
                 $address = (Get-PilotElements 'ReviewAddress').Current.Name
                 $caption = (Get-PilotElements 'ReviewLabel').Current.Name
                 $domain = (Get-PilotElements 'ReviewHost').Current.Name

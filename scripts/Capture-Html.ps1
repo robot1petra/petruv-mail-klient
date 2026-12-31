@@ -331,12 +331,16 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $contentId)
             $paragraphs = $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
             if ($Number -eq 9) {
-                foreach ($id in 'HtmlNotice','HtmlLinkTarget','HtmlLinkUnicode') {
+                foreach ($id in 'HtmlNotice','HtmlLinkTarget','HtmlLinkUnicode','LinkMismatch') {
                     $filter = [System.Windows.Automation.PropertyCondition]::new(
                         [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
                     foreach ($node in $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)) {
                         $item = $node.Current
                         if ($item.IsOffscreen -or !$item.BoundingRectangle.IntersectsWith($rect) -or $item.ProcessId -ne $app.Id) { continue }
+                        if ($id -eq 'LinkMismatch') {
+                            $prefix = if ($Case.language -eq 'cs') { 'Popisek ' } else { 'The label shows ' }
+                            if ($item.Name.StartsWith($prefix) -and $item.Name.EndsWith(' label.example')) { $Case.mismatch = $true }
+                        }
                         if ($id -eq 'HtmlLinkTarget' -and $item.Name.EndsWith('destination.example')) { $Case.target = $true }
                         if ($id -eq 'HtmlLinkTarget' -and $item.Name.EndsWith(' xn--bcher-kva.example')) { $Case.asciiHost = $true }
                         if ($id -eq 'HtmlLinkUnicode' -and $item.Name.EndsWith((' b' + [char]0xfc + 'cher.example'))) { $Case.unicodeHost = $true }
@@ -457,7 +461,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $next)
             $page++
         } while ($true)
-        if ($FullScroll -and $Number -eq 9 -and !($Case.target -and $Case.asciiHost -and $Case.unicodeHost -and $Case.domainWeights.Count -eq 2 -and $Case.form -and $Case.button)) {
+        if ($FullScroll -and $Number -eq 9 -and !($Case.target -and $Case.mismatch -and $Case.asciiHost -and $Case.unicodeHost -and $Case.domainWeights.Count -eq 2 -and $Case.form -and $Case.button)) {
             throw 'Missing link target or disabled control notices.'
         }
         if ($FullScroll -and $Number -eq 8) {
@@ -504,7 +508,7 @@ try {
             $case = [ordered]@{
                 language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}; footerXs = @{}; footerGap = $null; actionSteps = @{}
                 imageWarning = $false; imageOffsets = @(); findings = 0; attachmentVerified = $false
-                target = $false; asciiHost = $false; unicodeHost = $false; domainWeights = @(); form = $false; button = $false
+                target = $false; mismatch = $false; asciiHost = $false; unicodeHost = $false; domainWeights = @(); form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false
                 blank = $false; pages = @(); error = $null; observed = @(); missing = @()

@@ -708,6 +708,9 @@ pub(super) fn destinations(
         let count = host.reviews.len();
         let mut controls = Vec::<View>::new();
         for choice in host.reviews {
+            if let Some(warning) = label_warning(&choice, &host.ascii, lang, "LinkMismatch") {
+                controls.push(warning);
+            }
             let label = link_caption(&choice, lang);
             let name = format!(
                 "{} · {label}",
@@ -799,6 +802,31 @@ fn host_lines(
         );
     }
 }
+fn label_warning(
+    choice: &crate::html::Review,
+    target: &str,
+    lang: Language,
+    id: &'static str,
+) -> Option<View> {
+    let claimed = crate::html::domains::different_label_host(&choice.label, target)?;
+    let message = lang.pick(
+        "Popisek uvádí jiného hostitele",
+        "The label shows a different host",
+    );
+    Some(
+        Border::new()
+            .background(ThemeBrush::SystemCriticalBackground)
+            .padding(10.)
+            .corner_radius(6.)
+            .content(
+                text(format!("{message} · {claimed}"))
+                    .automation_id(id)
+                    .font_weight(FontWeight::SEMI_BOLD),
+            )
+            .into(),
+    )
+}
+
 fn link_caption(choice: &crate::html::Review, lang: Language) -> String {
     let label = choice
         .label
@@ -842,6 +870,9 @@ pub(super) fn review(
     ];
     let host = crate::html::domains::destination(&choice.address);
     host_lines(&mut items, l, &host, "ReviewHost");
+    if let Some(warning) = label_warning(choice, &host.ascii, l, "ReviewMismatch") {
+        items.push(warning);
+    }
     items.push(
         text(l.pick("Úplná adresa HTTPS", "Full HTTPS address"))
             .font_weight(FontWeight::SEMI_BOLD)

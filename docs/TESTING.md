@@ -38,7 +38,7 @@ Dvanáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovn�
 | 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. Rodinné emoji a perské slovo rozdělené formátováním bez varování. Přesně tři nálezy pro skrytý znak v adrese, změnu směru v ukázkovém názvu souboru a skryté značky Unicode. Navíc se samostatně kontroluje příloha ze syntetické odpovědi Graphu. Musí mít označený U+202E, příponu .exe, velikost 1536 B a současně varování před názvem i typem. Žádný soubor se nevytváří. |
 | 7 | Tmavá šablona | Čitelný kontrast se systémovými barvami a zalomení dlouhé adresy. Ověřit i po přepnutí motivu. |
 | 8 | Galerie na cestách | Oba tarify, roční i měsíční ceny, různě dlouhé popisy blokovaných obrázků a patička. Při šířce 465 DIP tarify pod sebou. |
-| 9 | Oznámení | Viditelný cíl odkazu i upozornění na neaktivní formulář a tlačítko. |
+| 9 | Oznámení | Viditelný cíl odkazu, upozornění na jiného hostitele v popisku i upozornění na neaktivní formulář a tlačítko. |
 | 10 | Okraj tabulky | Čítárna a hodnota 7 v poslední buňce. |
 | 11 | Rozměry | Obě pololetí a konec zprávy. |
 | 12 | Pouze obrázky | Viditelné upozornění na možný chybějící text a čtyři popisy obrázků bez načítání z webu. Ostatní vzorky nesmějí mít toto upozornění. |
@@ -79,7 +79,7 @@ Vzorek 9 obsahuje rozdílný popisek a cíl, zavádějící subdomény a meziná
 
 ### Kontrola odkazů ve zprávě
 
-Po ověření dat převodníku nese každý platný odkaz HTTPS samostatný viditelný popisek a adresu. Přehled pod tělem seskupuje položky podle hostitele. Nad třemi položkami je seznam rozbalovací. Kontrola ukáže normalizovanou adresu včetně cesty a parametrů. Stejná adresa se po dalším výslovném potvrzení předává výchozímu prohlížeči. Přepis Safe Links se nerozbaluje. Údaje z kontroly se nepřidávají do prostého textu ani citace.
+Po ověření dat převodníku nese každý platný odkaz HTTPS samostatný viditelný popisek a adresu. Přehled pod tělem seskupuje položky podle hostitele. Nad třemi položkami je seznam rozbalovací. Kontrola ukáže normalizovanou adresu včetně cesty a parametrů. Stejná adresa se po dalším výslovném potvrzení předává výchozímu prohlížeči. Přepis Safe Links se nerozbaluje. Pokud celý popisek představuje adresu HTTP nebo HTTPS, klient porovná normalizované hostitele včetně subdomén. Rozdíl ukáže v seznamu cílů i při kontrole před otevřením. Může vzniknout i u přepsané adresy Safe Links. Stejná doména sama o sobě nezaručuje bezpečnost. Test-Mail.ps1 zkouší obě cesty do kontroly odkazu, návrat i běžný popisek bez upozornění. Údaje z kontroly se nepřidávají do prostého textu ani citace.
 
 Test-Mail.ps1 v obou jazycích otevře a zruší dvě kontroly na místních datech. Ověří přesný popisek, doménu a adresu, nepřítomnost skrytého cíle i absenci potvrzovacího tlačítka. Simulace a ukázky nikdy nespouštějí prohlížeč. V živé schránce je k předání potřeba aktuální zpráva, stejná adresa, aktivní účet a jednorázové potvrzení. Do protokolů nevypisujte cílové adresy. Ověření předání výchozímu prohlížeči vyžaduje samostatný test s kontrolovaným cílem. Tato změna nepřidává akce pro pozvánky v kalendáři.
 
