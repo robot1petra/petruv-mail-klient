@@ -97,6 +97,12 @@ Tlačítko nad zprávou přepíná velikost zástupných ploch pro dané spušt�
 
 V připojené schránce spouští čtení obrázků až tlačítko nad tělem zprávy. Každý požadavek je vázán na účet, aktuální zprávu a generaci načtení. Po změně detailu se obrázky zahodí. Neúplný seznam příloh, duplicita Content-ID, chybějící shoda, nepodporovaný typ, změna metadat či selhání převodu zastaví celou dávku. Obsah se vyžaduje jen z pevného koncového bodu Microsoft Graph. HTML ani MIME neudávají cílovou adresu.
 
-Převod JPEG a PNG běží ve stejném omezeném procesu jako HTML s limitem 2 s a 128 MiB. Vstup má nejvýše 5 MiB. Povolený rozměr je nejvýše 16 384 na osu a 12 milionů pixelů celkem. Čtečka předává nejvýše deset různých identifikátorů a povolí 64 MiB pro dekódované snímky při čtyřech bajtech na pixel. Nejde o limit celkové paměti okna. Rodič znovu ověří délku, rozměry a počet kanálů, poté z pixelů vytvoří PNG bez původních metadat. Nepodporují se animované PNG.
+Převod JPEG a PNG běží ve stejném omezeném procesu jako HTML s limitem 2 s a 128 MiB. Vstup má nejvýše 5 MiB. Povolený rozměr je nejvýše 16 384 na osu a 12 milionů pixelů celkem. Čtečka předává nejvýše deset výskytů identifikátorů před odstraněním duplicit a povolí 64 MiB pro dekódované snímky při čtyřech bajtech na pixel. Nejde o limit celkové paměti okna. Rodič znovu ověří délku, rozměry a počet kanálů, poté z pixelů vytvoří PNG bez původních metadat. Nepodporují se animované PNG.
 
 Sonda --probe-reader kontroluje také izolovaný převod vygenerovaného PNG (kód chyby 33). Test-Mail.ps1 v obou jazycích ověřuje vyžádání, událost otevření obrázku, rozměry a zrušení volby po změně zprávy. Lokální režim nepoužívá Microsoft Graph. Pro integrační kontrolu je potřeba zpráva s jednoznačnou vloženou přílohou. Samostatně měřit síťový provoz podle T05.
+
+## Odkazy přímo v těle
+
+Samostatný odkaz s jedním cílem HTTPS a shodným popiskem může otevřít kontrolu cíle přímo z odstavce. Přiřazení probíhá před seskupením domén a přesunem do sloupců nabídky. Smíšené věty, citace, nadpisy a nejednotně formátované odkazy zůstávají textem. Panel pod zprávou nadále obsahuje přehled cílů. Popisky tlačítek lze kopírovat v poli pro výběr celé zprávy.
+
+Test-Mail.ps1 v obou jazycích vyvolá oba odkazy přímo z těla i ze seznamu, ověří úplné adresy a vrátí se zpět. Přepínač -CheckNewsletterRows kontroluje také tři akce ve zprávě OneDrive včetně obou sloupců. Test vždy zvolí návrat. Adresy se nevypisují.

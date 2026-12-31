@@ -323,6 +323,23 @@ function Assert-ReferenceLayout([string[]] $Labels) {
     }
 }
 
+function Assert-BodyReview([string] $Label, [string] $ExpectedAddress = '') {
+    $script:stage = 'checking a standalone link in the message body'
+    $matchesByLabel = @(Get-PilotElements 'BodyReview' | Where-Object { $_.Current.Name.EndsWith(" $Label",[StringComparison]::Ordinal) })
+    if ($matchesByLabel.Count -ne 1) { throw 'Standalone link missing or ambiguous.' }
+    $matchesByLabel[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void](Wait-PilotControl 'ReviewAddress')
+    $script:stage = 'checking body link review and cancellation'
+    $address = (Get-PilotElements 'ReviewAddress').Current.Name
+    if ((Get-PilotElements 'ReviewLabel').Current.Name -cne $Label -or
+        !$address.StartsWith('https://') -or !(Get-PilotElements 'ReviewHost') -or
+        ($ExpectedAddress -and ($address -cne $ExpectedAddress -or (Get-PilotElements 'ConfirmLink')))) {
+        throw 'Incorrect review for a standalone link.'
+    }
+    Invoke-PilotButton 'CancelLink'
+    [void](Wait-PilotControl 'HtmlParagraph' -Absent 'ReviewAddress')
+}
+
 function Assert-Newsletter {
     $script:stage = 'checking newsletter in native reader'
     $title = 'Welcome to your Microsoft OneDrive'
@@ -347,7 +364,14 @@ function Assert-Newsletter {
         $missing = @($expected | Where-Object { !$combined.Contains($_) })
         if ($missing.Count -eq 0 -and !$combined.Contains('https://')) {
             Assert-NewsletterTypography
-            if ($CheckNewsletterRows) { Assert-NewsletterRows; Assert-ReferenceLayout $expected }
+            if ($CheckNewsletterRows) {
+                Assert-NewsletterRows
+                Assert-ReferenceLayout $expected
+                foreach ($label in 'Go to your OneDrive','Get more space','Upgrade now') {
+                    Assert-BodyReview $label
+                }
+                Write-Host 'PASS  Three native newsletter actions reviewed and cancelled from the body.'
+            }
             Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
             return
         }
@@ -654,6 +678,10 @@ try {
             if (!$fileLabel.Current.Name.EndsWith('Program porady.pdf') -or !$fileSize.Current.Name.EndsWith(".pdf $([char]0x00b7) 184000 B") -or (Get-PilotElements 'AttachmentWarning')) { throw 'Bad attachment metadata.' }
             Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
             Assert-WhiteLinks -LocalSample
+            if (@(Get-PilotElements 'BodyReview').Count -ne 2) { throw 'Expected two standalone links.' }
+            Assert-BodyReview 'TEST-LINK' 'https://docs.example/help'
+            Assert-BodyReview 'https://label.example' 'https://target.example/check'
+            Write-Host 'PASS  Both standalone links reviewed and cancelled from the body.'
             foreach ($n in 0,1) {
                 Show-ReaderControl "ReviewLink$n"
                 Invoke-PilotButton "ReviewLink$n"
