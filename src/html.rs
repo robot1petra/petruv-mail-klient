@@ -7,7 +7,7 @@ use scraper::{ElementRef as Element, Html, Node};
 use serde::{Deserialize, Serialize};
 
 pub const PLAN_FIXTURE: usize = 7;
-pub const FIXTURES: [(&str, &str); 11] = [
+pub const FIXTURES: [(&str, &str); 12] = [
     (
         "Jarní ateliér",
         include_str!("../fixtures/html/01-newsletter.html"),
@@ -46,6 +46,10 @@ pub const FIXTURES: [(&str, &str); 11] = [
     ),
     ("Oddělení", include_str!("../fixtures/safety/edge.html")),
     ("Rok", include_str!("../fixtures/safety/size.html")),
+    (
+        "Plakáty na výstavu",
+        include_str!("../fixtures/html/12-images.html"),
+    ),
 ];
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Run {
@@ -87,6 +91,7 @@ pub enum Block {
     Link(String),
     Placeholder {
         label: String,
+        image: bool,
         logo: bool,
     },
     Rule,
@@ -325,13 +330,17 @@ impl Builder {
             italic: s.italic,
         });
     }
-    fn note(&mut self, label: &str, alt: &str, logo: bool) {
+    fn note(&mut self, label: &str, alt: &str, logo: Option<bool>) {
         let label = if alt.is_empty() {
             label.to_string()
         } else {
             format!("{label} · {alt}")
         };
-        self.push(Block::Placeholder { label, logo });
+        self.push(Block::Placeholder {
+            label,
+            image: logo.is_some(),
+            logo: logo.unwrap_or(false),
+        });
     }
     fn children(&mut self, el: Element<'_>, s: Style) {
         let mut number = el
@@ -374,14 +383,14 @@ impl Builder {
             return;
         }
         if hidden(el) || self.suppression.contains(&crate::inspection::key(el)) {
-            self.note(l.pick("Skrytý obsah", "Hidden content"), "", false);
+            self.note(l.pick("Skrytý obsah", "Hidden content"), "", None);
             return;
         }
         if s.depth >= 80 {
             self.note(
                 l.pick("Příliš hluboké vnoření", "Nesting limit reached"),
                 "",
-                false,
+                None,
             );
             return;
         }
@@ -519,7 +528,7 @@ impl Builder {
                 } else {
                     l.pick("Obrázek nelze bezpečně zobrazit", "Image unavailable")
                 };
-                self.note(label, &alt, logo);
+                self.note(label, &alt, Some(logo));
             }
             "a" => {
                 self.finish_joins();
@@ -538,7 +547,7 @@ impl Builder {
                         }
                         self.pending_links.push(target);
                     } else {
-                        self.note(l.pick("Odkaz zablokován", "Link blocked"), &alt, false);
+                        self.note(l.pick("Odkaz zablokován", "Link blocked"), &alt, None);
                     }
                 }
             }
@@ -575,7 +584,7 @@ impl Builder {
                 } else {
                     l.pick("Neaktivní pole", "Disabled field")
                 };
-                self.note(label, &alt, false);
+                self.note(label, &alt, None);
                 self.children(el, s);
             }
             "iframe" | "object" | "embed" | "svg" | "audio" | "video" | "canvas" | "math" => {
@@ -594,7 +603,7 @@ impl Builder {
                     "svg" => l.pick("Grafika SVG je neaktivní, protože může obsahovat skripty nebo vzdálené odkazy.", "SVG disabled because it may contain scripts or remote references."),
                     _ => l.pick("Vložený obsah je z bezpečnostních důvodů neaktivní.", "Embedded content disabled for safety.")
                 };
-                self.note(reason, &title, false);
+                self.note(reason, &title, None);
                 if tag == "svg" {
                     let omitted = self.suppression.clone();
                     for label in el.descendent_elements().filter(|e| {
@@ -726,7 +735,7 @@ pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
         b.note(
             l.pick("Zpráva je příliš velká", "Message too large"),
             "",
-            false,
+            None,
         );
     } else {
         let html = Html::parse_document(input);
@@ -809,7 +818,7 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                         }
                     }
                 }
-                Block::Placeholder { label, logo } => {
+                Block::Placeholder { label, logo, .. } => {
                     if label.len() > 2048 {
                         return false;
                     }
@@ -942,9 +951,14 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                     result.push(Block::Link(host))
                 }
             }
-            Block::Placeholder { label, logo: false } if label.starts_with(image) => {
+            Block::Placeholder {
+                label,
+                logo: false,
+                image: true,
+            } if label.starts_with(image) => {
                 if let Some(Block::Placeholder {
                     label: last,
+                    image: true,
                     logo: false,
                 }) = result.last_mut()
                     && last.starts_with(image)
@@ -956,7 +970,11 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                         last.push_str(alt)
                     }
                 } else {
-                    result.push(Block::Placeholder { label, logo: false });
+                    result.push(Block::Placeholder {
+                        label,
+                        logo: false,
+                        image: true,
+                    });
                 }
             }
             Block::Placeholder { ref label, .. }
@@ -1105,6 +1123,29 @@ pub fn citation(blocks: &[Block]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+/// Alternative image descriptions and link destinations are not body paragraphs.
+pub fn images_without_text(blocks: &[Block]) -> bool {
+    fn scan(blocks: &[Block], images: &mut bool) -> bool {
+        for block in blocks {
+            match block {
+                Block::Paragraph { runs, .. } if runs.iter().any(|r| !r.text.trim().is_empty()) => {
+                    return false;
+                }
+                Block::Placeholder { image: true, .. } => *images = true,
+                Block::Table { cells, .. }
+                    if !cells.iter().all(|cell| scan(&cell.content, images)) =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+    let mut images = false;
+    scan(blocks, &mut images) && images
+}
+
 pub fn plain(blocks: &[Block]) -> String {
     blocks
         .iter()
@@ -1154,6 +1195,7 @@ mod tests {
             ["https://label.example", "destination.example", "END-NOTICE"],
             ["Čítárna", "7", "END-EDGE"],
             ["Pololetí A", "Pololetí B", "END-SIZE"],
+            ["Jarní katalog", "Mapa areálu", "Návštěvní doba"],
         ];
         for (i, (start, _)) in FIXTURES.iter().enumerate() {
             for l in [Cs, En] {
@@ -1609,6 +1651,29 @@ mod tests {
             doc.iter().filter(|b| matches!(b, Block::Link(_))).count(),
             1
         );
+    }
+    #[test]
+    fn image_only_warning_uses_visible_paragraphs_not_hidden_text_or_alt() {
+        for lang in [Cs, En] {
+            let doc = document(11, lang);
+            assert!(images_without_text(&doc));
+            assert!(citation(&doc).is_empty());
+            for input in [
+                "<p hidden>secret</p><img src='cid:poster' alt='image'>",
+                "<table><tr><th><img src='https://cdn.example/a.png'></th></tr></table>",
+            ] {
+                let mut blocks = convert(input, lang);
+                assert!(validate(&mut blocks));
+                assert!(images_without_text(&blocks));
+            }
+            for input in [
+                "<form></form>",
+                "<img src='cid:poster'><p>Visible</p>",
+                "<table><tr><th>Title</th></tr></table><img src='cid:poster'>",
+            ] {
+                assert!(!images_without_text(&convert(input, lang)));
+            }
+        }
     }
     #[test]
     fn inspection_matrix_keeps_each_finding_out_of_quotes() {

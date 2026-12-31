@@ -510,6 +510,10 @@ impl Client {
             && (!read_only
                 || (self.connection.body_task.is_none() && self.connection.error.is_none()))
         {
+            if crate::html::images_without_text(blocks) {
+                pieces.push(Border::new().background(ThemeBrush::CardBackground).padding(12.).corner_radius(6.)
+                    .content(text(l.pick("Zpráva obsahuje obrázky bez běžného textu. Část sdělení může chybět.","This message contains images without body text. Some information may be missing.")).automation_id("ImageOnlyWarning")).into());
+            }
             for block in blocks.iter() {
                 if let crate::html::Block::Inspection {
                     entries,

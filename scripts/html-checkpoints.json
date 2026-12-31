@@ -9,5 +9,6 @@
   "8": ["Galerie na cestách","Otevřít galerii","Výběr snímků","Vybrat prostor","25 GB pro fotografie","390 Kč / rok","Vybrat Start","39 Kč měsíčně","2 TB pro fotografie","990 Kč / rok","Vybrat Studio","99 Kč měsíčně","Podmínky členství","Klub fotografie · Brno"],
   "9": ["Kontrola oznámení", "https://label.example", "END-NOTICE"],
   "10": ["Oddělení", "Počet", "Čítárna", "7", "END-EDGE"],
-  "11": ["Rok", "Pololetí A", "Pololetí B", "END-SIZE"]
+  "11": ["Rok", "Pololetí A", "Pololetí B", "END-SIZE"],
+  "12": ["Plakáty na výstavu", "Jarní katalog", "Mapa areálu", "Návštěvní doba"]
 }
