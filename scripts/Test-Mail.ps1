@@ -693,6 +693,13 @@ function Assert-FormattedSelection {
     Write-Host 'PASS  One native selection crosses two formatted paragraphs.'
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
         $env:GITHUB_REPOSITORY -ne 'robot1petra/petruv-mail-klient') { return }
+    $script:stage = 'clearing the programmatic selection before the mouse gesture'
+    $empty = $start.Clone()
+    $empty.MoveEndpointByRange($ep::End,$empty,$ep::Start)
+    $empty.Select()
+    Start-Sleep -Milliseconds 250
+    $initial = @($pattern.GetSelection())
+    if ($initial.Count -and $initial[0].GetText(-1).Length) { throw 'Existing selection remains.' }
     $script:stage = 'focusing the synthetic formatted selection'
     Add-Type -AssemblyName System.Windows.Forms
     # WinUI RichTextBlock has no keyboard focus provider. Use the actual
@@ -766,14 +773,15 @@ public static class PilotTextPointer {
     $selection = @($pattern.GetSelection())
     if ($selection.Count -ne 1 -or [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Wrong selection.' }
     $dragged = $selection[0].GetText(-1)
-    if (!$expected.Contains($dragged) -or $dragged -notmatch 'test\.[\r\n\u2029]+SECOND-PARAGRAPH .+ END-PASS') { throw 'Drag missed the paragraph boundary.' }
+    Write-Host "Selected characters from actual drag: $($dragged.Length) of $($expected.Length)."
+    if ($dragged.Length -ge $expected.Length -or !$expected.Contains($dragged) -or $dragged -notmatch 'test\.[\r\n\u2029]+SECOND-PARAGRAPH .+ END-PASS') { throw 'Drag missed the paragraph boundary.' }
     Write-Host 'PASS  Mouse drag crossed the native paragraph boundary.'
     $script:stage = 'sending Ctrl+C to the selected formatted body'
     $old = [PilotTextPointer]::GetClipboardSequenceNumber()
     $focus = $uia::FocusedElement
     if (!$focus -or $focus.Current.ProcessId -ne $app.Id -or
         [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Lost keyboard target.' }
-    Write-Host "Focused native paragraph: $($focus.Current.AutomationId -eq 'HtmlParagraph')"
+    Write-Host "Focused native paragraph: $($focus.Current.AutomationId -eq 'HtmlParagraph'), type $($focus.Current.ControlType.ProgrammaticName)."
     # Allow WinUI to process the modifier before delivering the letter.
     [PilotTextPointer]::keybd_event(0x11,0x1d,0,[UIntPtr]::Zero)
     try {
@@ -792,7 +800,11 @@ public static class PilotTextPointer {
     $changed = [PilotTextPointer]::GetClipboardSequenceNumber() -ne $old
     $unicode = [PilotTextPointer]::IsClipboardFormatAvailable(13)
     $script:stage = "checking native clipboard change $changed and Unicode $unicode"
-    if (!$changed -or !$unicode) { throw 'Missing formatted copy.' }
+    if (!$changed -or !$unicode) {
+        $current = @($pattern.GetSelection())
+        Write-Host "Selection after copy: $($current.Count) ranges. Text still focused: $($element.Current.HasKeyboardFocus)."
+        throw 'Missing formatted copy.'
+    }
     $data = [System.Windows.Forms.Clipboard]::GetDataObject()
     if (!$data -or !$data.GetDataPresent('UnicodeText',$false)) { throw 'Missing Unicode text.' }
     $script:stage = 'checking native clipboard formats'
