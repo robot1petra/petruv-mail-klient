@@ -408,12 +408,7 @@ impl Component for Client {
         };
         // In split view the list and search must stay mounted while the
         // reader changes. Removing the search row shifts the entire grid.
-        let show_search_row = if layout.nav == 0. {
-            a.selected.is_none()
-        } else {
-            a.read_only && self.width <= 840.
-        };
-        if !self.calendar && show_search_row {
+        if !self.calendar && layout.nav > 0. && a.read_only && self.width <= 840. {
             rows.push(
                 Border::new()
                     .grid_row(2)
@@ -421,9 +416,6 @@ impl Component for Client {
                     .content(self.search(cx))
                     .into(),
             );
-        } else if !self.calendar && layout.nav == 0. {
-            // Keep the following work grid at the same child index.
-            rows.push(Border::new().grid_row(2).into());
         }
         let work: View = if self.calendar {
             if let Some(account) = &self.connection.account {
@@ -435,14 +427,27 @@ impl Component for Client {
             // Keep the native virtualized list and its scroll anchor alive.
             // Only the detail is disposable when navigating back.
             let reading = a.selected.is_some();
-            let mut list = Border::new().content(self.list(cx, layout.list));
-            let mut detail = Border::new().grid_row(1);
+            // Clip horizontally so the virtualizer keeps the same viewport
+            // height, including the space occupied by the search field.
+            let mut list = Grid::new()
+                .width(layout.list)
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .rows([G::Auto, G::STAR])
+                .children((
+                    Border::new()
+                        .margin(Thickness::xy(10., 4.))
+                        .content(self.search(cx).is_enabled(!reading)),
+                    Border::new()
+                        .grid_row(1)
+                        .content(self.list(cx, layout.list)),
+                ));
+            let mut detail = Border::new().grid_column(1);
             if reading {
-                list = list.max_height(0.).is_hit_test_visible(false).opacity(0.);
+                list = list.is_hit_test_visible(false).opacity(0.);
                 detail = detail.content(self.detail(cx, layout.reader));
             }
             Grid::new()
-                .rows(if reading {
+                .columns(if reading {
                     [G::Pixel(0.), G::STAR]
                 } else {
                     [G::STAR, G::Pixel(0.)]
