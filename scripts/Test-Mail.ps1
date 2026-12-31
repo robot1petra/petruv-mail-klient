@@ -739,26 +739,47 @@ public static class PilotTextPointer {
     if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
         $uia::FromPoint($point).Current.ProcessId -ne $app.Id -or
         !$element.Current.BoundingRectangle.Contains($point)) { throw 'Lost foreground.' }
-    [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-    [PilotTextPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 200
-    $script:stage = 'checking selected text after clicking the formatted paragraph'
-    $start.Select()
-    Start-Sleep -Milliseconds 200
-    $selection = @($pattern.GetSelection())
-    if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected -or
-        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Wrong selection.' }
-    $script:stage = 'copying the native formatted selection'
+    # A range selected through UIA alone can be read but does not activate
+    # WinUI's pointer selection manager. Exercise the same drag a reader uses.
+    $script:stage = 'dragging across two lines of the synthetic message'
+    if ($rects.Count -lt 2) { throw 'Expected two visible lines.' }
+    $destX = [int]($rects[-1].Right-5)
+    $destY = [int]($rects[-1].Top+$rects[-1].Height/2)
+    $dest = [System.Windows.Point]::new($destX,$destY)
+    if (!$box.Contains($dest) -or !$view.Contains($dest) -or
+        $uia::FromPoint($dest).Current.ProcessId -ne $app.Id) { throw 'Wrong endpoint.' }
     [System.Windows.Forms.Clipboard]::Clear()
-    [System.Windows.Forms.SendKeys]::SendWait('^c')
+    [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    try {
+        Start-Sleep -Milliseconds 150
+        foreach ($step in 1..12) {
+            if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Lost foreground.' }
+            if (![PilotTextPointer]::SetCursorPos([int]($x+($destX-$x)*$step/12),[int]($y+($destY-$y)*$step/12))) { throw 'Drag failed.' }
+            Start-Sleep -Milliseconds 45
+        }
+    } finally { [PilotTextPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
     Start-Sleep -Milliseconds 350
-    $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+    $script:stage = 'verifying pointer selection through the second paragraph'
+    $selection = @($pattern.GetSelection())
+    if ($selection.Count -ne 1 -or [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Wrong selection.' }
+    $dragged = $selection[0].GetText(-1)
+    if (!$expected.Contains($dragged) -or $dragged -notmatch 'test\.[\r\n\u2029]+SECOND-PARAGRAPH .+ END-PASS') { throw 'Drag missed the paragraph boundary.' }
+    Write-Host 'PASS  Mouse drag crossed the native paragraph boundary.'
+    $script:stage = 'sending Ctrl+C to the selected formatted body'
+    [System.Windows.Forms.SendKeys]::SendWait('^c')
+    $script:stage = 'waiting for plain Unicode from Ctrl+C in the formatted body'
+    $data = $null
+    foreach ($attempt in 1..15) {
+        Start-Sleep -Milliseconds 150
+        $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+        if ($data -and $data.GetDataPresent('UnicodeText',$false)) {break}
+    }
     if (!$data -or !$data.GetDataPresent('UnicodeText',$false)) { throw 'Missing formatted copy.' }
     $script:stage = 'checking native clipboard formats'
     if ($data.GetFormats($false) -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich format.' }
     $script:stage = 'checking native clipboard content'
     $actual = [string]$data.GetData('UnicodeText',$false)
-    if (($actual -replace '[\r\n\u2029]+',' ') -cne ($expected -replace '[\r\n\u2029]+',' ')) { throw 'Selection mismatch.' }
+    if (($actual -replace '[\r\n\u2029]+',' ') -cne ($dragged -replace '[\r\n\u2029]+',' ')) { throw 'Selection mismatch.' }
     [System.Windows.Forms.Clipboard]::Clear()
     Write-Host 'PASS  Plain clipboard from selection in the formatted body.'
 }
