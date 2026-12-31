@@ -610,7 +610,7 @@ impl Recipient {
             .as_ref()
             .and_then(|a| a.address.as_deref())
             .unwrap_or_default();
-        display_text(value)
+        display_text(&crate::inspection::mark_identifier(value))
     }
 }
 
@@ -984,6 +984,14 @@ mod tests {
                 .verify(Identity::Primary("other@example.test", Some("123")))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn address_keeps_identifier_markers_even_for_ordinary_joined_text() {
+        let recipient: Recipient =
+            serde_json::from_value(json!({"emailAddress":{"address":"👩‍💻@example.test"}})).unwrap();
+        assert_eq!(recipient.address(), "👩[U+200D]💻@example.test");
+        assert_eq!(display_text("👩‍💻"), "👩‍💻");
     }
 
     #[test]

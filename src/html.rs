@@ -318,8 +318,10 @@ impl Builder {
                 let mut start = at;
                 let mut stop = at + 1;
                 let edge = |i: usize| {
-                    self.runs[i].text.starts_with(['\u{200c}', '\u{200d}'])
-                        || self.runs[i - 1].text.ends_with(['\u{200c}', '\u{200d}'])
+                    self.runs[i].text.starts_with(crate::inspection::join_edge)
+                        || self.runs[i - 1]
+                            .text
+                            .ends_with(crate::inspection::join_edge)
                 };
                 while start > self.boundary && edge(start) {
                     start -= 1
