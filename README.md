@@ -4,6 +4,16 @@ Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101
 
 [Spuštění a ověření na PC](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/WINDOWS-TEST.md) · [Přihlášení](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/SIGNIN.md) · [Testy čtečky](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/TESTING.md)
 
+## Jak klient chrání vaši poštu
+
+[![Přehrát video o bezpečném čtení e-mailů v aplikaci Pošta a kalendář](docs/media/mail-security-poster.png)](docs/media/mail-security-cs.mp4)
+
+**[▶ Přehrát video s českým komentářem](docs/media/mail-security-cs.mp4)** · 40 sekund · MP4 · 8,4 MB
+
+Podívejte se, jak klient zobrazí HTML bez webového prohlížeče, odhalí skrytý pokyn pro umělou inteligenci a ukáže skutečný cíl odkazu ještě před kliknutím.
+
+Ukázka používá testovací data. V tomto sestavení je hlášení phishingu Microsoftu simulované a detekce skrytého obsahu zatím nepokrývá všechny případy.
+
 ## Jednorázový test doručení
 
 Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sobě](docs/SIGNIN.md). Vyžaduje samostatný souhlas a po kliknutí na testovací tlačítko odešle dvě pevně dané zprávy a vytvoří jednu událost bez účastníků. Nepoužívá uložené přihlášení. Níže popsaná omezení platí pro běžný režim.
