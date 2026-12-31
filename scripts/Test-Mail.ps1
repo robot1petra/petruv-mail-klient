@@ -1199,14 +1199,19 @@ function Assert-ReadingStability([string] $Width) {
     [void](Wait-PilotControl 'PilotMessage1')
     Start-Sleep -Milliseconds 500
     $initial = Get-ListLayout
-    foreach ($i in 0,1,0) {
+    foreach ($i in 0,1) {
         Invoke-PilotButton "PilotMessage$i"
         [void](Wait-PilotControl 'PilotBodyLoading')
         Assert-ListLayout $initial "loading at width $Width"
         [void](Wait-PilotControl @('PilotBody','ReaderMode') -Absent 'PilotBodyLoading')
         Assert-ListLayout $initial "reading at width $Width"
     }
-    Write-Host "PASS  Stable list, first two rows, search and toolbar through three selections at width $Width."
+    Invoke-PilotButton 'PilotMessage0'
+    $returned = Wait-PilotControl @('PilotBodyLoading','HtmlParagraph')
+    if ($returned.Current.AutomationId -ne 'HtmlParagraph') { throw 'Returning to HTML started a second load.' }
+    [void](Wait-PilotControl 'PilotBody' -Absent 'PilotBodyLoading')
+    Assert-ListLayout $initial "return to HTML at width $Width"
+    Write-Host "PASS  Stable list, search and toolbar across three selections, HTML reused at width $Width."
 }
 
 function Restart-OfflinePilot {

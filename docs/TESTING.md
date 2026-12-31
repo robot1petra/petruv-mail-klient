@@ -140,3 +140,5 @@ V syntetické zprávě Test-Mail.ps1 porovná vybraný rozsah ve formátovaných
 ## Stabilita seznamu při přepínání zpráv
 
 V místním režimu Test-Mail.ps1 otevře ukázkovou schránku při šířkách 780 a 1280 DIP. Zvolí první zprávu, druhou a znovu první. Při načítání i po něm porovná identitu a hranice seznamu, obou řádků, vyhledávacího pole a tlačítek Pošta a Obnovit se stavem před první volbou. Bezpečné je změnit zvýraznění výběru a obsah čtečky. Ztráta vyhledávacího pole, nové vytvoření seznamu i posun řádku znamenají neúspěch testu. Kontrola pracuje s UI Automation a neměří jas ani změny jednotlivých snímků na monitoru.
+
+Při návratu k první zprávě test očekává přímo odstavec HTML. Pokud zachytí druhé načítání, selže. Čtečka znovu použije pouze zkontrolované HTML z aktuálního seznamu. Obnovení schránky seznam nahradí a vyžádá nový převod. Náhradní prostý text se načítá znovu. Obrázky se při změně výběru zahodí. Krátké bliknutí mezi dvěma odečty automatizace vyžaduje samostatnou vizuální kontrolu.

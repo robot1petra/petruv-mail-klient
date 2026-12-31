@@ -642,6 +642,12 @@ impl Session {
             a.item_mut(index).attachments = Some(value);
         }
     }
+    pub fn has_document(&self, index: usize) -> bool {
+        let a = self.active();
+        a.read_only
+            && a.selected == Some(index)
+            && a.items.get(index).is_some_and(|item| item.html.is_some())
+    }
     pub fn set_document(&mut self, index: usize, doc: Vec<crate::html::Block>) {
         let a = &mut self.accounts[self.current];
         if a.read_only && a.selected == Some(index) {
@@ -806,6 +812,28 @@ mod tests {
         assert!(item.mail.unread && item.html.is_none() && item.body.is_empty());
         session.set_body(3, "live".into());
         assert_eq!(session.active().items[3].body, "live");
+    }
+
+    #[test]
+    fn reuse_only_selected_inspected_html_until_refresh() {
+        let snapshot = demo::accounts().remove(0);
+        let mut s = Session::default();
+        s.replace_inbox(snapshot.clone(), Language::En);
+        s.dispatch(s.epoch, Open(0));
+        assert!(!s.has_document(0));
+        s.set_document(0, crate::html::document(0, Language::En));
+        assert!(s.has_document(0));
+        s.dispatch(s.epoch, Open(1));
+        s.set_body(1, "fallback".into());
+        assert!(!s.has_document(1));
+        assert!(!s.has_document(0));
+        s.dispatch(s.epoch, Open(0));
+        assert!(s.has_document(0));
+        assert_eq!(
+            s.refresh_loaded(snapshot, Folder::Inbox, Language::En),
+            Some(0)
+        );
+        assert!(!s.has_document(0));
     }
 
     #[test]
