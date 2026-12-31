@@ -1,5 +1,15 @@
 use super::*;
 
+#[derive(Clone, Default)]
+pub(super) struct RowRefs(
+    Rc<std::cell::RefCell<std::collections::HashMap<usize, ElementRef<Button>>>>,
+);
+impl RowRefs {
+    pub(super) fn button(&self, id: usize) -> ElementRef<Button> {
+        self.0.borrow_mut().entry(id).or_default().clone()
+    }
+}
+
 struct RowStyle {
     interactive: bool,
     read_only: bool,
@@ -10,9 +20,12 @@ struct RowStyle {
     addresses: bool,
     lang: Language,
     sender: LocalSender<Command>,
+    refs: RowRefs,
+    rows: Rc<Vec<usize>>,
+    revision: u64,
 }
 impl RowStyle {
-    fn render(&self, i: usize, item: &Item, group: Option<&str>) -> View {
+    fn render(&self, n: usize, i: usize, item: &Item, group: Option<&str>) -> View {
         let l = self.lang;
         let m = &item.mail;
         let from = if self.read_only
@@ -102,7 +115,46 @@ impl RowStyle {
                     .into(),
             );
         }
+        let up = n.checked_sub(1).map(|p| self.refs.button(self.rows[p]));
+        let down = self.rows.get(n + 1).map(|&id| self.refs.button(id));
+        let (sender, epoch, revision) = (self.sender.clone(), self.epoch, self.revision);
+        let (read_only, folder) = (self.read_only, item.folder);
+        let host =
+            Border::new().on_preview_key_down(RoutedCallback::new(move |key: KeyEventInfo| {
+                if key.modifiers != InputModifiers::NONE {
+                    return false;
+                }
+                match key.key {
+                    VirtualKey::UP | VirtualKey::DOWN => {
+                        let neighbor = if key.key == VirtualKey::UP {
+                            &up
+                        } else {
+                            &down
+                        };
+                        if let Some(button) = neighbor {
+                            // Let the parent ScrollViewer process the arrow as well.
+                            let _ = button.request_focus();
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                    VirtualKey::DELETE | VirtualKey::BACK => {
+                        if read_only || key.status.was_down {
+                            return true;
+                        }
+                        let target = match key.key {
+                            VirtualKey::DELETE if folder != Folder::Deleted => Folder::Deleted,
+                            VirtualKey::BACK if folder == Folder::Inbox => Folder::Archive,
+                            _ => return true,
+                        };
+                        sender.send(Command::RowMove(epoch, revision, i, target))
+                    }
+                    _ => false,
+                }
+            }));
         let open = Button::new()
+            .element_ref(&self.refs.button(i))
             .is_enabled(self.interactive)
             .automation_id(format!("PilotMessage{i}"))
             .style(ButtonStyle::Subtle)
@@ -128,7 +180,7 @@ impl RowStyle {
                     ])
                     .children(children),
             );
-        let mut actions: Vec<View> = vec![open.into()];
+        let mut actions: Vec<View> = vec![host.content(open).into()];
         if !self.read_only && matches!(item.folder, Folder::Inbox | Folder::Archive) {
             let label = l.pick("Nahlásit spam", "Report spam");
             actions.push(
@@ -171,7 +223,7 @@ impl RowStyle {
 }
 
 impl Client {
-    pub(super) fn list(&self, cx: &Ctx, width: f64) -> View {
+    pub(super) fn list(&self, cx: &mut Ctx, width: f64) -> View {
         let a = self.session.active();
         let interactive = self.width > 680. || a.selected.is_none();
         let l = self.lang;
@@ -238,7 +290,7 @@ impl Client {
                 "PreviousEmpty"
             } else if searching && a.items.is_empty() {
                 "SearchEmpty"
-            } else if a.items.is_empty() {
+            } else if a.query.trim().is_empty() && !a.unread && !searching {
                 "PilotEmpty"
             } else {
                 "NoMatches"
@@ -256,6 +308,9 @@ impl Client {
                 addresses: self.addresses,
                 lang: l,
                 sender: cx.sender(),
+                refs: self.row_refs.clone(),
+                rows: a.visible.clone(),
+                revision: self.session.revision,
             };
             let items = a.items.clone();
             let identities = items.clone();
@@ -276,7 +331,7 @@ impl Client {
                     };
                     let label = date(id);
                     let group = (n == 0 || date(rows[n - 1]) != label).then_some(label);
-                    style.render(id, &items[id], group)
+                    style.render(n, id, &items[id], group)
                 },
             );
             ScrollViewer::new()

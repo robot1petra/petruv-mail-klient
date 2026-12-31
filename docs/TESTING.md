@@ -1,5 +1,19 @@
 # Ověření na místních vzorech
 
+## Klávesnice v seznamu · issue #55
+
+V odemčené interaktivní relaci bez jiných běžících testů spusťte ve Windows PowerShellu 5.1 x64 `scripts\Test-ListKeys.ps1 -Exe .\dist\petr-mail.exe -Lang cs` a potom stejný příkaz s `-Lang en`. Skript otevře vlastní okno `--fixture 1` s umělými daty. Během měření nechte toto okno v popředí. Před každou klávesou kontroluje okno, PID a zaměřený prvek. Při ztrátě zaměření test zastaví. Skript se nepřipojuje k živému účtu a nezapisuje do schránky Windows.
+
+| Oblast | Kontrola |
+|---|---|
+| Doručená | Tab z řazení, první řádek, dvanáct kroků dolů a zpět přes okraj bez otevření zprávy. Dvě archivace přes Backspace a přesun přes Delete do koše, zaměření na následníkovi. |
+| Archiv | Tab, šipky, poslední řádek, Backspace beze změny. Delete posledního řádku vrátí zaměření na předchozí. Po přesunu poslední zbývající zprávy je složka prázdná. |
+| Odstraněná | Tab a šipky mezi třemi přesunutými řádky. Delete ani Backspace zprávy trvale nemažou. |
+| Hledání | V poli změnit XHTMLY na HTML pomocí Delete a Backspace. Ověřit šipky mezi prvními dvěma výsledky. |
+| Připojený účet | Pouze ruční kontrola čtení. Tab z řazení a šipkami na druhou zprávu a zpět. Zkontrolovat zaměření, stav přečtení, neotevřený detail a stejné položky po obnovení. Přesuny zkoušet výhradně v simulaci. |
+
+Jednotkové testy `focused_moves_preserve_identity_and_follow_display_order` a `shortcuts_skip_hidden_rows_and_ignore_stale_or_read_only_targets` v mailbox.rs kontrolují identitu zprávy, pořadí při filtrování, oddělení otevřené a zaměřené zprávy a odmítnutí změn při neaktuálním seznamu nebo v režimu čtení. Fyzické zaměření a viditelnost řádku ověřuje až test GUI.
+
 ## Přepínání zpráv a stabilita čtečky
 
 Ve Windows PowerShellu 5.1 x64 na odemčené ploše spusťte `scripts\Measure-Reading.ps1 -Exe .\dist\petr-mail.exe -OutputPath .\reading.json`. Vyberte nový název výstupu. Skript spouští vlastní okno 1280 DIP s místními HTML vzory 1 a 2. Během měření nehýbejte oknem ani ukazatelem nad klientem. Účet, schránku Windows ani záznam celé plochy nepoužívá. Okno po skončení zavře.

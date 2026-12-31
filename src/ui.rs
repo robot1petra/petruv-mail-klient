@@ -28,6 +28,8 @@ pub enum Command {
     SelectEvent(Option<String>),
     Account(usize),
     Mail(u64, Action),
+    RowMove(u64, u64, usize, Folder),
+    FocusRow(u64, u64, usize),
     Fold,
     Addresses,
     Initials,
@@ -56,6 +58,8 @@ pub struct Client {
     theme: WindowTheme,
     to: ElementRef<TextBox>,
     body: ElementRef<TextBox>,
+    row_refs: mail::RowRefs,
+    row_focus: Option<ComponentTask>,
 }
 
 fn hbox(gap: f64) -> StackPanel {
@@ -185,6 +189,8 @@ impl Component for Client {
             },
             to: ElementRef::new(),
             body: ElementRef::new(),
+            row_refs: Default::default(),
+            row_focus: None,
         }
     }
     fn update(&mut self, cmd: Command, cx: &ComponentContext<Self>) {
@@ -304,6 +310,32 @@ impl Component for Client {
             Command::Addresses => self.addresses = !self.addresses,
             Command::Initials => self.initials = !self.initials,
             Command::Theme(t) => self.theme = t,
+            Command::FocusRow(epoch, revision, id) => {
+                if self.session.epoch == epoch
+                    && self.session.revision == revision
+                    && !self.calendar
+                    && self.connection.account.is_none()
+                {
+                    self.row_focus = None;
+                    let _ = self.row_refs.button(id).request_focus();
+                }
+            }
+            Command::RowMove(epoch, revision, i, folder) => {
+                if self.calendar || self.connection.account.is_some() {
+                    return;
+                }
+                self.row_focus = self
+                    .session
+                    .move_focused(epoch, revision, i, folder)
+                    .map(|id| {
+                        // ItemsRepeater materializes replacement buttons after layout.
+                        let revision = self.session.revision;
+                        cx.spawn_background(move |_| {
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            Command::FocusRow(epoch, revision, id)
+                        })
+                    });
+            }
             Command::Mail(epoch, action) => {
                 if let Action::Folder(folder) = &action
                     && self.connection.account.is_some()
