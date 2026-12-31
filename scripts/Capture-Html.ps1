@@ -260,7 +260,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $filter = [System.Windows.Automation.PropertyCondition]::new(
                 [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'InspectionFinding')
             $findings = $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)
-            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA')
+            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA','RGB','PAPER','CLEAR')
             if ($findings.Count -ne $tokens.Count) { throw 'Missing inspection entries.' }
             $expectedPrefix = if ($Case.language -eq 'cs') { 'Upozorn' } else { 'Warning' }
             foreach ($token in $tokens) {

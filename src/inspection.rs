@@ -91,7 +91,10 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
                     | "overflow"
                     | "mso-hide"
             ) {
-                let value = if k == "clip-path" {
+                let value = if matches!(
+                    k.as_str(),
+                    "clip-path" | "color" | "background-color" | "background"
+                ) {
                     value.trim().to_ascii_lowercase()
                 } else {
                     value
@@ -124,11 +127,70 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
         }
     }
 }
-fn colour(s: &str) -> &str {
+// Compare opaque colours by their components, never by concatenating
+// whitespace-separated channels. Keep alpha separate from the RGB bytes.
+fn colour(s: &str) -> Option<([u8; 3], f64)> {
+    fn component(value: &str, scale: f64) -> Option<f64> {
+        let v = match value.trim().strip_suffix('%') {
+            Some(percent) => percent.parse::<f64>().ok()? / 100.,
+            None => value.trim().parse::<f64>().ok()? / scale,
+        };
+        v.is_finite().then(|| v.clamp(0., 1.))
+    }
+    let s = s.trim();
     match s {
-        "#fff" | "#ffffff" | "rgb(255,255,255)" | "rgba(255,255,255,1)" => "white",
-        "#000" | "#000000" | "rgb(0,0,0)" | "rgba(0,0,0,1)" => "black",
-        s => s,
+        "white" => return Some(([255; 3], 1.)),
+        "black" => return Some(([0; 3], 1.)),
+        "transparent" => return Some(([0; 3], 0.)),
+        _ => {}
+    }
+    if let Some(hex) = s.strip_prefix('#') {
+        if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut bytes = [255; 4];
+        let step = if hex.len() <= 4 { 1 } else { 2 };
+        for (byte, chunk) in bytes.iter_mut().zip(hex.as_bytes().chunks_exact(step)) {
+            let value = u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?;
+            *byte = if step == 1 { value * 17 } else { value };
+        }
+        let [r, g, b, a] = bytes;
+        return Some(([r, g, b], f64::from(a) / 255.));
+    }
+    let args = s
+        .strip_prefix("rgb(")
+        .or_else(|| s.strip_prefix("rgba("))?
+        .strip_suffix(')')?;
+    let (channels, alpha) = if args.contains(',') {
+        let mut values = args.split(',');
+        let channels = [values.next()?, values.next()?, values.next()?];
+        let alpha = values.next().unwrap_or("1");
+        if values.next().is_some() {
+            return None;
+        }
+        (channels, alpha)
+    } else {
+        let (rgb, alpha) = args.split_once('/').unwrap_or((args, "1"));
+        let mut values = rgb.split_whitespace();
+        let channels = [values.next()?, values.next()?, values.next()?];
+        if values.next().is_some() {
+            return None;
+        }
+        (channels, alpha)
+    };
+    let byte = |v| Some((component(v, 255.)? * 255.).round() as u8);
+    let [r, g, b] = channels;
+    Some(([byte(r)?, byte(g)?, byte(b)?], component(alpha, 1.)?))
+}
+fn same_colour(fg: &str, bg: &str) -> bool {
+    match (colour(fg), colour(bg)) {
+        (Some((ink, _)), Some((paper, 1.))) => ink == paper,
+        (None, None) => {
+            !fg.is_empty()
+                && fg == bg
+                && !matches!(fg, "inherit" | "initial" | "unset" | "currentcolor")
+        }
+        _ => false,
     }
 }
 // Percentage offsets that consume an entire axis leave no visible area.
@@ -163,16 +225,7 @@ fn clipped(value: &str) -> Option<bool> {
     })
 }
 fn transparent(fg: &str) -> bool {
-    if let Some(hex) = fg.strip_prefix('#') {
-        return hex.bytes().all(|b| b.is_ascii_hexdigit())
-            && ((hex.len() == 4 && hex.ends_with('0')) || (hex.len() == 8 && hex.ends_with("00")));
-    }
-    fg == "transparent"
-        || fg
-            .strip_prefix("rgba(")
-            .and_then(|s| s.strip_suffix(')'))
-            .and_then(|s| s.rsplit_once(','))
-            .is_some_and(|(_, a)| a.strip_suffix('%').unwrap_or(a).parse::<f64>() == Ok(0.))
+    matches!(colour(fg), Some((_, 0.)))
 }
 fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
     let v = |k: &str| p.get(k).map(String::as_str).unwrap_or_default();
@@ -198,8 +251,8 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
             .and_then(|v| v.parse::<f32>().ok())
             .is_some_and(|x| (0.0..=0.75).contains(&x))
         || zero(font);
-    let fg = colour(v("color"));
-    let bg = colour(v("background-color"));
+    let fg = v("color");
+    let bg = v("background-color");
     Some(if el.attr("hidden").is_some() {
         lang.pick("Prvek má nastavené skrytí", "Element marked as hidden")
     } else if v("display") == "none" {
@@ -215,7 +268,7 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
         lang.pick("Nulová neprůhlednost", "Zero opacity")
     } else if small {
         lang.pick("Písmo do 1 px", "Font size up to 1 px")
-    } else if !fg.is_empty() && fg == bg && fg != "inherit" {
+    } else if same_colour(fg, bg) {
         lang.pick("Barva textu splývá s pozadím", "Text matches background")
     } else if (v("overflow") == "hidden"
         && ["width", "height", "max-width", "max-height"]
@@ -345,14 +398,21 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         );
         cascade(&mut selected, &inline, 4);
         for (k, (_, value)) in selected {
-            if (k == "background-color" && value == "transparent")
+            if (k == "background-color" && transparent(&value))
                 || (matches!(k.as_str(), "color" | "background-color") && value == "inherit")
             {
                 continue;
             }
             props.insert(k, value);
         }
-        if props.get("clip-path").is_some_and(|v| clipped(v).is_none())
+        if ["color", "background-color"]
+            .iter()
+            .filter_map(|k| props.get(*k))
+            .any(|v| {
+                (v.starts_with("rgb(") || v.starts_with("rgba(") || v.starts_with('#'))
+                    && colour(v).is_none()
+            })
+            || props.get("clip-path").is_some_and(|v| clipped(v).is_none())
             || props
                 .values()
                 .any(|v| v.contains("var(") || v.contains("calc("))
@@ -516,6 +576,53 @@ mod tests {
             let citation = crate::html::citation(&doc);
             assert!(!citation.contains("PRIVATE") && !citation.contains("1234"));
             assert!(citation.contains("A | B") && citation.contains("12\n34"));
+        }
+    }
+    #[test]
+    fn compare_rgb_without_losing_channel_boundaries_or_alpha() {
+        for (ink, paper) in [
+            ("rgb(100% 100% 100%)", "#fff"),
+            ("#abcd", "rgba(170, 187, 204, 100%)"),
+            ("rgba(0 0 0 / 25%)", "black"),
+            ("#123456ff", "rgb(18,52,86)"),
+        ] {
+            assert!(same_colour(ink, paper));
+        }
+        for (ink, paper) in [
+            ("rgb(1 23 4)", "rgb(12 3 4)"),
+            ("#111", "#1118"),
+            ("white", "rgb(254 255 255)"),
+            ("rgba(0,0,0,.4)", "rgba(0,0,0,.4)"),
+        ] {
+            assert!(!same_colour(ink, paper));
+        }
+        for bad in [
+            "#abcé",
+            "rgb(1 2)",
+            "rgb(1,2,3,4,5)",
+            "rgb(1 2 NaN)",
+            "rgba(1 2 3 /)",
+        ] {
+            assert!(colour(bad).is_none());
+        }
+    }
+    #[test]
+    fn transparent_paper_preserves_ancestor_and_visible_text() {
+        for lang in [Language::Cs, Language::En] {
+            let input = "<div style='background:#fff'><p>First</p><p style='background:rgb(0 0 0 / 0%);color:rgb(255 255 255)'>PRIVATE</p><p style='color:rgba(15, 15, 15, 1)'>Last</p></div>";
+            let blocks = crate::html::convert(input, lang);
+            assert_eq!(crate::html::citation(&blocks), "First\nLast");
+            let r = inspect(&Html::parse_document(input), lang);
+            assert!(!r.incomplete);
+            assert_eq!(r.entries.len(), 1);
+            assert_eq!(r.entries[0].text, "PRIVATE");
+            assert_eq!(
+                r.entries[0].reason,
+                lang.pick("Barva textu splývá s pozadím", "Text matches background")
+            );
+            let invalid = "<p style='color:rgb(1 2)'>Unverified</p>";
+            assert!(inspect(&Html::parse_document(invalid), lang).incomplete);
+            assert!(crate::html::citation(&crate::html::convert(invalid, lang)).is_empty());
         }
     }
     #[test]
