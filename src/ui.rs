@@ -410,13 +410,20 @@ impl Component for Client {
         // moves into the title bar or into the single-pane list.
         let single = layout.nav == 0.;
         let mut search = Border::new().grid_row(2);
-        if !self.calendar && !single && a.read_only && self.width <= 840. {
+        if !self.calendar
+            && !single
+            && a.read_only
+            && self.width <= 840.
+            && self.connection.directories.is_empty()
+        {
             search = search
                 .margin(Thickness::xy(10., 4.))
                 .content(self.search(cx));
         }
         rows.push(search.into());
-        let work: View = if self.calendar {
+        let work: View = if let Some(page) = self.connection.directories.last() {
+            self.folder_page(cx, page)
+        } else if self.calendar {
             if let Some(account) = &self.connection.account {
                 self.read_calendar(cx, account)
             } else {
@@ -485,7 +492,17 @@ impl Component for Client {
                 .grid_row(3)
                 .keyed_children([keyed(
                     if a.read_only {
-                        format!("{}-{}", a.address, a.folder as usize)
+                        format!(
+                            "{}-{}-{}-{}",
+                            a.address,
+                            a.folder as usize,
+                            self.connection.directories.len(),
+                            if a.folder == Folder::Other {
+                                self.session.epoch
+                            } else {
+                                0
+                            }
+                        )
                     } else {
                         self.session.epoch.to_string()
                     },
@@ -928,6 +945,18 @@ impl Client {
                     .border_brush(ThemeBrush::Accent);
             }
             rows.push(row.into());
+        }
+        if a.read_only {
+            let label = l.pick("Všechny složky", "All folders");
+            rows.push(
+                tool(Symbol::Folder, label, labels)
+                    .automation_id("AllFolders")
+                    .min_height(38.)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .horizontal_content_alignment(HorizontalAlignment::Left)
+                    .on_click(self.browse(cx, connected::Browse::Root))
+                    .tooltip(label),
+            );
         }
         ScrollViewer::new()
             .content(

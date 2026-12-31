@@ -1,5 +1,11 @@
 # Ověření na místních vzorech
 
+## P01 · Všechny složky
+
+V připojené poště použijte **Všechny složky** pod šesti zkratkami. Při šířce pod 780 DIP je stejná volba v nabídce **Složky**. Seznam obsahuje viditelné složky vrácené Microsoft Graphem, včetně výchozích. Výběr názvu otevře zprávy. Tlačítko **Podsložky** otevře další úroveň. Dalších 50 složek se načte na vyžádání. Šipka vrátí předchozí stránku nebo úroveň, křížek zavře výběr. Hledání zůstává pro celý účet.
+
+V místním režimu Test-Mail.ps1 prochází ukázkovou složku Studio, vrátí se a otevře podsložku 2026. Ověří prázdný seznam, obnovení složky a návrat do Doručené. V režimu -Live s -DeliveryTag v širokém okně skript načte první stránku skutečných složek a otevře první složku podle jejího ID. Obnoví seznam a přejde do Doručené. Názvy složek ani jejich ID nevypisuje. Tato zkouška nic nepřesouvá a nezaručuje přítomnost vlastní podsložky ani druhé stránky v testované schránce.
+
 ## Místní běh CI na Windows 11 x64
 
 Nad důvěryhodnou místní kopií repozitáře spusťte v PowerShellu 7.2+

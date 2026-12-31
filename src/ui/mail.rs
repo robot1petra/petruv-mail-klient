@@ -181,7 +181,11 @@ impl Client {
             .as_ref()
             .is_some_and(|a| a.search.is_some());
         let heading = if a.query.trim().is_empty() && !searching {
-            a.folder.label(l)
+            self.connection
+                .account
+                .as_ref()
+                .and_then(|a| a.other.as_ref())
+                .map_or(a.folder.label(l), |f| f.display_name.as_str())
         } else {
             l.pick("Výsledky", "Results")
         };

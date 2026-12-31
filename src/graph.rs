@@ -4,6 +4,7 @@
 
 pub mod attachments;
 pub(crate) mod delivery;
+pub mod folders;
 #[cfg(any(test, windows))]
 pub(crate) mod images;
 
@@ -48,7 +49,7 @@ pub fn fetch_for(
     token: &str,
     expected: &str,
 ) -> Result<(Snapshot, Option<GraphError>), GraphError> {
-    fetch_folder(token, expected, Folder::Inbox, None).map(|p| (p.snapshot, p.issue))
+    fetch_folder(token, expected, "inbox", None).map(|p| (p.snapshot, p.issue))
 }
 
 pub(crate) struct FolderData {
@@ -59,7 +60,7 @@ pub(crate) struct FolderData {
 pub(crate) fn fetch_folder(
     token: &str,
     expected: &str,
-    folder: Folder,
+    folder: &str,
     search: Option<&str>,
 ) -> Result<FolderData, GraphError> {
     let client = client()?;
@@ -272,15 +273,20 @@ fn endpoint(segments: &[&str], select: &str) -> Result<Url, GraphError> {
     Ok(url)
 }
 
-fn folder_url(folder: Folder) -> Result<Url, GraphError> {
-    let key = match folder {
+pub(crate) fn folder_key(folder: Folder, other: Option<&str>) -> Result<&str, GraphError> {
+    Ok(match folder {
         Folder::Inbox => "inbox",
         Folder::Drafts => "drafts",
         Folder::Sent => "sentitems",
         Folder::Archive => "archive",
         Folder::Junk => "junkemail",
         Folder::Deleted => "deleteditems",
-    };
+        Folder::Other => other.ok_or(InvalidData)?,
+    })
+}
+
+fn folder_url(key: &str) -> Result<Url, GraphError> {
+    validate_id(key)?;
     let mut url = endpoint(
         &["mailFolders", key, "messages"],
         "id,subject,from,sender,replyTo,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments",
@@ -291,7 +297,7 @@ fn folder_url(folder: Folder) -> Result<Url, GraphError> {
     Ok(url)
 }
 
-fn list_url(folder: Folder, search: Option<&str>) -> Result<Url, GraphError> {
+fn list_url(folder: &str, search: Option<&str>) -> Result<Url, GraphError> {
     let Some(raw) = search else {
         return folder_url(folder);
     };
@@ -315,12 +321,16 @@ fn list_url(folder: Folder, search: Option<&str>) -> Result<Url, GraphError> {
 }
 fn continuation(
     link: Option<String>,
-    folder: Folder,
+    folder: &str,
     search: Option<&str>,
 ) -> Result<Option<Url>, GraphError> {
     let Some(raw) = link else { return Ok(None) };
     let base = list_url(folder, search)?;
-    checked_continuation(&base, &raw).map(Some)
+    let url = checked_continuation(&base, &raw)?;
+    if search.is_none() && url.path() != base.path() {
+        return Err(InvalidData);
+    }
+    Ok(Some(url))
 }
 
 fn checked_continuation(base: &Url, raw: &str) -> Result<Url, GraphError> {
@@ -342,7 +352,7 @@ fn checked_continuation(base: &Url, raw: &str) -> Result<Url, GraphError> {
 pub(crate) fn more_messages(
     token: &str,
     next: &Url,
-    folder: Folder,
+    folder: &str,
     search: Option<&str>,
 ) -> Result<(Vec<Message>, Option<Url>), GraphError> {
     let url = continuation(Some(next.to_string()), folder, search)?.ok_or(InvalidData)?;
@@ -782,24 +792,24 @@ mod tests {
 
     #[test]
     fn account_search_and_paging_stay_scoped() {
-        let url = list_url(Folder::Inbox, Some("škola & text")).unwrap();
+        let url = list_url("inbox", Some("škola & text")).unwrap();
         assert_eq!(url.path(), "/v1.0/me/messages");
         assert!(
             url.query_pairs()
                 .any(|(k, v)| k == "$search" && v == r#""škola & text""#)
         );
-        assert!(continuation(Some(url.to_string()), Folder::Inbox, Some("a")).is_ok());
+        assert!(continuation(Some(url.to_string()), "inbox", Some("a")).is_ok());
         for bad in [
             "https://example.test/v1.0/me/messages?next=1",
             "https://graph.microsoft.com/v1.0/users/other/messages?next=1",
             "http://graph.microsoft.com/v1.0/me/messages?skip=1",
         ] {
-            assert!(continuation(Some(bad.into()), Folder::Inbox, Some("a")).is_err());
+            assert!(continuation(Some(bad.into()), "inbox", Some("a")).is_err());
         }
     }
     #[test]
     fn inbox_is_metadata_only_and_message_ids_stay_in_one_segment() {
-        let url = folder_url(Folder::Inbox).unwrap();
+        let url = folder_url("inbox").unwrap();
         assert_eq!(url.path(), "/v1.0/me/mailFolders/inbox/messages");
         let query = url
             .query_pairs()
@@ -895,8 +905,8 @@ mod tests {
         assert_eq!(m.to_recipients, ["to@example.test"]);
         assert_eq!(m.cc_recipients, ["cc[U+200B]@example.test"]);
         for url in [
-            folder_url(Folder::Inbox).unwrap(),
-            list_url(Folder::Inbox, Some("find")).unwrap(),
+            folder_url("inbox").unwrap(),
+            list_url("inbox", Some("find")).unwrap(),
         ] {
             let fields = url.query_pairs().find(|(k, _)| k == "$select").unwrap().1;
             for name in ["toRecipients", "ccRecipients", "sender", "replyTo"] {
