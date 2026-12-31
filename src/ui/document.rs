@@ -106,13 +106,32 @@ pub(super) fn render(
                             Thickness::xy(0., 0.)
                         } else if outlined {
                             // 24 DIP line, 8 DIP padding on each side and a 1 DIP stroke.
-                            Thickness::new(0., 10., 0., 13.)
+                            if *centered {
+                                // Keep the main action next to its introductory copy.
+                                Thickness::new(0., 5., 0., 18.)
+                            } else {
+                                Thickness::new(0., 10., 0., 13.)
+                            }
                         } else {
                             Thickness::new(
                                 0.,
-                                if *heading { 16. } else { 3. },
+                                if *compact_heading {
+                                    3.
+                                } else if *heading {
+                                    16.
+                                } else if *centered && !*small && !*secondary {
+                                    2.
+                                } else {
+                                    3.
+                                },
                                 0.,
-                                if *heading { 8. } else { 5. },
+                                if *heading && *centered {
+                                    7.
+                                } else if *heading {
+                                    8.
+                                } else {
+                                    5.
+                                },
                             )
                         });
                     if *secondary {
@@ -216,6 +235,16 @@ pub(super) fn render(
                             if matches!(block, Block::Link(_)) {
                                 continue;
                             }
+                            // Shift the primary action toward the terms, keeping the
+                            // same total row height and a larger gap before the alternate.
+                            let primary = matches!(
+                                block,
+                                Block::Paragraph {
+                                    emphasis: true,
+                                    secondary: false,
+                                    ..
+                                }
+                            );
                             items.push(
                                 Border::new()
                                     .grid_column(cell.col as i32)
@@ -223,9 +252,17 @@ pub(super) fn render(
                                     .vertical_alignment(VerticalAlignment::Top)
                                     .padding(Thickness::new(
                                         7.,
-                                        if row == 0 { 7. } else { 5. },
+                                        if row == 0 {
+                                            7.
+                                        } else if primary {
+                                            2.
+                                        } else {
+                                            5.
+                                        },
                                         7.,
-                                        if row + 1 == cell.content.len() {
+                                        if primary {
+                                            8.
+                                        } else if row + 1 == cell.content.len() {
                                             7.
                                         } else {
                                             5.
