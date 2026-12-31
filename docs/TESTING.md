@@ -226,6 +226,8 @@ Tento režim vždy posouvá čtečku až na konec a kontroluje texty i geometrii
 
 Test-Mail.ps1 v místním režimu otevře ukázkovou schránku s 10 000 zprávami v okně širokém 465 DIP. Po návratu ze vzoru 4 vyhledá „studio“, posune seznam na 46 % a otevře druhý celý viditelný řádek. Při čtení nesmí být seznam viditelný ani otevřený řádek aktivní. Po návratu musí zůstat hledaný výraz, identita seznamu a poloha řádku s tolerancí dvou fyzických pixelů. Ovládací prvek Zpět se vybírá podle názvu i typu, protože stejný název má nápověda.
 
+Test znovu otevře stejný výsledek. Rozšíří vlastní ukázkové okno na 1,65násobek původní šířky a vyžádá si současnou viditelnost seznamu i těla zprávy. Poté obnoví původní rozměry, ověří samostatné zobrazení zprávy a použije Zpět. Pro hledaný výraz, identitu seznamu a pozici řádku platí stejné požadavky jako před změnou rozměrů. Živého okna se tato kontrola nedotkne.
+
 Zkouška neověřuje přesun po změně velikosti okna ani obnovu dat ze serveru. Pro ruční ověření vyzkoušejte klávesu Tab v detailu a ověřte, že se zaměření nepřesune do skrytého seznamu.
 
 ## Bezpečný popis události
