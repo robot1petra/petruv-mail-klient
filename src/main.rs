@@ -6,11 +6,7 @@ fn main() -> std::process::ExitCode {
 
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--convert-isolated"] {
-        return if petr_mail::isolated::worker() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
+        return ExitCode::from(petr_mail::isolated::worker());
     }
     if args == ["--probe-reader"] {
         std::process::exit(petr_mail::isolated::probe())

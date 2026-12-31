@@ -48,6 +48,35 @@ $testKey = $null
 $completed = $false
 $stage = 'initialization (64-bit Windows PowerShell 5.1, interactive desktop)'
 
+function Get-ReaderProbeFailure([int] $Code) {
+    if ($Code -eq 33) { return 'legacy PNG check (33)' }
+    if ($Code -in 30,31,32) { return "HTML fixture validation ($Code)" }
+    if ($Code -lt 10 -or $Code -gt 427) { return 'unexpected reader exit' }
+    $sample = @('HTML','PNG','JPEG','format mismatch','decoded byte limit')[[int][Math]::Floor($Code / 100)]
+    $reason = switch ($Code % 100) {
+        10 { 'input, pipes or job limits' }
+        11 { 'AppContainer profile' }
+        12 { 'process attribute list' }
+        13 { 'security capabilities' }
+        14 { 'inherited handles' }
+        15 { 'job assignment' }
+        16 { 'communication thread' }
+        17 { 'worker failure' }
+        18 { 'transfer or output format' }
+        19 { 'document validation' }
+        20 { 'worker launch' }
+        21 { 'two-second worker timeout' }
+        22 { 'wait or exit status unavailable' }
+        23 { 'decoder rejected sample' }
+        24 { 'unexpected worker exit' }
+        25 { 'frame validation or encoding' }
+        26 { 'unexpected dimensions or byte count' }
+        27 { 'invalid sample accepted' }
+        default { 'unknown stage' }
+    }
+    return "$sample check ($Code) - $reason"
+}
+
 function Find-PilotControl($Root, [string] $Id) {
     $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
@@ -1452,8 +1481,8 @@ try {
     } else {
         $stage = 'probing isolated reader'
         $probe = Start-Process -FilePath $file.FullName -ArgumentList '--probe-reader' -Wait -PassThru -WindowStyle Hidden
-        if ($probe.ExitCode -ne 0) { $stage = "isolated HTML conversion (stage or status $($probe.ExitCode))"; throw 'Reader unavailable.' }
-        else { Write-Host 'PASS  Isolated HTML conversion.' }
+        if ($probe.ExitCode -ne 0) { $stage = Get-ReaderProbeFailure $probe.ExitCode; throw 'Reader unavailable.' }
+        Write-Host 'PASS  Isolated reader probe.'
         $testKey = [guid]::NewGuid().ToString('N')
         $offlineArguments = @('--self-test', '--session-test', $testKey, '--lang', $Lang.ToLowerInvariant())
         $app = Start-CheckedPilot $offlineArguments
