@@ -161,6 +161,28 @@ mod tests {
         );
     }
     #[test]
+    fn reviewed_query_survives_both_https_checks_verbatim() {
+        for address in [
+            "https://example.org/?a=%OS%",
+            "https://example.org/?a=1&b=%20x",
+        ] {
+            let html = format!(
+                r#"<p><a href="{}">Details</a></p>"#,
+                address.replace('&', "&amp;")
+            );
+            let lang = super::super::Language::En;
+            let mut blocks = super::super::convert(&html, lang);
+            assert!(super::super::validate(&mut blocks));
+            let destinations = collect(&super::super::newsletter(blocks, lang));
+            assert_eq!(destinations.len(), 1);
+            assert_eq!(destinations[0].ascii, "example.org");
+            assert_eq!(destinations[0].reviews.len(), 1);
+            let reviewed = destinations[0].reviews[0].address.as_str();
+            assert_eq!(reviewed, address);
+            assert_eq!(https(reviewed).as_deref(), Some(address));
+        }
+    }
+    #[test]
     fn only_explicit_https_survives_and_safe_links_stay_wrapped() {
         for value in [
             "http://example.org",
