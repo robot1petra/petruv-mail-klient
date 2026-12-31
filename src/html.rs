@@ -367,7 +367,10 @@ impl Builder {
             value.push(c);
             self.space = false;
         }
-        if value.is_empty() || (!s.pre && value.trim().is_empty()) {
+        // A text node containing only a non-breaking space may be the
+        // separator between two formatted parts of an amount or a name.
+        let separator = !self.runs.is_empty() && value.contains(['\u{a0}', '\u{202f}']);
+        if value.is_empty() || (!s.pre && !separator && value.trim().is_empty()) {
             return;
         }
         if let Some(label) = &mut self.link_label
@@ -413,6 +416,7 @@ impl Builder {
             .attr("start")
             .and_then(|v| v.parse::<i32>().ok())
             .unwrap_or(1);
+        let mut blank_after = None;
         for child in el.children() {
             if let Node::Text(t) = child.value() {
                 let address = std::ptr::from_ref(t).addr();
@@ -438,7 +442,35 @@ impl Builder {
                     );
                     number = number.saturating_add(1);
                 }
+                let before = self.blocks.len();
                 self.element(node, s);
+                // Word exports a blank line as a paragraph with a non-breaking
+                // space, often followed by an empty o:p. Only preserve it
+                // between adjacent selectable paragraphs in this container.
+                if name(node) == "p"
+                    && before > 0
+                    && self.blocks.len() == before
+                    && !hidden(node)
+                    && !self.suppression.contains(&crate::inspection::key(node))
+                    && node.children().any(|n| {
+                        n.value().as_text().is_some_and(|t| {
+                            t.contains('\u{a0}')
+                                && t.trim().is_empty()
+                                && !self.suppression.contains(&std::ptr::from_ref(t).addr())
+                        })
+                    })
+                {
+                    blank_after = Some(before);
+                } else if blank_after.take() == Some(before)
+                    && name(node) == "p"
+                    && self.blocks.len() > before
+                    && reading_group(&self.blocks[before - 1..=before]) == 2
+                    && let Block::Paragraph { runs, .. } = &mut self.blocks[before - 1]
+                    && let Some(last) = runs.last_mut()
+                    && !last.text.ends_with('\n')
+                {
+                    last.text.push('\n');
+                }
             }
         }
     }
@@ -1298,7 +1330,6 @@ fn normalize_footer(tail: &mut [Block]) {
 
 /// Consecutive plain paragraphs can share a native selection, but an
 /// intervening warning, action, change of quote depth or table ends the run.
-#[cfg(any(test, windows))]
 pub(crate) fn reading_group(blocks: &[Block]) -> usize {
     fn level(b: &Block) -> Option<usize> {
         match b {
@@ -2045,6 +2076,31 @@ mod tests {
             ] {
                 assert!(!images_without_text(&convert(input, lang)));
             }
+        }
+    }
+    #[test]
+    fn word_spacing_preserves_visible_boundaries_only() {
+        for lang in [Cs, En] {
+            for (html, expected) in [
+                ("<p><b>2</b>&nbsp;<b>420,00</b> Kč</p>", "2\u{a0}420,00 Kč"),
+                ("<p>12<span>&#8239;</span><i>345</i></p>", "12\u{202f}345"),
+                (
+                    "<p>A</p><p>&nbsp;<o:p></o:p></p><p>&nbsp;</p><p>B</p>",
+                    "A\n\nB",
+                ),
+                ("<p>A</p><p hidden>&nbsp;</p><p>B</p>", "A\nB"),
+                ("<p>&nbsp;</p><p>A</p><p>&nbsp;</p>", "A"),
+                (
+                    "<p>A</p><p>&nbsp;</p><blockquote><p>B</p></blockquote>",
+                    "A\n> B",
+                ),
+                ("<p>A</p><p>&nbsp;</p><p hidden>PRIVATE</p><p>B</p>", "A\nB"),
+            ] {
+                let mut blocks = convert(html, lang);
+                assert!(validate(&mut blocks));
+                assert_eq!(citation(&blocks), expected);
+            }
+            assert!(citation(&document(2, lang)).contains("tisku.\n\nDěkuji\nJana"));
         }
     }
     #[test]

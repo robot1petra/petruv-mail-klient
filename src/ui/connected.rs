@@ -395,6 +395,12 @@ impl Client {
                         ))
                     })
                 });
+            // Reuse only inspected HTML in this mailbox snapshot. The new
+            // request number still invalidates replies for the previous row.
+            if self.session.has_document(index) {
+                self.connection.body_task = None;
+                return;
+            }
             self.connection.body_task = Some(cx.spawn_background(move |_| {
                 // Keep the in-flight state observable for the offline UI regression test.
                 if offline {

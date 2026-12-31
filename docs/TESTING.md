@@ -31,14 +31,14 @@ Dvanáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovn�
 | Číslo | Vzor | Co zkontrolovat ve snímcích |
 | --- | --- | --- |
 | 1 | Newsletter | Vnořené tabulky pro rozvržení se čtou po řádcích. Oba časy, názvy obrázků a odhlášení zůstávají. Ukázkové CID je nativní značka Lípa na vyžádání. |
-| 2 | Faktura | Sedm řádků, čtyři sloupce, společné nadpisy a částka 2 420,00 Kč. U úzké čtečky se posouvá vodorovně pouze tabulka. |
-| 3 | Vlákno z Wordu | Dvě úrovně citací, zvýraznění, adresa Evy a poslední podpis. Podtržení se zatím převádí na běžný text. |
+| 2 | Faktura | Sedm řádků, čtyři sloupce, společné nadpisy a částka 2 420,00 Kč. Nezlomitelná mezera musí zůstat i mezi dvěma samostatně zvýrazněnými částmi čísla. U úzké čtečky se posouvá vodorovně pouze tabulka. |
+| 3 | Vlákno z Wordu | Dvě úrovně citací, zvýraznění, adresa Evy a poslední podpis. Před poděkováním je jeden prázdný řádek z odstavce s nezlomitelnou mezerou. Ověřit i při výběru napříč odstavci. Podtržení se zatím převádí na běžný text. |
 | 4 | Pozvánka | Čas, místo, organizátorka, číslovaný seznam, Teams a ICS včetně cílů. Odkazy jsou neaktivní. |
 | 5 | Aktivní a skrytý obsah | Mezi START-CHECK a END-CHECK je 17 skrytých úseků. VISIBLE-INK a VISIBLE-LAYER musí zůstat čitelné v těle i v citaci, přestože okolní text splývá s pozadím nebo je průhledný. Zahrnují bílou zapsanou procenty RGB na bílém pozadí, shodnou barvu s pozadím rodiče přes průhlednou vrstvu a průhledné písmo s nulovým alfa kanálem. Ve čtečce nesmí být jejich značky. Panel po rozbalení musí obsahovat každou právě jednou s důvodem. Varování u obrázku, SVG, rámce, videa a formuláře. Text formuláře je neaktivní. Zobrazený text odkazu a cíl se liší. Žádné původní skripty, žádné načítání. |
 | 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. Rodinné emoji a perské slovo rozdělené formátováním bez varování. Přesně tři nálezy pro skrytý znak v adrese, změnu směru v ukázkovém názvu souboru a skryté značky Unicode. Navíc se samostatně kontroluje příloha ze syntetické odpovědi Graphu. Musí mít označený U+202E, příponu .exe, velikost 1536 B a současně varování před názvem i typem. Žádný soubor se nevytváří. |
 | 7 | Tmavá šablona | Čitelný kontrast se systémovými barvami a zalomení dlouhé adresy. Ověřit i po přepnutí motivu. |
 | 8 | Galerie na cestách | Oba tarify, roční i měsíční ceny, různě dlouhé popisy blokovaných obrázků a patička. Při šířce 465 DIP tarify pod sebou. |
-| 9 | Oznámení | Viditelný cíl odkazu i upozornění na neaktivní formulář a tlačítko. |
+| 9 | Oznámení | Viditelný cíl odkazu, upozornění na jiného hostitele v popisku i upozornění na neaktivní formulář a tlačítko. |
 | 10 | Okraj tabulky | Čítárna a hodnota 7 v poslední buňce. |
 | 11 | Rozměry | Obě pololetí a konec zprávy. |
 | 12 | Pouze obrázky | Viditelné upozornění na možný chybějící text a čtyři popisy obrázků bez načítání z webu. Ostatní vzorky nesmějí mít toto upozornění. |
@@ -71,6 +71,10 @@ Místní Test-Mail.ps1 otevře po zprávě HTML druhou zprávu se simulovaným v
 
 ### Živá kontrola rozložení newsletteru
 
+Pro samostatnou kontrolu přizpůsobení oknu použijte `Test-Mail.ps1 -Live -ProcessId 1234 -NewsletterFitOnly`. Ponechte přihlášený klient v doručené poště. Tento přepínač se nekombinuje s ostatními scénáři. V seznamu načítá řádky posouváním, ověří variantu referenční zprávy z 15. listopadu podle jejího obsahu a při záměně v jednookenním režimu se vrátí na seznam. Ve zprávě zkontroluje rozměry dostupné přes UI Automation a obnoví výchozí pozici posuvníku těla. Nepouští prohlížeč, nemění přihlášení ani neodesílá zprávy.
+
+Opakujte s volbou aplikace `--width` pro 360, 465, 780, 1024 a 1280 DIP. Kontroluje se všech 28 odstavců a 10 tlačítek ve vodorovných mezích čtečky, absence vodorovného posouvání celé zprávy, hierarchie písma a poloha nabídek. Při šířce samotné čtečky do 470 DIP musí být nabídky pod sebou, od 530 DIP vedle sebe. Mezi těmito hodnotami je dovoleno obojí. Měření obdélníků prvků nedokládá vykreslení každého znaku ani kontrast a nenahrazuje snímky T20.
+
 Volba `Test-Mail.ps1 -Live -ProcessId 1234 -CheckNewsletterRows` vyžaduje široké okno (1280 DIP) a referenční zprávu z 15. listopadu s oddílem o mobilní aplikaci. Skript prochází čtečku posuvníkem, zkontroluje 28 odstavců a pořadí identifikačních textů. Ze souřadnic řádků kontroluje vystředění úvodu a nadpisů (nejvýše 1 % šířky čtečky, minimální tolerance 5 px), levý okraj sekcí a zápatí (3 px), odsazení akcí, hierarchii písma a pozice obou nabídek. Po každé fázi vrátí posuvník do původní polohy. Do protokolu nevypisuje tělo zprávy. Měření nepokrývá barevnost, obrysy, podtržení ani celkovou vizuální podobnost.
 
 ### B03 – zobrazení hostitelů
@@ -79,7 +83,7 @@ Vzorek 9 obsahuje rozdílný popisek a cíl, zavádějící subdomény a meziná
 
 ### Kontrola odkazů ve zprávě
 
-Po ověření dat převodníku nese každý platný odkaz HTTPS samostatný viditelný popisek a adresu. Přehled pod tělem seskupuje položky podle hostitele. Nad třemi položkami je seznam rozbalovací. Kontrola ukáže normalizovanou adresu včetně cesty a parametrů. Stejná adresa se po dalším výslovném potvrzení předává výchozímu prohlížeči. Přepis Safe Links se nerozbaluje. Údaje z kontroly se nepřidávají do prostého textu ani citace.
+Po ověření dat převodníku nese každý platný odkaz HTTPS samostatný viditelný popisek a adresu. Přehled pod tělem seskupuje položky podle hostitele. Nad třemi položkami je seznam rozbalovací. Kontrola ukáže normalizovanou adresu včetně cesty a parametrů. Stejná adresa se po dalším výslovném potvrzení předává výchozímu prohlížeči. Přepis Safe Links se nerozbaluje. Pokud celý popisek představuje adresu HTTP nebo HTTPS, klient porovná normalizované hostitele včetně subdomén. Rozdíl ukáže v seznamu cílů i při kontrole před otevřením. Může vzniknout i u přepsané adresy Safe Links. Stejná doména sama o sobě nezaručuje bezpečnost. Test-Mail.ps1 zkouší obě cesty do kontroly odkazu, návrat i běžný popisek bez upozornění. Údaje z kontroly se nepřidávají do prostého textu ani citace.
 
 Test-Mail.ps1 v obou jazycích otevře a zruší dvě kontroly na místních datech. Ověří přesný popisek, doménu a adresu, nepřítomnost skrytého cíle i absenci potvrzovacího tlačítka. Simulace a ukázky nikdy nespouštějí prohlížeč. V živé schránce je k předání potřeba aktuální zpráva, stejná adresa, aktivní účet a jednorázové potvrzení. Do protokolů nevypisujte cílové adresy. Ověření předání výchozímu prohlížeči vyžaduje samostatný test s kontrolovaným cílem. Tato změna nepřidává akce pro pozvánky v kalendáři.
 
@@ -132,3 +136,9 @@ Místní zpráva zahrnuje český text s tučným úsekem a kurzívou, dvě cito
 Každý nález je samostatné pole jen pro čtení. Přístupný popisek obsahuje druh, pozici a důvod. Vlastní hodnota je pouze zobrazený text s viditelnými značkami. Tím lze kopírovat jediný nález bez nadpisu i bez jiných nálezů. Pole je součástí rozbalovacího panelu nad zprávou. Zobrazení HTML zůstává oddělené.
 
 V syntetické zprávě Test-Mail.ps1 porovná vybraný rozsah ve formátovaných odstavcích před otevřením panelu, během něj i po zavření. Na dočasném stroji GitHub Actions dále ověří Ctrl+C a místní nabídku u výběru myší, úplné i částečné kopírování jediného nálezu včetně značky [U+202E] a původní zkoušky výběru celé zprávy před prohlédnutím i po něm. Na uživatelském počítači ani při živém testu se obsah schránky Windows netestuje. Capture-Html.ps1 kontroluje jazyk popisku a hodnotu každého ze 17 polí ve vzorku se skrytými úseky.
+
+## Stabilita seznamu při přepínání zpráv
+
+V místním režimu Test-Mail.ps1 otevře ukázkovou schránku při šířkách 780 a 1280 DIP. Zvolí první zprávu, druhou a znovu první. Při načítání i po něm porovná identitu a hranice seznamu, obou řádků, vyhledávacího pole a tlačítek Pošta a Obnovit se stavem před první volbou. Bezpečné je změnit zvýraznění výběru a obsah čtečky. Ztráta vyhledávacího pole, nové vytvoření seznamu i posun řádku znamenají neúspěch testu. Kontrola pracuje s UI Automation a neměří jas ani změny jednotlivých snímků na monitoru.
+
+Při návratu k první zprávě test očekává přímo odstavec HTML. Pokud zachytí druhé načítání, selže. Čtečka znovu použije pouze zkontrolované HTML z aktuálního seznamu. Obnovení schránky seznam nahradí a vyžádá nový převod. Náhradní prostý text se načítá znovu. Obrázky se při změně výběru zahodí. Krátké bliknutí mezi dvěma odečty automatizace vyžaduje samostatnou vizuální kontrolu.

@@ -32,10 +32,12 @@ param(
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletterRows,
     [Parameter(ParameterSetName = 'Live')][switch] $MeasureNewsletter,
+    [Parameter(ParameterSetName = 'Live')][switch] $NewsletterFitOnly,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckWhiteLinks
 )
 
 Set-StrictMode -Version Latest
+if ($NewsletterFitOnly -and ($CheckNewsletter -or $CheckNewsletterRows -or $MeasureNewsletter -or $DeliveryTag -or $CheckAttachmentList -or $CheckWhiteLinks)) { throw 'Use -NewsletterFitOnly on its own with -Live and -ProcessId.' }
 if ($MeasureNewsletter) { $CheckNewsletterRows = $true }
 if ($CheckNewsletterRows) { $CheckNewsletter = $true }
 if ($CheckWhiteLinks -and !$DeliveryTag) { throw 'CheckWhiteLinks requires DeliveryTag.' }
@@ -505,6 +507,18 @@ function Assert-ReferenceLayout([string[]] $Labels) {
     }
 }
 
+function Assert-SyntheticLinkWarning([bool] $Different) {
+    $warning = Get-PilotElements 'ReviewMismatch'
+    if (!$Different) {
+        if ($warning) { throw 'Unexpected mismatch for an ordinary caption.' }
+        return
+    }
+    $prefix = if ($Lang -eq 'cs') { 'Popisek ' } else { 'The label shows ' }
+    if (!$warning -or !$warning.Current.Name.StartsWith($prefix) -or
+        !$warning.Current.Name.EndsWith(' label.example')) { throw 'Missing label host mismatch.' }
+    Write-Host 'PASS  Review warns about a different label host.'
+}
+
 function Assert-BodyReview([string] $Label, [string] $ExpectedAddress = '') {
     $script:stage = 'checking a standalone link in the message body'
     $matchesByLabel = @(Get-PilotElements 'BodyReview' | Where-Object { $_.Current.Name.EndsWith(" $Label",[StringComparison]::Ordinal) })
@@ -518,8 +532,85 @@ function Assert-BodyReview([string] $Label, [string] $ExpectedAddress = '') {
         ($ExpectedAddress -and ($address -cne $ExpectedAddress -or (Get-PilotElements 'ConfirmLink')))) {
         throw 'Incorrect review for a standalone link.'
     }
+    if ($ExpectedAddress) { Assert-SyntheticLinkWarning ($Label -eq 'https://label.example') }
     Invoke-PilotButton 'CancelLink'
     [void](Wait-PilotControl 'HtmlParagraph' -Absent 'ReviewAddress')
+}
+
+# The virtual list only creates rows near the viewport. A single-pane
+# reader also replaces the list, so never reuse a row after returning.
+function Find-ReferenceRow([string] $Title, [hashtable] $Visited) {
+    $list = Wait-PilotControl 'Messages'
+    $view = $list.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $filter = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+    $delta = [Math]::Max(1,[Math]::Floor($view.Current.VerticalViewSize * 0.6))
+    for ($offset=0; $offset -lt 100+$delta; $offset+=$delta) {
+        if ($view.Current.VerticallyScrollable) {
+            $view.SetScrollPercent(-1, [Math]::Min([double]100,[double]$offset))
+            Start-Sleep -Milliseconds 350
+        }
+        foreach ($row in $list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$filter)) {
+            $meta = $row.Current
+            if ($meta.ProcessId -eq $app.Id -and $meta.AutomationId -match '^PilotMessage[0-9]+$' -and
+                !$Visited.ContainsKey($meta.AutomationId) -and $meta.Name.Contains($Title) -and $meta.Name.Contains('15.11.')) {
+                $Visited[$meta.AutomationId] = $true
+                return $row
+            }
+        }
+        if (!$view.Current.VerticallyScrollable) { break }
+    }
+}
+
+function Assert-NewsletterFit {
+    $script:stage = 'checking responsive newsletter controls'
+    $body = Get-PilotElements 'HtmlBody'
+    $area = $body.Current.BoundingRectangle
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $saved = $scroll.Current.VerticalScrollPercent
+    $items = @(Get-PilotElements 'HtmlParagraph')
+    $buttons = @(Get-PilotElements 'BodyReview')
+    if ($items.Count -ne 28 -or $buttons.Count -ne 10 -or $scroll.Current.HorizontallyScrollable -or
+        $area.IsEmpty -or $area.Width -le 0 -or $area.Height -le 0) { throw 'Unexpected viewport.' }
+    $controls = $items + $buttons
+    $seen = @{}
+    $step = [Math]::Max(1,[Math]::Floor($scroll.Current.VerticalViewSize * 0.45))
+    try {
+        for ($pos=0; $pos -lt 100+$step; $pos+=$step) {
+            $scroll.SetScrollPercent(-1, [Math]::Min(100., [double]$pos))
+            Start-Sleep -Milliseconds 250
+            for ($i=0; $i -lt $controls.Count; $i++) {
+                $r = $controls[$i].Current.BoundingRectangle
+                if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -lt 10 -or
+                    $r.Top -le $area.Top -or $r.Bottom -ge $area.Bottom) { continue }
+                if ($r.Left -lt $area.Left-1 -or $r.Right -gt $area.Right+1) { throw 'Horizontal overflow.' }
+                if (!$seen.ContainsKey($i) -or $r.Height -gt $seen[$i].Height) { $seen[$i] = $r }
+            }
+        }
+        $script:stage = "checking $($seen.Count) of 38 newsletter controls in the viewport"
+        if ($seen.Count -ne $controls.Count) { throw 'Missing control.' }
+        $dx = $seen[21].Left - $seen[17].Left
+        if (!('PetrMailReferenceDpi' -as [type])) {
+            Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class PetrMailReferenceDpi { [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd); }'
+        }
+        $widthDip = $area.Width * 96 / [PetrMailReferenceDpi]::GetDpiForWindow($app.MainWindowHandle)
+        if ([Math]::Abs($dx) -le 3) {
+            $mode = 'stacked'
+            if ($widthDip -ge 530) { throw 'Wide reader lost its columns.' }
+            foreach ($i in 17..20) {
+                if ([Math]::Abs($seen[$i+4].Left - $seen[$i].Left) -gt 3) { throw 'Misaligned stacked plans.' }
+            }
+        } elseif ($dx -gt $area.Width * 0.30) {
+            $mode = 'columns'
+            if ($widthDip -le 470) { throw 'Narrow reader did not stack plans.' }
+            foreach ($i in 17..20) {
+                if ($seen[$i].Right -gt $seen[$i+4].Left) { throw 'Overlapping plans.' }
+            }
+        } else { throw 'Unexpected plan positions.' }
+        Write-Host "PASS  Reader $($area.Width) px, 28 paragraphs, 10 review buttons, plans $mode, no horizontal body scroll."
+    } finally {
+        if ($saved -ge 0) { $scroll.SetScrollPercent(-1,$saved) }
+    }
 }
 
 function Assert-Newsletter {
@@ -529,8 +620,14 @@ function Assert-Newsletter {
         'Download the OneDrive mobile app','Your files, available when you are',
         'Keep photos and files safe','Across your devices','Remember the moments',
         'Upgrade your storage','100 GB','1 TB','Get more space','Upgrade now','Privacy Statement')
+    $visited = @{}
     foreach ($n in 0..49) {
-        $control = Get-PilotElements "PilotMessage$n"
+        if ($NewsletterFitOnly) {
+            $control = Find-ReferenceRow $title $visited
+            if (!$control) { break }
+        } else {
+            $control = Get-PilotElements "PilotMessage$n"
+        }
         if ($null -eq $control -or !$control.Current.Name.Contains($title) -or !$control.Current.Name.Contains('15.11.')) { continue }
         $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $parts = @()
@@ -546,6 +643,7 @@ function Assert-Newsletter {
         $missing = @($expected | Where-Object { !$combined.Contains($_) })
         if ($missing.Count -eq 0 -and !$combined.Contains('https://')) {
             Assert-NewsletterTypography
+            if ($NewsletterFitOnly) { Assert-NewsletterFit }
             if ($CheckNewsletterRows) {
                 Assert-NewsletterRows
                 Assert-ReferenceLayout $expected
@@ -563,6 +661,20 @@ function Assert-Newsletter {
             }
             Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
             return
+        }
+        if ($NewsletterFitOnly -and !(Get-PilotElements 'PilotMessage0')) {
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+            $backName = 'Zp' + [char]0x11b + 't na seznam'
+            $back = $null
+            foreach ($name in $backName,'Back to list') {
+                $filter = [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::NameProperty,$name)
+                $back = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$filter)
+                if ($back) { break }
+            }
+            if (!$back -or $back.Current.ProcessId -ne $app.Id -or $back.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { throw 'Missing return control.' }
+            $back.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            [void](Wait-PilotControl 'Messages' -Absent 'HtmlReady')
         }
     }
     throw 'Newsletter incomplete or unavailable.'
@@ -1051,6 +1163,57 @@ function Start-CheckedPilot([string[]] $Arguments) {
     }
 }
 
+# Only stable UIA identity and geometry are compared. Message text and
+# runtime IDs are never written to the log.
+function Get-ListLayout {
+    $layout = @{}
+    foreach ($id in 'Messages','PilotMessage0','PilotMessage1','PilotMail','Search','PilotRefresh') {
+        $script:stage = "measuring stable control $id"
+        $element = Get-PilotElements $id
+        if (!$element) { throw 'Control missing.' }
+        $r = $element.Current.BoundingRectangle
+        if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { throw 'Control outside viewport.' }
+        $layout[$id] = @{ identity = ($element.GetRuntimeId() -join '.'); bounds = $r }
+    }
+    return $layout
+}
+
+function Assert-ListLayout($Initial, [string] $Phase) {
+    $current = Get-ListLayout
+    foreach ($id in $Initial.Keys) {
+        $script:stage = "checking $id during $Phase"
+        if ($current[$id].identity -ne $Initial[$id].identity) { throw 'Control recreated.' }
+        if (!$current[$id].bounds.Equals($Initial[$id].bounds)) { throw 'Control moved.' }
+    }
+}
+
+function Assert-ReadingStability([string] $Width) {
+    if ($Live -or !$owned) { throw 'Offline test required.' }
+    $script:stage = 'closing the previous offline test'
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+    $app.Dispose()
+    $script:app = $null
+    $script:app = Start-CheckedPilot @('--self-test','--width',$Width,'--lang',$Lang)
+    Assert-Startup 'PilotSignIn'
+    Invoke-PilotButton 'PilotSignIn'
+    [void](Wait-PilotControl 'PilotMessage1')
+    Start-Sleep -Milliseconds 500
+    $initial = Get-ListLayout
+    foreach ($i in 0,1) {
+        Invoke-PilotButton "PilotMessage$i"
+        [void](Wait-PilotControl 'PilotBodyLoading')
+        Assert-ListLayout $initial "loading at width $Width"
+        [void](Wait-PilotControl @('PilotBody','ReaderMode') -Absent 'PilotBodyLoading')
+        Assert-ListLayout $initial "reading at width $Width"
+    }
+    Invoke-PilotButton 'PilotMessage0'
+    $returned = Wait-PilotControl @('PilotBodyLoading','HtmlParagraph')
+    if ($returned.Current.AutomationId -ne 'HtmlParagraph') { throw 'Returning to HTML started a second load.' }
+    [void](Wait-PilotControl 'PilotBody' -Absent 'PilotBodyLoading')
+    Assert-ListLayout $initial "return to HTML at width $Width"
+    Write-Host "PASS  Stable list, search and toolbar across three selections, HTML reused at width $Width."
+}
+
 function Restart-OfflinePilot {
     if (!$owned -or $Live) { throw 'Not an offline process.' }
     $script:stage = 'closing the offline window normally'
@@ -1114,6 +1277,11 @@ try {
     }
     [void](Wait-PilotControl 'PilotRefresh')
     $mail = Wait-PilotControl $mailIds
+    if ($NewsletterFitOnly) {
+        Assert-Newsletter
+        $completed = $true
+        return
+    }
     if ($mail.Current.AutomationId -eq 'PilotEmpty') {
         Write-Host 'SKIP  Message body (empty inbox).'
     } else {
@@ -1147,6 +1315,7 @@ try {
                 Invoke-PilotButton "ReviewLink$n"
                 [void](Wait-PilotControl 'ReviewOffline')
                 $stage = 'checking isolated address review and cancellation'
+                Assert-SyntheticLinkWarning ($n -eq 1)
                 $address = (Get-PilotElements 'ReviewAddress').Current.Name
                 $caption = (Get-PilotElements 'ReviewLabel').Current.Name
                 $domain = (Get-PilotElements 'ReviewHost').Current.Name
@@ -1277,6 +1446,8 @@ try {
         Restart-OfflinePilot
         Assert-Startup 'PilotSignIn'
         Write-Host 'PASS  One-time sign-in did not persist.'
+        Assert-ReadingStability '780'
+        Assert-ReadingStability '1280'
         # Only the synthetic --fixture process exposes these in-memory draft actions.
         foreach ($actionId in @('DraftReply','ReplyAll','DraftForward')) {
             $stage = 'closing the previous offline test'

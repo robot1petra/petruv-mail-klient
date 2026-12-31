@@ -84,6 +84,26 @@ pub(crate) fn destination(value: &str) -> Destination {
     }
 }
 
+/// Only compare labels that are themselves explicit web addresses. Use the
+/// whole canonical host (including subdomains), never a suffix or a redirect
+/// parameter. The returned value is for display only.
+pub(crate) fn different_label_host(label: &str, target: &str) -> Option<String> {
+    let label = label.trim();
+    if label.len() > 8192 || label.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let (scheme, _) = label.split_once("://")?;
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")) {
+        return None;
+    }
+    let parsed = url::Url::parse(label).ok()?;
+    let host = parsed.host_str()?;
+    if !host.is_ascii() || host.trim_end_matches('.') == target.trim_end_matches('.') {
+        return None;
+    }
+    Some(host.to_owned())
+}
+
 pub(crate) fn collect(blocks: &[Block]) -> Vec<Destination> {
     fn walk(blocks: &[Block], seen: &mut HashMap<String, usize>, out: &mut Vec<Destination>) {
         for block in blocks {
@@ -113,6 +133,33 @@ pub(crate) fn collect(blocks: &[Block]) -> Vec<Destination> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compare_label_with_real_host_without_unwrapping_redirects() {
+        for label in [
+            "Read more",
+            "Visit https://other.example",
+            "https://",
+            "mailto:a@example.org",
+            "HTTPS://BÜCHER.example.:443/a",
+            "https://xn--bcher-kva.example/path",
+        ] {
+            assert_eq!(different_label_host(label, "xn--bcher-kva.example"), None);
+        }
+        for target in [
+            "portal.example.org.other.example",
+            "login.portal.example.org",
+            "eur01.safelinks.protection.outlook.com",
+        ] {
+            assert_eq!(
+                different_label_host("http://portal.example.org/info?x=3", target).as_deref(),
+                Some("portal.example.org")
+            );
+        }
+        assert_eq!(
+            different_label_host("https://bücher.example/a", "other.example").as_deref(),
+            Some("xn--bcher-kva.example")
+        );
+    }
     #[test]
     fn only_explicit_https_survives_and_safe_links_stay_wrapped() {
         for value in [
