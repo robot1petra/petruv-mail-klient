@@ -274,6 +274,13 @@ function Measure-NewsletterSpacing {
     # PDF font size, line count and first-line width, in reading order.
     $sizes = @(10,42,16,18,32,16,32,32,16,18,32,16,18,32,16,18,32,21,16,18,16,21,16,18,16,14,10,10)
     $wraps = @(1,1,2,1,1,1,1,1,2,1,1,1,1,1,2,1,2,1,3,1,1,1,3,1,1,2,1,1)
+    # Non-space characters on each line of the seven multi-line PDF paragraphs.
+    # Compare only lengths. Do not retain or print body text.
+    $lineLengths = @{
+        3=@(74,49); 9=@(72,20); 15=@(67,11); 17=@(33,6)
+        19=@(17,12,29); 23=@(20,12,29); 26=@(84,78)
+    }
+    $observedLengths = @{}
     $widths = @(67.24,416.27,587.06,168.72,502.28,400.98,459.12,364.66,581.19,104.27,536.29,453.45,133.83,512.53,570.39,175.94,576.43,216.78,131.41,127.08,169.82,191.25,154.61,110.63,172.32,598.88,78.55,273.68)
     # Action rectangles in print include the outline. UI Automation measures
     # the native control inside that one-DIP outline, so compare interior sizes.
@@ -315,6 +322,18 @@ function Measure-NewsletterSpacing {
                 $pattern = $item.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
                 $lines = @($pattern.DocumentRange.GetBoundingRectangles() | Where-Object Width -gt 0)
                 if (!$lines.Count) { continue }
+                if ($lineLengths.ContainsKey($n) -and !$observedLengths.ContainsKey($n) -and
+                    $lines.Count -eq $lineLengths[$n].Count) {
+                    $cursor = $pattern.DocumentRange.Clone()
+                    $endpoints = [System.Windows.Automation.Text.TextPatternRangeEndpoint]
+                    $lineUnit = [System.Windows.Automation.Text.TextUnit]::Line
+                    $observedLengths[$n] = @(foreach ($lineBox in $lines) {
+                        $cursor.MoveEndpointByRange($endpoints::End,$cursor,$endpoints::Start)
+                        [void]$cursor.MoveEndpointByUnit($endpoints::End,$lineUnit,1)
+                        ($cursor.GetText(-1) -replace '\s','').Normalize().Length
+                        $cursor.MoveEndpointByRange($endpoints::Start,$cursor,$endpoints::End)
+                    })
+                }
                 $tops[$n] = $lines[0].Top
                 if (!$styles.ContainsKey($n)) {
                     $range = $pattern.DocumentRange
@@ -369,6 +388,13 @@ function Measure-NewsletterSpacing {
         $script:stage = "checking font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP"
         if ($fontMatches -lt 25 -or $widthMatches -lt 25 -or $wrapMatches -ne 28 -or $maxDx -gt 10) { throw 'Geometry regression.' }
         Write-Host "PASS  Reference font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP."
+        foreach ($n in ($lineLengths.Keys | Sort-Object)) {
+            $script:stage = "checking line breaks within paragraph $n"
+            if (($observedLengths[$n] -join ',') -ne ($lineLengths[$n] -join ',')) {
+                throw 'Unexpected line lengths.'
+            }
+        }
+        Write-Host 'PASS  All 16 line lengths match the seven multi-line reference paragraphs.'
         $script:stage = 'checking native action sizes'
         foreach ($n in ($rectWidths.Keys | Sort-Object)) {
             if (!$buttonMetrics.ContainsKey($n)) { throw 'No full target available.' }

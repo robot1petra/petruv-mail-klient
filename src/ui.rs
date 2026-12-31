@@ -239,7 +239,9 @@ impl Component for Client {
                         .any(|d| d.reviews.contains(&current))
                     && let Some(url) = crate::html::domains::https(&current.address)
                     && url == current.address
-                    && open::that(url).is_err()
+                    // The pinned Windows backend uses ShellExecuteExW only
+                    // on the detached path. Never pass mail URLs to a shell.
+                    && open::that_detached(url).is_err()
                 {
                     self.review = Some((current, true));
                 }

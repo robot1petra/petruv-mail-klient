@@ -689,12 +689,18 @@ impl Client {
                 }
             }
             let framed = read_only || i == crate::html::PLAN_FIXTURE + 3;
+            // A 600 DIP newsletter column inside 18 DIP padding and a 1 DIP stroke.
+            let column_limit = if document::is_newsletter(blocks) {
+                600.
+            } else {
+                640.
+            };
             let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
             let content = document::render(
                 blocks,
                 l,
                 if framed {
-                    (available - 40.).clamp(100., 640.)
+                    (available - 40.).clamp(100., column_limit)
                 } else {
                     available
                 },
@@ -713,7 +719,7 @@ impl Client {
                 pieces.push(
                     Border::new()
                         .automation_id("FormattedDocument")
-                        .max_width(680.)
+                        .max_width(if column_limit == 600. { 638. } else { 680. })
                         .corner_radius(8.)
                         .padding(Thickness::xy(18., 18.))
                         .border_thickness(1.)

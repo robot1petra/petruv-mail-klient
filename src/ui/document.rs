@@ -55,6 +55,14 @@ fn icon_groups(blocks: &[Block]) -> Vec<bool> {
     grouped
 }
 
+pub(super) fn is_newsletter(blocks: &[Block]) -> bool {
+    blocks
+        .iter()
+        .filter(|b| matches!(b, Block::Paragraph { heading: true, .. }))
+        .nth(1)
+        .is_some()
+}
+
 pub(super) fn render(
     blocks: &[Block],
     lang: Language,
@@ -74,11 +82,7 @@ pub(super) fn render(
     let roomy = available >= 480.;
     // Use the same native typeface for plain copy and display text. A
     // RichTextBlock still owns mixed styles, quotes and multiline plan terms.
-    let newsletter = blocks
-        .iter()
-        .filter(|b| matches!(b, Block::Paragraph { heading: true, .. }))
-        .nth(1)
-        .is_some();
+    let newsletter = is_newsletter(blocks);
     let mut after_note = false;
     let mut previous_fine_print = false;
     let mut resume = 0;
@@ -195,6 +199,24 @@ pub(super) fn render(
                     16.
                 };
                 let outlined = *emphasis && !*secondary && !*small;
+                // Native Segoe UI has wider advances than the print reference.
+                // Tracking is in thousandths of an em. Keep controls, small
+                // print, compact cards and ordinary messages at system spacing.
+                let tracking = if !newsletter
+                    || available < 580.
+                    || outlined
+                    || *secondary
+                    || *small
+                    || *compact_heading
+                {
+                    0
+                } else if *footer_note {
+                    -9
+                } else if *heading || *large {
+                    -21
+                } else {
+                    -18
+                };
                 let uniform =
                     !runs.iter().any(|r| r.italic) && runs.iter().all(|r| r.bold == runs[0].bold);
                 let weight = if *heading || outlined || runs.first().is_some_and(|r| r.bold) {
@@ -229,6 +251,7 @@ pub(super) fn render(
                         .is_text_selection_enabled(true)
                         .font_weight(weight)
                         .font_size(size)
+                        .character_spacing(tracking)
                         .line_height(19.)
                         .margin(Thickness::new(0., if roomy { 32. } else { 12. }, 0., 0.))
                         .into()
@@ -314,6 +337,7 @@ pub(super) fn render(
                                 TextAlignment::Left
                             })
                             .font_size(size)
+                            .character_spacing(if control.is_some() { 0 } else { tracking })
                             .line_height(if outlined {
                                 24.
                             } else if fine_print {
@@ -373,6 +397,7 @@ pub(super) fn render(
                         .automation_id("HtmlParagraph")
                         .is_text_selection_enabled(true)
                         .font_size(size)
+                        .character_spacing(tracking)
                         .line_height(24.)
                         .into()
                 } else {
@@ -429,8 +454,16 @@ pub(super) fn render(
                     let mut items = Vec::<View>::new();
                     // Allow more leading space on desktop while preserving a
                     // minimum content width before the cards switch to stacking.
-                    let inset = (available / 2. - 270.).clamp(7., 24.);
+                    let leading = (available / 2. - 280.).clamp(7., 20.);
+                    let gutter = (available / 2. - 270.).clamp(7., 30.);
                     for cell in [left, right] {
+                        // Balance the extra gutter on the inner edges so both
+                        // plans have the same room for labels and buttons.
+                        let (inset, end) = if cell.col == 0 {
+                            (leading, 7. + gutter - leading)
+                        } else {
+                            (gutter, 7.)
+                        };
                         for (row, block) in cell.content.iter().enumerate() {
                             if matches!(block, Block::Link(_)) {
                                 continue;
@@ -459,7 +492,7 @@ pub(super) fn render(
                                         } else {
                                             5.
                                         },
-                                        7.,
+                                        end,
                                         if primary {
                                             8.
                                         } else if row + 1 == cell.content.len() {
@@ -471,7 +504,7 @@ pub(super) fn render(
                                     .content(render(
                                         std::slice::from_ref(block),
                                         lang,
-                                        available / 2. - inset - 9.,
+                                        available / 2. - inset - end - 2.,
                                         logo,
                                         true,
                                         reveal.clone(),
