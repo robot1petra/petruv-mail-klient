@@ -289,6 +289,22 @@ function Assert-ReferenceLayout([string[]] $Labels) {
                 if ($delta -gt 3) { throw 'Unexpected indentation.' }
             }
         }
+        $script:stage = 'checking visible fine print at the bottom of the newsletter'
+        if ($saved -ge 0) {
+            $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,100)
+            Start-Sleep -Milliseconds 500
+        }
+        $items = @(Get-PilotElements 'HtmlParagraph')
+        $privacy = $items[26].Current.BoundingRectangle
+        $address = $items[27].Current.BoundingRectangle
+        if ($items[26].Current.IsOffscreen -or $items[27].Current.IsOffscreen -or
+            $privacy.IsEmpty -or $address.IsEmpty -or $privacy.Top -lt $rect.Top -or $address.Bottom -gt $rect.Bottom) {
+            throw 'Both lines must be fully visible.'
+        }
+        $gap = $address.Top - $privacy.Bottom
+        $script:stage = "checking fine print gap of $gap px"
+        if ($gap -lt -1 -or $gap -gt [Math]::Max(3,$privacy.Height / 6)) { throw 'Unexpected space between footer lines.' }
+        Write-Host "PASS  Fine print gap $gap px, both lines visible."
         $script:stage = 'comparing feature actions'
         $inset = $seen[10].starts[0]-$origin
         foreach ($n in 10,13,16) {

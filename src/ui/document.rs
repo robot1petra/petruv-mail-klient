@@ -11,6 +11,10 @@ pub(super) fn render(
     let mut result = Vec::new();
     let hidden = lang.pick("Skrytý obsah", "Hidden content");
     let mut previous_hidden = false;
+    // The converter identifies a legal note followed by two short lines.
+    // Group just those two lines. Never move a warning across either one.
+    let mut after_note = false;
+    let mut previous_fine_print = false;
     for b in blocks {
         // Collapse adjacent placeholders in the layout only. The details
         // panel keeps a separate entry and position for every finding.
@@ -19,6 +23,15 @@ pub(super) fn render(
             continue;
         }
         previous_hidden = is_hidden;
+        let fine_print = after_note
+            && matches!(
+                b,
+                Block::Paragraph {
+                    small: true,
+                    quote: 0,
+                    ..
+                }
+            );
         let v: View = match b {
             Block::Inspection { .. } => continue,
             Block::Paragraph {
@@ -43,7 +56,7 @@ pub(super) fn render(
                 } else if *small {
                     13.
                 } else if *footer_note {
-                    14.
+                    13.5
                 } else if *secondary {
                     16.
                 } else if *emphasis {
@@ -73,14 +86,35 @@ pub(super) fn render(
                     .text_wrapping(TextWrapping::Wrap)
                     .font_size(size)
                     .is_text_selection_enabled(true);
-                if *quote == 0 && (*centered || outlined || *secondary || *heading || *small) {
+                if *footer_note && uniform && *quote == 0 {
+                    text(accessible)
+                        .automation_id("HtmlParagraph")
+                        .is_text_selection_enabled(true)
+                        .font_weight(weight)
+                        .font_size(size)
+                        .line_height(19.)
+                        .into()
+                } else if *quote == 0 && (*centered || outlined || *secondary || *heading || *small)
+                {
                     let mut box_view = Border::new()
                         .horizontal_alignment(if *centered {
                             HorizontalAlignment::Center
                         } else {
                             HorizontalAlignment::Left
                         })
-                        .margin(Thickness::new(0., if *heading { 16. } else { 3. }, 0., 5.));
+                        .margin(if fine_print {
+                            Thickness::xy(0., 0.)
+                        } else if outlined {
+                            // 24 DIP line, 8 DIP padding on each side and a 1 DIP stroke.
+                            Thickness::new(0., 10., 0., 13.)
+                        } else {
+                            Thickness::new(
+                                0.,
+                                if *heading { 16. } else { 3. },
+                                0.,
+                                if *heading { 8. } else { 5. },
+                            )
+                        });
                     if *secondary {
                         box_view = box_view
                             .border_brush(ThemeBrush::Accent)
@@ -90,7 +124,7 @@ pub(super) fn render(
                             .border_brush(ThemeBrush::Accent)
                             .border_thickness(1.)
                             .corner_radius(4.)
-                            .padding(Thickness::xy(20., 9.));
+                            .padding(Thickness::xy(20., 8.));
                     }
                     if uniform {
                         let label = text(accessible)
@@ -102,7 +136,13 @@ pub(super) fn render(
                                 TextAlignment::Left
                             })
                             .font_size(size)
-                            .line_height((size * 1.35).max(if *small { 18. } else { 24. }))
+                            .line_height(if outlined {
+                                24.
+                            } else if fine_print {
+                                18.
+                            } else {
+                                (size * 1.35).max(if *small { 18. } else { 24. })
+                            })
                             .font_weight(weight);
                         box_view
                             .content(if outlined || *secondary {
@@ -284,6 +324,14 @@ pub(super) fn render(
                         .text(format!("{} · {label}", lang.pick("Zobrazit", "Show"))),
                 )
                 .into(),
+            Block::Placeholder { label, .. } if is_hidden && after_note => Border::new()
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .border_brush(ThemeBrush::CardStroke)
+                .border_thickness(1.)
+                .corner_radius(4.)
+                .padding(Thickness::xy(6., 2.))
+                .content(text(label).automation_id("HtmlNotice").font_size(13.))
+                .into(),
             Block::Placeholder { label, .. } => Border::new()
                 .background(ThemeBrush::CardBackground)
                 .border_thickness(1.)
@@ -297,7 +345,31 @@ pub(super) fn render(
                 .background(ThemeBrush::CardStroke)
                 .into(),
         };
-        result.push(v)
+        if fine_print
+            && previous_fine_print
+            && let Some(first) = result.pop()
+        {
+            result.push(
+                StackPanel::new()
+                    .spacing(0.)
+                    .children(vec![first, v])
+                    .into(),
+            );
+            after_note = false;
+            previous_fine_print = false;
+        } else {
+            if matches!(
+                b,
+                Block::Paragraph {
+                    footer_note: true,
+                    ..
+                }
+            ) {
+                after_note = true;
+            }
+            previous_fine_print = fine_print;
+            result.push(v);
+        }
     }
     StackPanel::new().spacing(10.).children(result).into()
 }

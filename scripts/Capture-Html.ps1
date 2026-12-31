@@ -339,6 +339,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 }
             }
             $tops = @{}
+            $footer = @{}
             foreach ($paragraph in $paragraphs) {
                 $meta = $paragraph.Current
                 $box = $meta.BoundingRectangle
@@ -348,6 +349,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                     # Compare the feature heading to the final three paragraphs.
                     foreach ($slot in 2,-3,-2,-1) {
                         if ($meta.Name -eq $markers[$slot]) {
+                            $footer["$slot"] = $box
                             $Case.footerXs["$slot"] = [Math]::Round(($box.Left-$rect.Left)/$scale,1)
                         }
                     }
@@ -363,6 +365,18 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 if ($Number -eq 5 -and $meta.Name.Contains('SKRYTO_')) { throw 'Hidden content reached the body.' }
                 foreach ($marker in $markers) {
                     if ($meta.Name.Contains($marker)) { $seen[$marker] = $true }
+                }
+            }
+            if ($footer.ContainsKey('-2') -and $footer.ContainsKey('-1')) {
+                $gap = ($footer['-1'].Top - $footer['-2'].Bottom) / $scale
+                $Case.footerGap = [Math]::Round($gap,1)
+                if ($gap -lt -1 -or $gap -gt 3) { throw 'Fine print overlaps or has excessive spacing.' }
+            }
+            foreach ($pair in @('Vybrat Start','39 K'),@('Vybrat Studio','99 K')) {
+                if ($tops.ContainsKey($pair[0]) -and $tops.ContainsKey($pair[1])) {
+                    $step = $tops[$pair[1]] - $tops[$pair[0]]
+                    $Case.actionSteps[$pair[0]] = [Math]::Round($step,1)
+                    if ($step -lt 56 -or $step -gt 66) { throw 'Unexpected spacing between plan actions.' }
                 }
             }
             foreach ($row in @('Klub Start','Klub Studio'),@('Vybrat Start','Vybrat Studio'),@('39 K','99 K')) {
@@ -419,6 +433,8 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             throw 'Missing link target or disabled control notices.'
         }
         if ($FullScroll -and $Number -eq 8) {
+            if ($null -eq $Case.footerGap) { throw 'Fine print not visible together.' }
+            if ($Size -ge 1024 -and $Case.actionSteps.Count -ne 2) { throw 'Missing plan action spacing.' }
             if ($Case.footerXs.Count -ne 4) { throw 'Missing visible footer or feature heading.' }
             foreach ($slot in '-3','-2','-1') {
                 if ([Math]::Abs($Case.footerXs[$slot]-$Case.footerXs['2']) -gt 2) { throw 'Incorrect footer margin.' }
@@ -458,7 +474,7 @@ try {
         if ($palette -eq 'auto') { $mode = if ($number -eq 7) { 'dark' } else { 'light' } }
         foreach ($size in $Width) {
             $case = [ordered]@{
-                language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}; footerXs = @{}
+                language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}; footerXs = @{}; footerGap = $null; actionSteps = @{}
                 imageWarning = $false; findings = 0; attachmentVerified = $false
                 target = $false; asciiHost = $false; unicodeHost = $false; domainWeights = @(); form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
