@@ -185,6 +185,24 @@ celodenní událost bez převodu data a vynechání shodného místního pásma.
 z testu odeslání. Kontroluje organizátora a shodu účtu bez výpisu adresy.
 Mimo místní zónu UTC očekává v detailu také původní pásmo UTC.
 
+### Vícestránkový týden
+
+Při načítání sedmi místních dat se další strany vyžádají přes úplnou adresu
+z [calendarView](https://learn.microsoft.com/en-us/graph/api/calendar-list-calendarview?view=graph-rest-1.0).
+Klient vyžaduje stejný původ a cestu jako v prvním požadavku, bez přihlašovacích
+údajů nebo fragmentu. Každý požadavek zachovává volby UTC a neměnných ID.
+Po sesbírání stránek se události seřadí podle začátku. U stejného ID má
+zrušení přednost, jinak se použije poslední výskyt. Velikost písmen v ID
+je významná. Odkazy ani odpovědi se nevypisují.
+
+Jednotkové testy s místními daty simulují 1 001 událostí, prázdnou mezistránku,
+přesun, zrušení, opakovaný odkaz, změnu cíle i chybu další strany.
+Ochranné limity jsou 1 000 záznamů na stranu, 16 stran a 4 096 záznamů
+včetně zrušených a duplicit za týden. Překročení limitu nebo chyba ukončí
+načítání bez zobrazení neúplného týdne. Při ztrátě oprávnění se uplatní
+stávající ukončení relace. Živý test s jedinou událostí sám o sobě
+neověřuje stránkování na serveru.
+
 ## P02 · Skutečné adresy ve čtečce a odpovědi
 
 Vzor 09 má dlouhé zobrazované jméno, odlišného odesílatele a adresu
