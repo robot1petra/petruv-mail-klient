@@ -317,6 +317,12 @@ function Assert-DeliveredMail([string] $Kind) {
         $parts = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
         $plain = @(Get-PilotElements 'PilotBody' | ForEach-Object { $_.Current.Name })
         $body = ($parts + $plain) -join ' '
+        if ($null -ne $ready -and ($parts.Count -gt 0 -or $plain.Count -gt 0)) {
+            $toLine = (Get-PilotElements 'MessageTo').Current.Name
+            $fromLine = (Get-PilotElements 'MessageFrom').Current.Name
+            if (($toLine -split '\s{2,}',2)[-1] -ine $expectedAccount -or ($fromLine -split '\s{2,}',2)[-1] -ine $expectedAccount -or (Get-PilotElements 'MessageCc')) { throw 'Delivery headers mismatch.' }
+            Write-Host 'PASS  Actual sender and sole visible recipient match the signed-in test mailbox.'
+        }
         if ($Kind -eq 'Text' -and $body.Contains('KONEC-TEXT') -and $body.Contains('1 234,50') -and $body.Contains("P$([char]345)$([char]237)li$([char]353)")) {
             Write-Host 'PASS  Delivered text, Czech characters, amount and end marker.'
             return

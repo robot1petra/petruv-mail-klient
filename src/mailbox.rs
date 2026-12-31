@@ -40,6 +40,8 @@ impl Folder {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Field {
     To,
+    Cc,
+    Bcc,
     Subject,
     Body,
 }
@@ -54,6 +56,8 @@ pub enum Action {
     Close,
     Write,
     Reply(usize),
+    ReplyAll(usize),
+    ApproveRecipients(usize),
     Forward(usize),
     Edit(usize, Field, String),
     Send(usize),
@@ -69,6 +73,8 @@ pub enum Notice {
     Reported,
     Moved,
     Missing,
+    Review,
+    Changed,
     Saved,
 }
 
@@ -79,6 +85,10 @@ pub struct Item {
     pub body: String,
     pub html: Option<Rc<Vec<crate::html::Block>>>,
     pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub review: bool,
+    pub approved: bool,
     pub quote: String,
     pub source: Option<usize>,
     search: String,
@@ -86,14 +96,135 @@ pub struct Item {
 impl Item {
     fn index(&mut self) {
         self.search = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}",
-            self.mail.name, self.mail.from, self.to, self.mail.subject, self.body, self.quote
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            self.mail.name,
+            self.mail.from,
+            self.mail.sender,
+            self.to,
+            self.cc,
+            self.mail.subject,
+            self.body,
+            self.quote
         )
         .to_lowercase();
     }
     pub fn different_reply(&self) -> bool {
-        !self.mail.reply_to.is_empty() && !self.mail.reply_to.eq_ignore_ascii_case(&self.mail.from)
+        !self.mail.reply_to.is_empty()
+            && (self.mail.reply_to.len() != 1
+                || !self.mail.reply_to[0].eq_ignore_ascii_case(&self.mail.from))
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    New,
+    Reply,
+    All,
+    Forward,
+}
+
+fn address_ok(raw: &str) -> bool {
+    let Some((user, domain)) = raw.split_once('@') else {
+        return false;
+    };
+    !user.is_empty()
+        && !user.starts_with('.')
+        && !user.ends_with('.')
+        && !user.contains("..")
+        && raw.len() <= 254
+        && user.len() <= 64
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".!#$%&'*+-/=?^_`{|}~".contains(c))
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+fn recipients(item: &Item) -> Option<[Vec<String>; 3]> {
+    let mut seen = std::collections::HashSet::new();
+    let mut lists: [Vec<String>; 3] = Default::default();
+    for (field, raw) in lists.iter_mut().zip([&item.to, &item.cc, &item.bcc]) {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        if raw.chars().any(char::is_control) {
+            return None;
+        }
+        for address in raw.split([';', ',']).map(str::trim) {
+            if !address_ok(address) || !seen.insert(address.to_ascii_lowercase()) {
+                return None;
+            }
+            field.push(address.to_owned());
+        }
+    }
+    (!seen.is_empty() && seen.len() <= 500).then_some(lists)
+}
+
+fn reply_targets(item: &Item, me: &str, all: bool) -> (String, String, bool) {
+    let m = &item.mail;
+    let own = m.from.eq_ignore_ascii_case(me);
+    let primary = if !m.reply_to.is_empty() {
+        m.reply_to.clone()
+    } else if own {
+        m.to_recipients.clone()
+    } else {
+        vec![m.from.clone()]
+    };
+    let domain = |v: &str| {
+        v.rsplit_once('@')
+            .map(|(_, host)| host.to_ascii_lowercase())
+    };
+    let review =
+        item.different_reply() && (primary.len() != 1 || domain(&m.from) != domain(&primary[0]));
+    let mut seen = std::collections::HashSet::new();
+    if all {
+        seen.insert(me.to_ascii_lowercase());
+    }
+    let mut collect = |list: &[String]| {
+        list.iter()
+            .filter(|v| seen.insert(v.to_ascii_lowercase()))
+            .map(|v| {
+                if address_ok(v) {
+                    v.clone()
+                } else {
+                    format!("[{}]", crate::inspection::mark(v))
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut to = collect(&primary);
+    let mut cc = Vec::new();
+    if all {
+        to.extend(collect(&m.to_recipients));
+        cc = collect(&m.cc_recipients);
+    }
+    (to.join("; "), cc.join("; "), review)
+}
+
+fn safe_quote(original: &Item) -> String {
+    let body = original
+        .html
+        .as_ref()
+        .map(|doc| crate::html::citation(doc))
+        .unwrap_or_else(|| crate::inspection::mark(&original.body));
+    if body.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "{} · {}\n{}",
+        crate::inspection::mark(&original.mail.from),
+        crate::inspection::mark(&original.mail.subject),
+        body.lines()
+            .map(|s| format!("> {s}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
 }
 
 pub struct Mailbox {
@@ -146,12 +277,19 @@ impl Mailbox {
                 } else {
                     demo::body(&snapshot.id, &mail.id)
                 };
+                if !read_only && mail.to_recipients.is_empty() {
+                    mail.to_recipients.push(snapshot.address.clone());
+                }
                 let mut item = Item {
                     body,
                     html,
+                    to: mail.to_recipients.join("; "),
+                    cc: mail.cc_recipients.join("; "),
+                    bcc: String::new(),
+                    review: false,
+                    approved: false,
                     mail,
                     folder: Folder::Inbox,
-                    to: snapshot.address.clone(),
                     quote: String::new(),
                     source: None,
                     search: String::new(),
@@ -209,7 +347,10 @@ impl Mailbox {
         }
         self.visible = Rc::new(rows);
     }
-    fn compose(&mut self, source: Option<usize>, forward: bool) {
+    fn compose(&mut self, source: Option<usize>, mode: Mode) {
+        let forward = mode == Mode::Forward;
+        let mut cc = String::new();
+        let mut review = false;
         let id = self.items.len();
         let mut to = String::new();
         let mut subject = String::new();
@@ -218,33 +359,20 @@ impl Mailbox {
             let original = &self.items[i];
             let m = &original.mail;
             if !forward {
-                to = if m.from == self.address {
-                    original.to.clone()
-                } else if original.different_reply() {
-                    m.reply_to.clone()
-                } else {
-                    m.from.clone()
-                };
+                (to, cc, review) = reply_targets(original, &self.address, mode == Mode::All);
             }
             subject = format!("{} {}", if forward { "Fwd:" } else { "Re:" }, m.subject);
-            quote = format!(
-                "{} · {}\n{}",
-                m.from,
-                m.subject,
-                original
-                    .body
-                    .lines()
-                    .map(|s| format!("> {s}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            );
+            quote = safe_quote(original);
         }
         let mail = Message {
             id: format!("draft-{id}"),
             name: self.address.clone(),
             from: self.address.clone(),
             subject,
-            reply_to: String::new(),
+            sender: String::new(),
+            reply_to: vec![],
+            to_recipients: vec![],
+            cc_recipients: vec![],
             preview: String::new(),
             time: chrono::Local::now().format("%H:%M").to_string(),
             unread: false,
@@ -256,6 +384,10 @@ impl Mailbox {
             body: String::new(),
             html: None,
             to,
+            cc,
+            bcc: String::new(),
+            review,
+            approved: false,
             quote,
             source,
             search: String::new(),
@@ -303,13 +435,28 @@ impl Mailbox {
                 }
                 self.selected = None;
             }
-            Write => self.compose(None, false),
-            Reply(i) if active(i) && !draft(i) => self.compose(Some(i), false),
-            Forward(i) if active(i) && !draft(i) => self.compose(Some(i), true),
+            Write => self.compose(None, Mode::New),
+            Reply(i) if active(i) && !draft(i) => self.compose(Some(i), Mode::Reply),
+            ReplyAll(i) if active(i) && !draft(i) => self.compose(Some(i), Mode::All),
+            ApproveRecipients(i) if draft(i) && self.items[i].review => {
+                self.item_mut(i).approved = true;
+            }
+            Forward(i) if active(i) && !draft(i) => self.compose(Some(i), Mode::Forward),
             Edit(i, field, text) if draft(i) => {
                 let item = self.item_mut(i);
                 match field {
-                    Field::To => item.to = text,
+                    Field::To => {
+                        item.to = text;
+                        item.approved = false;
+                    }
+                    Field::Cc => {
+                        item.cc = text;
+                        item.approved = false;
+                    }
+                    Field::Bcc => {
+                        item.bcc = text;
+                        item.approved = false;
+                    }
                     Field::Subject => item.mail.subject = text,
                     Field::Body => {
                         item.mail.preview = text.chars().take(100).collect();
@@ -322,19 +469,34 @@ impl Mailbox {
                 }
             }
             Send(i) if draft(i) => {
-                let item = self.item_mut(i);
-                let valid = item
-                    .to
-                    .trim()
-                    .split_once('@')
-                    .is_some_and(|(local, domain)| {
-                        !local.is_empty() && !domain.is_empty() && !domain.contains('@')
-                    })
-                    && !item.to.contains(char::is_whitespace);
-                if !valid || item.body.trim().is_empty() {
+                let item = &self.items[i];
+                let Some([to, cc, _bcc]) =
+                    recipients(item).filter(|_| !item.body.trim().is_empty())
+                else {
                     self.notice = Some(Notice::Missing);
                     return;
+                };
+                if item.review && !item.approved {
+                    self.notice = Some(Notice::Review);
+                    return;
                 }
+                let expected = item
+                    .source
+                    .map(|src| safe_quote(&self.items[src]))
+                    .unwrap_or_default();
+                if item.quote != expected
+                    || item.mail.from != self.address
+                    || item.mail.attachment
+                    || item.html.is_some()
+                    || crate::inspection::mark(&item.body) != item.body
+                    || crate::inspection::mark(&item.mail.subject) != item.mail.subject
+                {
+                    self.notice = Some(Notice::Changed);
+                    return;
+                }
+                let item = self.item_mut(i);
+                item.mail.to_recipients = to;
+                item.mail.cc_recipients = cc;
                 item.folder = F::Sent;
                 self.selected = None;
                 self.notice = Some(Notice::Sent);
@@ -668,6 +830,87 @@ mod tests {
         assert_eq!(s.active().items[1].folder, Folder::Junk);
         assert_eq!(s.active().notice, Some(Notice::Moved));
         assert!(s.active().items[1].mail.unread);
+    }
+    #[test]
+    fn reply_all_removes_self_duplicates_and_preserves_cc_without_bcc() {
+        let mut s = Session::local();
+        let a = &mut s.accounts[0];
+        let own = a.address.to_uppercase();
+        let item = a.item_mut(0);
+        item.mail.to_recipients = vec![own.clone(), "a@example.test".into()];
+        item.mail.cc_recipients = vec!["A@example.test".into(), own, "b@example.test".into()];
+        item.mail.reply_to = vec!["service@example.test".into(), "SUPPORT@example.test".into()];
+        item.bcc = "hidden@example.test".into();
+        s.dispatch(0, Open(0));
+        s.dispatch(0, Action::ReplyAll(0));
+        let id = s.active().selected.unwrap();
+        let draft = &s.active().items[id];
+        assert_eq!(
+            draft.to,
+            "service@example.test; SUPPORT@example.test; a@example.test"
+        );
+        assert_eq!(draft.cc, "b@example.test");
+        assert!(draft.bcc.is_empty() && !draft.mail.attachment);
+        s.dispatch(0, Edit(id, Field::Body, "OK".into()));
+        s.dispatch(0, Send(id));
+        assert_eq!(s.active().notice, Some(Notice::Review));
+        s.dispatch(0, Action::ApproveRecipients(id));
+        s.dispatch(0, Edit(id, Field::Bcc, "other@example.test".into()));
+        s.dispatch(0, Send(id));
+        assert_eq!(s.active().notice, Some(Notice::Review));
+        s.dispatch(0, Action::ApproveRecipients(id));
+        s.dispatch(0, Send(id));
+        assert_eq!(s.active().items[id].folder, Folder::Sent);
+    }
+    #[test]
+    fn replies_and_forward_rebuild_visible_text_and_stop_on_quote_change() {
+        for operation in [Reply(7), Action::ReplyAll(7), Action::Forward(7)] {
+            let mut s = Session::local();
+            let original = s.accounts[0].item_mut(7);
+            original.body = "PRIVATE-CACHE".into();
+            original.html = Some(Rc::new(crate::html::convert(
+                "<p>Left<span hidden>PRIVATE</span>Right</p><a href='https://example.test/hidden'>Label</a>",
+                Language::Cs,
+            )));
+            let forward = matches!(operation, Action::Forward(_));
+            s.dispatch(0, Open(7));
+            s.dispatch(0, operation);
+            let id = s.active().selected.unwrap();
+            let draft = &s.active().items[id];
+            assert_eq!(draft.to.is_empty(), forward);
+            assert!(!draft.quote.contains("PRIVATE") && !draft.quote.contains("https://"));
+            assert!(draft.quote.contains("> Left\n> Right\n> Label"));
+            if forward {
+                s.dispatch(0, Edit(id, Field::To, "test@example.test".into()));
+            }
+            s.dispatch(0, Edit(id, Field::Body, "OK".into()));
+            s.accounts[0].item_mut(id).quote.push_str("PRIVATE");
+            s.dispatch(0, Send(id));
+            assert_eq!(s.active().notice, Some(Notice::Changed));
+            assert_eq!(s.active().items[id].folder, Folder::Drafts);
+        }
+    }
+    #[test]
+    fn reject_ambiguous_destinations_and_invisible_edits() {
+        let mut s = Session::local();
+        s.dispatch(0, Action::Write);
+        let id = s.active().selected.unwrap();
+        s.dispatch(0, Edit(id, Field::Body, "OK".into()));
+        for addr in [
+            "a@b,not-an-address",
+            "a@b.test;A@b.test",
+            "a@b.test\r\nBcc: other@c.test",
+            "x@-abc.test",
+            "a..b@test.example",
+        ] {
+            s.dispatch(0, Edit(id, Field::To, addr.into()));
+            s.dispatch(0, Send(id));
+            assert_eq!(s.active().notice, Some(Notice::Missing));
+        }
+        s.dispatch(0, Edit(id, Field::To, "test@example.test".into()));
+        s.dispatch(0, Edit(id, Field::Body, "A\u{200b}B".into()));
+        s.dispatch(0, Send(id));
+        assert_eq!(s.active().notice, Some(Notice::Changed));
     }
     #[test]
     fn search_and_sort_do_not_retarget_a_reply() {

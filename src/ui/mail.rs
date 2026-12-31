@@ -14,7 +14,10 @@ impl RowStyle {
     fn render(&self, i: usize, item: &Item, group: Option<&str>) -> View {
         let l = self.lang;
         let m = &item.mail;
-        let from = if self.read_only && matches!(item.folder, Folder::Sent | Folder::Drafts) {
+        let from = if self.read_only
+            && item.to.is_empty()
+            && matches!(item.folder, Folder::Sent | Folder::Drafts)
+        {
             item.folder.label(l).to_owned()
         } else {
             sender_name(item, l)
@@ -62,13 +65,11 @@ impl RowStyle {
                 TextBlock::new()
                     .font_size(12.)
                     .text_wrapping(TextWrapping::Wrap)
-                    .text(
-                        if !self.read_only && matches!(item.folder, Folder::Sent | Folder::Drafts) {
-                            &item.to
-                        } else {
-                            &m.from
-                        },
-                    )
+                    .text(if matches!(item.folder, Folder::Sent | Folder::Drafts) {
+                        &item.to
+                    } else {
+                        &m.from
+                    })
                     .into(),
             );
         } else {
@@ -423,22 +424,48 @@ impl Client {
                     inline(&m.time).grid_column(2).font_size(12.),
                 ))
                 .into(),
-            text(format!(
-                "{}  {}\n{}  {}",
-                l.pick("Od", "From"),
-                m.from,
-                if read_only {
-                    l.pick("Schránka", "Mailbox")
-                } else {
-                    l.pick("Komu", "To")
-                },
-                item.to
-            ))
-            .into(),
+            text(format!("{}  {}", l.pick("Od", "From"), m.from))
+                .automation_id("MessageFrom")
+                .into(),
         ];
-        if [&m.subject, &m.name, &m.from, &m.reply_to, &item.to]
-            .iter()
-            .any(|s| s.contains("[U+"))
+        if !m.sender.is_empty() && !m.sender.eq_ignore_ascii_case(&m.from) {
+            pieces.push(
+                text(format!("{}  {}", l.pick("Odeslal", "Sent by"), m.sender))
+                    .automation_id("MessageSender")
+                    .into(),
+            );
+        }
+        let to = if item.to.is_empty() {
+            l.pick("Neuvedeno", "Not listed")
+        } else {
+            &item.to
+        };
+        pieces.push(
+            text(format!("{}  {to}", l.pick("Komu", "To")))
+                .automation_id("MessageTo")
+                .into(),
+        );
+        if !item.cc.is_empty() {
+            pieces.push(
+                text(format!("{}  {}", l.pick("Kopie", "Cc"), item.cc))
+                    .automation_id("MessageCc")
+                    .into(),
+            );
+        }
+        if !item.bcc.is_empty() && item.folder == Folder::Sent {
+            pieces.push(text(format!("{}  {}", l.pick("Skrytá kopie", "Bcc"), item.bcc)).into());
+        }
+        if [
+            &m.subject,
+            &m.name,
+            &m.from,
+            &m.sender,
+            &m.reply_to.join("; "),
+            &item.to,
+            &item.cc,
+        ]
+        .iter()
+        .any(|s| s.contains("[U+"))
         {
             pieces.push(warning(l.pick("Upozornění · Neviditelné znaky v hlavičce jsou označeny kódem Unicode. Zkontrolujte skutečnou adresu.","Warning · Invisible header characters are marked with Unicode codes. Check the actual address.").to_owned()));
         }
@@ -449,7 +476,7 @@ impl Client {
                     "Pozor, odpověď půjde na jinou adresu",
                     "Replies go to a different address"
                 ),
-                m.reply_to
+                m.reply_to.join("; ")
             )));
         }
         if let Some(blocks) = &item.html
@@ -649,11 +676,21 @@ impl Client {
         }
         if !read_only {
             pieces.push(
-                hbox(8.)
+                StackPanel::new()
+                    .orientation(if width >= 410. {
+                        Orientation::Horizontal
+                    } else {
+                        Orientation::Vertical
+                    })
+                    .spacing(8.)
                     .children((
                         Button::new()
                             .content(reply)
                             .on_click(self.act(cx, Action::Reply(i))),
+                        Button::new()
+                            .automation_id("ReplyAll")
+                            .content(l.pick("Odpovědět všem", "Reply all"))
+                            .on_click(self.act(cx, Action::ReplyAll(i))),
                         Button::new()
                             .content(l.pick("Přeposlat", "Forward"))
                             .on_click(self.act(cx, Action::Forward(i))),
@@ -705,6 +742,15 @@ impl Client {
             input(Field::To, l.pick("Komu", "To"), &item.to)
                 .element_ref(&self.to)
                 .into(),
+            Expander::new()
+                .header(inline(l.pick("Kopie a skrytá kopie", "Cc and Bcc")))
+                .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                .is_expanded(!item.cc.is_empty() || !item.bcc.is_empty())
+                .content(StackPanel::new().spacing(6.).children((
+                    input(Field::Cc, l.pick("Kopie", "Cc"), &item.cc),
+                    input(Field::Bcc, l.pick("Skrytá kopie", "Bcc"), &item.bcc),
+                )))
+                .into(),
             input(
                 Field::Subject,
                 l.pick("Předmět", "Subject"),
@@ -714,14 +760,38 @@ impl Client {
         ];
         if let Some(source) = item.source {
             let original = &self.session.active().items[source];
+            if !original.mail.sender.is_empty()
+                && !original
+                    .mail
+                    .sender
+                    .eq_ignore_ascii_case(&original.mail.from)
+            {
+                fields.push(
+                    text(format!(
+                        "{} · {}",
+                        l.pick("Odeslal", "Sent by"),
+                        original.mail.sender
+                    ))
+                    .into(),
+                );
+            }
             if original.different_reply() {
                 fields.push(warning(format!(
                     "{} · {}\nReply-To · {}",
                     l.pick("Původní odesílatel", "Original sender"),
                     original.mail.from,
-                    original.mail.reply_to
+                    original.mail.reply_to.join("; ")
                 )));
             }
+        }
+        if item.review && !item.approved {
+            fields.push(warning(l.pick("Odpověď míří do jiné domény nebo na více adres. Zkontrolujte všechny příjemce.","The reply goes to another domain or multiple addresses. Review all recipients.").into()));
+            fields.push(
+                Button::new()
+                    .content(l.pick("Potvrdit příjemce", "Confirm recipients"))
+                    .on_click(self.act(cx, Action::ApproveRecipients(id)))
+                    .into(),
+            );
         }
         fields.push(
             input(Field::Body, l.pick("Text zprávy", "Message"), &item.body)

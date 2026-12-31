@@ -170,7 +170,7 @@ fn folder_url(folder: Folder) -> Result<Url, GraphError> {
     };
     let mut url = endpoint(
         &["mailFolders", key, "messages"],
-        "id,subject,from,replyTo,receivedDateTime,isRead,hasAttachments",
+        "id,subject,from,sender,replyTo,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments",
     )?;
     url.query_pairs_mut()
         .append_pair("$orderby", "receivedDateTime desc")
@@ -193,7 +193,7 @@ fn list_url(folder: Folder, search: Option<&str>) -> Result<Url, GraphError> {
     }
     let mut url = endpoint(
         &["messages"],
-        "id,subject,from,replyTo,receivedDateTime,isRead,hasAttachments",
+        "id,subject,from,sender,replyTo,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments",
     )?;
     url.query_pairs_mut()
         .append_pair("$search", &format!(r#""{term}""#))
@@ -410,7 +410,10 @@ struct MailRow {
     id: String,
     subject: Option<String>,
     from: Option<Recipient>,
+    sender: Option<Recipient>,
     reply_to: Option<Vec<Recipient>>,
+    to_recipients: Option<Vec<Recipient>>,
+    cc_recipients: Option<Vec<Recipient>>,
     received_date_time: String,
 
     is_read: bool,
@@ -436,14 +439,12 @@ impl MailRow {
             .email_address
             .and_then(|a| a.name)
             .unwrap_or_default();
-        let reply_to = self
-            .reply_to
-            .unwrap_or_default()
-            .iter()
-            .map(Recipient::address)
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let addresses = |list: Option<Vec<Recipient>>| {
+            list.unwrap_or_default()
+                .into_iter()
+                .map(|r| r.address())
+                .collect::<Vec<_>>()
+        };
         Ok(Message {
             id: self.id,
             subject: display_text(self.subject.as_deref().unwrap_or_default(), false),
@@ -453,7 +454,10 @@ impl MailRow {
                 display_text(&name, false)
             },
             from,
-            reply_to,
+            sender: self.sender.unwrap_or_default().address(),
+            reply_to: addresses(self.reply_to),
+            to_recipients: addresses(self.to_recipients),
+            cc_recipients: addresses(self.cc_recipients),
             time: received.format(format).to_string(),
             preview: String::new(),
             unread: !self.is_read,
@@ -703,6 +707,9 @@ mod tests {
         let row: MailRow = serde_json::from_value(json!({
             "id": "AAa", "subject": null,
             "from": {"emailAddress": {"name": "Jana\r\nOd", "address": "a\u{202e}@example.test"}},
+            "sender":{"emailAddress":{"address":"agent@example.test"}},
+            "toRecipients":[{"emailAddress":{"address":"to@example.test"}}],
+            "ccRecipients":[{"emailAddress":{"address":"cc\u{200b}@example.test"}}],
             "replyTo": [
                 {"emailAddress": {"address": "b@example.test"}},
                 {"emailAddress": {"address": "c@example.test"}}
@@ -714,7 +721,20 @@ mod tests {
         let m = row.message(Local::now().date_naive()).unwrap();
         assert_eq!(m.name, "Jana Od");
         assert_eq!(m.from, "a[U+202E]@example.test");
-        assert_eq!(m.reply_to, "b@example.test, c@example.test");
+        assert_eq!(m.reply_to, ["b@example.test", "c@example.test"]);
+        assert_eq!(m.sender, "agent@example.test");
+        assert_eq!(m.to_recipients, ["to@example.test"]);
+        assert_eq!(m.cc_recipients, ["cc[U+200B]@example.test"]);
+        for url in [
+            folder_url(Folder::Inbox).unwrap(),
+            list_url(Folder::Inbox, Some("find")).unwrap(),
+        ] {
+            let fields = url.query_pairs().find(|(k, _)| k == "$select").unwrap().1;
+            for name in ["toRecipients", "ccRecipients", "sender", "replyTo"] {
+                assert!(fields.split(',').any(|f| f == name));
+            }
+            assert!(!fields.contains("bccRecipients"));
+        }
         assert!(m.subject.is_empty());
         assert!(m.preview.is_empty());
         assert!(m.unread && m.attachment);

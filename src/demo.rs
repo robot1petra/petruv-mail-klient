@@ -130,10 +130,17 @@ fn inbox(account: &str, count: usize, today: NaiveDate) -> Vec<Message> {
                 id: n.to_string(),
                 name: letter.name.into(),
                 from: letter.address.into(),
+                sender: String::new(),
                 reply_to: if payroll {
-                    "kontrola@jina-domena.example".into()
+                    vec!["kontrola@jina-domena.example".into()]
                 } else {
-                    String::new()
+                    vec![]
+                },
+                to_recipients: vec![],
+                cc_recipients: if account == WORK && n == 1 {
+                    vec!["produkce@studio.example".into()]
+                } else {
+                    vec![]
                 },
                 subject: if n > 7 {
                     format!("{} · {n}", letter.subject)
