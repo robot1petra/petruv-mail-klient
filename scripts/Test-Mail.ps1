@@ -695,11 +695,40 @@ function Assert-FormattedSelection {
         $env:GITHUB_REPOSITORY -ne 'robot1petra/petruv-mail-klient') { return }
     $script:stage = 'focusing the synthetic formatted selection'
     Add-Type -AssemblyName System.Windows.Forms
-    $element.SetFocus()
+    # WinUI RichTextBlock has no keyboard focus provider. Use the actual
+    # pointer path only in the disposable synthetic test, never on a user PC.
+    if (!('PilotTextPointer' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class PilotTextPointer {
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
+    [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+}
+'@
+    }
+    $script:stage = 'checking visible text and foreground pilot before pointer input'
+    $rects = @($start.GetBoundingRectangles() | Where-Object { $_.Width -gt 3 -and $_.Height -gt 3 })
+    if (!$rects.Count) { throw 'No visible text.' }
+    $x = [int]($rects[0].Left+2)
+    $y = [int]($rects[0].Top+$rects[0].Height/2)
+    $point = [System.Windows.Point]::new($x,$y)
+    $uia = [System.Windows.Automation.AutomationElement]
+    $hit = $uia::FromPoint($point)
+    if ($hit.Current.ProcessId -ne $app.Id -or $hit.Current.AutomationId -ne 'HtmlParagraph' -or
+        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
+        ![PilotTextPointer]::SetCursorPos($x,$y)) { throw 'Wrong click target.' }
+    Start-Sleep -Milliseconds 150
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Lost foreground.' }
+    [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [PilotTextPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 200
+    $script:stage = 'checking selected text after clicking the formatted paragraph'
     $start.Select()
     Start-Sleep -Milliseconds 200
-    $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
-    if ($focus.Current.ProcessId -ne $app.Id -or $focus.Current.AutomationId -ne 'HtmlParagraph') { throw 'Wrong focus.' }
+    $selection = @($pattern.GetSelection())
+    if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected -or
+        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Wrong selection.' }
     $script:stage = 'copying the native formatted selection'
     [System.Windows.Forms.Clipboard]::Clear()
     [System.Windows.Forms.SendKeys]::SendWait('^c')
