@@ -384,6 +384,18 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 $box = $meta.BoundingRectangle
                 if ($meta.IsOffscreen -or $box.IsEmpty -or $box.Width -le 0 -or $box.Height -le 0 -or
                     !$box.IntersectsWith($rect) -or $meta.ProcessId -ne $app.Id) { continue }
+                if ($Number -eq 2 -and $box.Top -gt $rect.Top -and $box.Bottom -lt $rect.Bottom) {
+                    $value = $meta.Name
+                    $money = $value -match '^\d[\d\u00a0]*,\d\d( K\u010d)?$'
+                    if ($money -or $value -in 'Cena za kus', "Tisk bro$([char]0x17e)ury") {
+                        $pattern = $paragraph.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern)
+                        $lines = @($pattern.DocumentRange.GetBoundingRectangles() | Where-Object Width -gt 0)
+                        if ($lines.Count -ne 1 -or $lines[0].Left -lt $rect.Left -or $lines[0].Right -gt $rect.Right) {
+                            throw 'Invoice amount, currency or short label wrapped or clipped.'
+                        }
+                        $Case.invoiceEdges[$value] = [Math]::Round(($lines[0].Right-$rect.Left)/$scale,1)
+                    }
+                }
                 if ($Number -eq 8 -and $box.Top -gt $rect.Top -and $box.Bottom -lt $rect.Bottom) {
                     # Compare the feature heading to the final three paragraphs.
                     foreach ($slot in 2,-3,-2,-1) {
@@ -482,6 +494,19 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
         if ($FullScroll -and $Number -eq 9 -and !($Case.target -and $Case.mismatch -and $Case.asciiHost -and $Case.unicodeHost -and $Case.domainWeights.Count -eq 2 -and $Case.form -and $Case.button)) {
             throw 'Missing link target or disabled control notices.'
         }
+        if ($FullScroll -and $Number -eq 2) {
+            $edges = $Case.invoiceEdges
+            if ($edges.Count -ne 9) { throw 'Invoice labels or amounts missing.' }
+            $unit = @('32,00','8,00')
+            $totals = @($edges.Keys | Where-Object { $_ -match ',\d\d' -and $_ -notin $unit })
+            if ($totals.Count -ne 5) { throw 'Missing totals.' }
+            foreach ($key in $totals) {
+                if ([Math]::Abs($edges[$key]-$edges['400,00']) -gt 2) { throw 'Invoice totals misaligned.' }
+            }
+            if ([Math]::Abs($edges['32,00']-$edges['8,00']) -gt 2 -or $edges['32,00'] -ge $edges['400,00']) {
+                throw 'Invoice unit prices misaligned.'
+            }
+        }
         if ($FullScroll -and $Number -eq 8) {
             if ($null -eq $Case.footerGap) { throw 'Fine print not visible together.' }
             if ($Size -ge 1024 -and $Case.actionSteps.Count -ne 2) { throw 'Missing plan action spacing.' }
@@ -528,6 +553,7 @@ try {
                 imageWarning = $false; imageOffsets = @(); findings = 0; attachmentVerified = $false
                 target = $false; mismatch = $false; asciiHost = $false; unicodeHost = $false; domainWeights = @(); form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
+                invoiceEdges = @{}
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false
                 blank = $false; pages = @(); viewports = @(); error = $null; observed = @(); missing = @()
             }

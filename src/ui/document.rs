@@ -1,6 +1,88 @@
 //! Projection of inert runs and locally encoded, verified frames. No URL source.
 use super::*;
 use crate::html::Block;
+
+struct TableColumns {
+    widths: Vec<f64>,
+    numeric: Vec<bool>,
+}
+
+fn table_columns(cells: &[crate::html::Cell], cols: usize, width: f64) -> TableColumns {
+    let equal = || TableColumns {
+        widths: vec![width / cols as f64; cols],
+        numeric: vec![false; cols],
+    };
+    // Keep presentation tables and complex layouts on the original grid.
+    // A spanning label must not count as the first column's content.
+    const MIN: f64 = 64.;
+    if !cells.iter().any(|c| c.header) || width < MIN * cols as f64 {
+        return equal();
+    }
+    let mut preferred = vec![MIN; cols];
+    let mut numeric = vec![true; cols];
+    let mut counts = vec![0; cols];
+    for cell in cells
+        .iter()
+        .filter(|c| c.across == 1 && !c.content.is_empty())
+    {
+        let [
+            Block::Paragraph {
+                runs,
+                quote: 0,
+                heading: false,
+                action: None,
+                ..
+            },
+        ] = cell.content.as_slice()
+        else {
+            return equal();
+        };
+        let value: String = runs.iter().map(|r| r.text.as_str()).collect();
+        // Approximate 16 DIP body text, capping the influence of long descriptions.
+        // Reserve both cell insets and leave actual line wrapping to WinUI.
+        let length = value
+            .lines()
+            .map(|s| s.chars().take(17).count())
+            .max()
+            .unwrap_or_default();
+        let col = cell.col;
+        preferred[col] = preferred[col].max(16. + length as f64 * 8.5);
+        if !cell.header && !value.trim().is_empty() {
+            counts[col] += 1;
+            let value = value.trim();
+            let amount = ["Kč", "CZK", "EUR", "USD", "GBP"]
+                .iter()
+                .find_map(|unit| {
+                    value
+                        .strip_suffix(unit)
+                        .or_else(|| value.strip_prefix(unit))
+                })
+                .unwrap_or(value);
+            numeric[col] &= amount.chars().any(|c| c.is_ascii_digit())
+                && amount.chars().all(|c| {
+                    c.is_ascii_digit()
+                        || c.is_whitespace()
+                        || matches!(c, '.' | ',' | '+' | '-' | '−' | '%' | '$' | '€' | '£')
+                });
+        }
+    }
+    for (flag, count) in numeric.iter_mut().zip(counts) {
+        *flag &= count >= 2;
+    }
+    let total: f64 = preferred.iter().sum();
+    let floor = MIN * cols as f64;
+    for target in &mut preferred {
+        if total <= width {
+            *target += (width - total) / cols as f64;
+        } else {
+            *target = MIN + (*target - MIN) * (width - floor) / (total - floor);
+        }
+    }
+    TableColumns {
+        widths: preferred,
+        numeric,
+    }
+}
 pub(super) struct Images<'a> {
     pub state: &'a connected::Pictures,
     pub cx: &'a Ctx,
@@ -550,9 +632,28 @@ pub(super) fn render(
                 // A six-column span needs one readable label, not six.
                 let narrowest = cells.iter().map(|c| c.across).min().unwrap_or(1).max(1);
                 let table_width = available.max(92. * *cols as f64 / narrowest as f64);
+                let columns = table_columns(cells, *cols, table_width);
                 let cells = cells
                     .iter()
                     .map(|c| {
+                        let width: f64 = columns.widths[c.col..c.col + c.across].iter().sum();
+                        let content = render(
+                            &c.content,
+                            lang,
+                            width - 16.,
+                            logo,
+                            true,
+                            reveal.clone(),
+                            images,
+                        );
+                        let content: View = if c.across == 1 && columns.numeric[c.col] {
+                            StackPanel::new()
+                                .horizontal_alignment(HorizontalAlignment::Right)
+                                .children(vec![content])
+                                .into()
+                        } else {
+                            content
+                        };
                         let cell = Border::new()
                             .grid_row(c.row as i32)
                             .grid_column(c.col as i32)
@@ -561,15 +662,7 @@ pub(super) fn render(
                             .border_brush(ThemeBrush::CardStroke)
                             .border_thickness(if pair { 0. } else { 0.5 })
                             .padding(7.)
-                            .content(render(
-                                &c.content,
-                                lang,
-                                table_width * c.across as f64 / *cols as f64 - 16.,
-                                logo,
-                                true,
-                                reveal.clone(),
-                                images,
-                            ));
+                            .content(content);
                         if c.header {
                             cell.background(ThemeBrush::CardBackground).into()
                         } else {
@@ -579,7 +672,7 @@ pub(super) fn render(
                     .collect::<Vec<View>>();
                 let table = Grid::new()
                     .rows(vec![G::Auto; *rows])
-                    .columns(vec![G::STAR; *cols])
+                    .columns(columns.widths.into_iter().map(G::Star).collect::<Vec<_>>())
                     .width(table_width)
                     .children(cells);
                 ScrollViewer::new()
@@ -975,6 +1068,55 @@ pub(super) fn review(
 #[cfg(test)]
 mod tests {
     use super::{Block, icon_groups};
+
+    #[test]
+    fn invoice_columns_fit_and_preserve_spans() {
+        let doc = crate::html::document(1, crate::language::Language::Cs);
+        let cells = doc
+            .iter()
+            .find_map(|b| match b {
+                Block::Table { cells, .. } => Some(cells),
+                _ => None,
+            })
+            .unwrap();
+        for width in [368., 402., 456., 640.] {
+            let layout = super::table_columns(cells, 4, width);
+            assert_eq!(layout.numeric, [false, true, true, true]);
+            assert!((layout.widths.iter().sum::<f64>() - width).abs() < 0.001);
+            assert!(layout.widths.iter().all(|w| *w >= 64.));
+            assert!(layout.widths[1] < layout.widths[3]);
+            if width >= 402. {
+                assert!(
+                    layout.widths[0] >= 110.
+                        && layout.widths[2] >= 105.
+                        && layout.widths[3] >= 105.
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_values_and_presentation_tables_keep_text_alignment() {
+        let doc = crate::html::document(1, crate::language::Language::En);
+        let mut cells = doc
+            .into_iter()
+            .find_map(|b| match b {
+                Block::Table { cells, .. } => Some(cells),
+                _ => None,
+            })
+            .unwrap();
+        let value = cells.iter_mut().find(|c| c.col == 1 && !c.header).unwrap();
+        if let Block::Paragraph { runs, .. } = &mut value.content[0] {
+            runs[0].text = "10 boxes".into();
+        }
+        assert!(!super::table_columns(&cells, 4, 400.).numeric[1]);
+        for cell in &mut cells {
+            cell.header = false;
+        }
+        let layout = super::table_columns(&cells, 4, 400.);
+        assert_eq!(layout.numeric, [false; 4]);
+        assert_eq!(layout.widths, [100.; 4]);
+    }
 
     fn card(image: bool) -> Block {
         Block::Placeholder {
