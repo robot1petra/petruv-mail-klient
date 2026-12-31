@@ -302,7 +302,13 @@ pub(super) fn render(
     StackPanel::new().spacing(10.).children(result).into()
 }
 
-pub(super) fn destinations(blocks: &[Block], lang: Language) -> Option<View> {
+pub(super) fn destinations(
+    blocks: &[Block],
+    lang: Language,
+    cx: &Ctx,
+    epoch: u64,
+    index: usize,
+) -> Option<View> {
     let hosts = crate::html::domains::collect(blocks);
     if hosts.is_empty() {
         return None;
@@ -312,42 +318,45 @@ pub(super) fn destinations(blocks: &[Block], lang: Language) -> Option<View> {
             .font_weight(FontWeight::SEMI_BOLD)
             .into(),
     ];
+    let mut number = 0;
     for host in hosts {
-        let label = lang.pick("Cíl odkazu", "Link target");
-        let name = format!("{label} · {}", host.ascii);
-        let (prefix, domain) = host
-            .ascii
-            .split_at(host.bold_from.unwrap_or(host.ascii.len()));
-        let runs = [
-            (format!("{label} · {prefix}"), false),
-            (domain.to_owned(), true),
-        ]
-        .into_iter()
-        .filter(|(s, _)| !s.is_empty())
-        .map(|(text, is_bold)| {
-            RichTextInline::Run(RichTextRun {
-                text,
-                is_bold,
-                is_italic: false,
-            })
-        });
-        items.push(
-            RichTextBlock::new()
-                .automation_id("HtmlLinkTarget")
-                .automation_name(&name)
-                .paragraphs(RichText::single_paragraph(runs))
-                .text_wrapping(TextWrapping::Wrap)
-                .font_size(14.)
-                .is_text_selection_enabled(true)
-                .into(),
-        );
-        if let Some(name) = host.unicode {
-            items.push(
-                text(format!("Unicode · {name}"))
-                    .automation_id("HtmlLinkUnicode")
-                    .font_size(14.)
+        host_lines(&mut items, lang, &host, "HtmlLinkTarget");
+        let count = host.reviews.len();
+        let mut controls = Vec::<View>::new();
+        for choice in host.reviews {
+            let label = link_caption(&choice, lang);
+            let name = format!(
+                "{} · {label}",
+                lang.pick("Zkontrolovat odkaz", "Review link")
+            );
+            controls.push(
+                Button::new()
+                    .automation_id(format!("ReviewLink{number}"))
+                    .automation_name(&name)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .horizontal_content_alignment(HorizontalAlignment::Left)
+                    .content(text(&name).is_text_selection_enabled(false))
+                    .on_click(cx.message(Command::CheckLink(epoch, index, choice)))
                     .into(),
             );
+            number += 1;
+        }
+        if count > 3 {
+            let label = format!(
+                "{} · {count}",
+                lang.pick("Zkontrolovat odkazy", "Review links")
+            );
+            items.push(
+                Expander::new()
+                    .automation_id("ReviewList")
+                    .automation_name(&label)
+                    .header(text(&label).is_text_selection_enabled(false))
+                    .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                    .content(StackPanel::new().spacing(6.).children(controls))
+                    .into(),
+            );
+        } else {
+            items.extend(controls);
         }
     }
     Some(
@@ -361,4 +370,135 @@ pub(super) fn destinations(blocks: &[Block], lang: Language) -> Option<View> {
             .content(StackPanel::new().spacing(6.).children(items))
             .into(),
     )
+}
+
+fn host_lines(
+    items: &mut Vec<View>,
+    lang: Language,
+    host: &crate::html::domains::Destination,
+    id: &'static str,
+) {
+    let label = lang.pick("Cíl odkazu", "Link target");
+    let name = format!("{label} · {}", host.ascii);
+    let (prefix, domain) = host
+        .ascii
+        .split_at(host.bold_from.unwrap_or(host.ascii.len()));
+    let runs = [
+        (format!("{label} · {prefix}"), false),
+        (domain.to_owned(), true),
+    ]
+    .into_iter()
+    .filter(|(s, _)| !s.is_empty())
+    .map(|(text, is_bold)| {
+        RichTextInline::Run(RichTextRun {
+            text,
+            is_bold,
+            is_italic: false,
+        })
+    });
+    items.push(
+        RichTextBlock::new()
+            .automation_id(id)
+            .automation_name(&name)
+            .paragraphs(RichText::single_paragraph(runs))
+            .text_wrapping(TextWrapping::Wrap)
+            .font_size(14.)
+            .is_text_selection_enabled(true)
+            .into(),
+    );
+    if let Some(name) = &host.unicode {
+        items.push(
+            text(format!("Unicode · {name}"))
+                .automation_id("HtmlLinkUnicode")
+                .font_size(14.)
+                .into(),
+        );
+    }
+}
+fn link_caption(choice: &crate::html::Review, lang: Language) -> String {
+    let label = choice
+        .label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if label.is_empty() || label == choice.address {
+        return lang.pick("Odkaz bez popisku", "Unlabelled link").to_owned();
+    }
+    if label.chars().count() > 90 {
+        format!("{}…", label.chars().take(89).collect::<String>())
+    } else {
+        label
+    }
+}
+
+pub(super) fn review(
+    cx: &Ctx,
+    l: Language,
+    choice: &std::sync::Arc<crate::html::Review>,
+    failed: bool,
+    live: bool,
+) -> View {
+    let back = l.pick("Zpět ke zprávě", "Back to message");
+    let mut items: Vec<View> = vec![
+        Button::new()
+            .automation_id("CancelLink")
+            .content(back)
+            .on_click(cx.message(Command::CancelLink))
+            .into(),
+        text(l.pick("Kontrola odkazu", "Review link"))
+            .font_size(22.)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .into(),
+        text(l.pick("Popisek ze zprávy", "Label from message"))
+            .font_size(13.)
+            .into(),
+        text(link_caption(choice, l))
+            .automation_id("ReviewLabel")
+            .into(),
+    ];
+    let host = crate::html::domains::destination(&choice.address);
+    host_lines(&mut items, l, &host, "ReviewHost");
+    items.push(
+        text(l.pick("Úplná adresa HTTPS", "Full HTTPS address"))
+            .font_weight(FontWeight::SEMI_BOLD)
+            .into(),
+    );
+    items.push(text(&choice.address).automation_id("ReviewAddress").into());
+    if failed {
+        items.push(
+            text(l.pick(
+                "Prohlížeč se nepodařilo otevřít.",
+                "Could not open the browser.",
+            ))
+            .into(),
+        );
+    } else if live {
+        items.push(
+            text(l.pick(
+                "Po potvrzení se adresa otevře ve výchozím prohlížeči.",
+                "Confirm to open this address in your default browser.",
+            ))
+            .into(),
+        );
+        items.push(
+            Button::new()
+                .automation_id("ConfirmLink")
+                .content(l.pick("Otevřít v prohlížeči", "Open in browser"))
+                .on_click(cx.message(Command::ConfirmLink(choice.clone())))
+                .into(),
+        );
+    } else {
+        items.push(
+            text(l.pick(
+                "V ukázce nelze otevřít prohlížeč.",
+                "Opening a browser is disabled in this demo.",
+            ))
+            .automation_id("ReviewOffline")
+            .into(),
+        );
+    }
+    ScrollViewer::new()
+        .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+        .content(StackPanel::new().spacing(12.).margin(18.).children(items))
+        .into()
 }

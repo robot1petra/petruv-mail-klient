@@ -314,6 +314,17 @@ impl Client {
 
     fn reader(&self, cx: &Ctx, i: usize, item: &Item, width: f64) -> View {
         let l = self.lang;
+        if let Some((review, failed)) = &self.review {
+            return document::review(
+                cx,
+                l,
+                review,
+                *failed,
+                self.live_links
+                    && self.connection.account.is_some()
+                    && self.session.active().read_only,
+            );
+        }
         let m = &item.mail;
         let single = self.width <= 680.;
         let reply = l.pick("Odpovědět", "Reply");
@@ -624,7 +635,7 @@ impl Client {
             } else {
                 pieces.push(content);
             }
-            if let Some(panel) = document::destinations(blocks, l) {
+            if let Some(panel) = document::destinations(blocks, l, cx, self.session.epoch, i) {
                 pieces.push(panel);
             }
             let copy = crate::html::citation(blocks);
