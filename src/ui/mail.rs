@@ -447,15 +447,23 @@ impl Client {
                         .height(40.)
                         .width(40.),
                     text(&m.name)
+                        .automation_id("MessageDisplayName")
+                        .automation_name(&m.name)
+                        .max_lines(2)
+                        .text_trimming(TextTrimming::CharacterEllipsis)
                         .font_weight(FontWeight::SEMI_BOLD)
                         .grid_column(1)
                         .vertical_alignment(VerticalAlignment::Center),
                     inline(&m.time).grid_column(2).font_size(12.),
                 ))
                 .into(),
-            text(format!("{}  {}", l.pick("Od", "From"), m.from))
-                .automation_id("MessageFrom")
-                .into(),
+            text(format!(
+                "{}  {}",
+                l.pick("Od", "From"),
+                address_label(&m.from, l)
+            ))
+            .automation_id("MessageFrom")
+            .into(),
         ];
         if !m.sender.is_empty() && !m.sender.eq_ignore_ascii_case(&m.from) {
             pieces.push(
@@ -463,6 +471,21 @@ impl Client {
                     .automation_id("MessageSender")
                     .into(),
             );
+        }
+        // Keep a changed reply destination next to the sender, even when the
+        // message has many recipients or a long list of attachments.
+        if item.different_reply() {
+            pieces.push(address_warning(
+                "MessageReplyTo",
+                format!(
+                    "{} · {}",
+                    l.pick(
+                        "Pozor, odpověď půjde na jinou adresu",
+                        "Replies go to a different address"
+                    ),
+                    reply_addresses(item, l)
+                ),
+            ));
         }
         let to = if item.to.is_empty() {
             l.pick("Neuvedeno", "Not listed")
@@ -516,16 +539,6 @@ impl Client {
                     .to_owned(),
                 ));
             }
-        }
-        if item.different_reply() {
-            pieces.push(warning(format!(
-                "{} · {}",
-                l.pick(
-                    "Pozor, odpověď půjde na jinou adresu",
-                    "Replies go to a different address"
-                ),
-                m.reply_to.join("; ")
-            )));
         }
         if let Some(blocks) = &item.html
             && (!read_only
@@ -788,6 +801,7 @@ impl Client {
         ));
         let mut fields: Vec<View> = vec![
             text(format!("{} · {}", l.pick("Od", "From"), item.mail.from))
+                .automation_id("DraftFrom")
                 .font_weight(FontWeight::SEMI_BOLD)
                 .into(),
             input(Field::To, l.pick("Komu", "To"), &item.to)
@@ -811,6 +825,15 @@ impl Client {
         ];
         if let Some(source) = item.source {
             let original = &self.session.active().items[source];
+            fields.push(
+                text(format!(
+                    "{} · {}",
+                    l.pick("Původní adresa Od", "Original From"),
+                    address_label(&original.mail.from, l)
+                ))
+                .automation_id("OriginalFrom")
+                .into(),
+            );
             if !original.mail.sender.is_empty()
                 && !original
                     .mail
@@ -823,22 +846,40 @@ impl Client {
                         l.pick("Odeslal", "Sent by"),
                         original.mail.sender
                     ))
+                    .automation_id("OriginalSender")
                     .into(),
                 );
             }
             if original.different_reply() {
-                fields.push(warning(format!(
-                    "{} · {}\nReply-To · {}",
-                    l.pick("Původní odesílatel", "Original sender"),
-                    original.mail.from,
-                    original.mail.reply_to.join("; ")
-                )));
+                fields.push(address_warning(
+                    "OriginalReplyTo",
+                    format!("Reply-To · {}", reply_addresses(original, l)),
+                ));
+            }
+            if item.reply_all {
+                for (id, label, value) in [
+                    (
+                        "OriginalTo",
+                        l.pick("Původní Komu", "Original To"),
+                        &original.to,
+                    ),
+                    (
+                        "OriginalCc",
+                        l.pick("Původní kopie", "Original Cc"),
+                        &original.cc,
+                    ),
+                ] {
+                    if !value.is_empty() {
+                        fields.push(text(format!("{label} · {value}")).automation_id(id).into());
+                    }
+                }
             }
         }
         if item.review && !item.approved {
             fields.push(warning(l.pick("Odpověď míří do jiné domény nebo na více adres. Zkontrolujte všechny příjemce.","The reply goes to another domain or multiple addresses. Review all recipients.").into()));
             fields.push(
                 Button::new()
+                    .automation_id("ApproveRecipients")
                     .content(l.pick("Potvrdit příjemce", "Confirm recipients"))
                     .on_click(self.act(cx, Action::ApproveRecipients(id)))
                     .into(),
@@ -970,12 +1011,37 @@ fn incomplete_warning(l: Language) -> View {
         )
         .into()
 }
+fn address_label(value: &str, l: Language) -> &str {
+    if value.trim().is_empty() {
+        l.pick("Neuvedeno", "Not listed")
+    } else {
+        value
+    }
+}
+
+fn reply_addresses(item: &Item, l: Language) -> String {
+    item.mail
+        .reply_to
+        .iter()
+        .map(|value| address_label(value, l))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn address_warning(id: &'static str, value: String) -> View {
+    warning_box(text(value).automation_id(id))
+}
+
 fn warning(value: String) -> View {
+    warning_box(text(value))
+}
+
+fn warning_box(label: TextBlock) -> View {
     Border::new()
         .background(ThemeBrush::SystemCriticalBackground)
         .padding(12.)
         .corner_radius(6.)
-        .content(text(value))
+        .content(label)
         .into()
 }
 

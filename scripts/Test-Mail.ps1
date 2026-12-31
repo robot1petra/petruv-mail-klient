@@ -1192,6 +1192,50 @@ function Assert-DeliveredEvent([switch] $Detail) {
     }
 }
 
+function Assert-ReplyHeaders {
+    if ($Live -or !$owned) { throw 'Synthetic message required.' }
+    [void](Wait-PilotControl 'HtmlReady')
+    if (Get-PilotElements 'PilotLive') { throw 'Unexpected live account.' }
+    $script:stage = 'checking visible sender and reply destination in narrow reader'
+    $source = 'koordinace-vystav-a-vernisazi@atelier.example'
+    $agent = 'asistent@atelier.example'
+    $reply = 'rezervace@galerie.example'
+    $area = (Get-PilotElements 'HtmlBody').Current.BoundingRectangle
+    $prev = $area.Top
+    foreach ($entry in @(
+        @('MessageFrom',$source), @('MessageSender',$agent), @('MessageReplyTo',$reply)
+    )) {
+        $node = Get-PilotElements $entry[0]
+        $box = $node.Current.BoundingRectangle
+        $range = $node.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange
+        $lines = @($range.GetBoundingRectangles() | Where-Object Width -gt 0)
+        if ($node.Current.IsOffscreen -or $box.Top -lt $prev -or $box.Bottom -gt $area.Bottom -or
+            !$node.Current.Name.EndsWith($entry[1]) -or !$range.GetText(-1).TrimEnd().EndsWith($entry[1]) -or
+            !$lines.Count -or ($lines | Where-Object { $_.Left -lt $area.Left-1 -or $_.Right -gt $area.Right+1 })) {
+            throw 'Address not fully available in header.'
+        }
+        $prev = $box.Bottom
+    }
+    if ((Get-PilotElements 'MessageTo').Current.BoundingRectangle.Top -lt $prev) { throw 'Late warning.' }
+    Write-Host 'PASS  Long display name leaves From, Sender and Reply-To readable before recipients.'
+    (Get-PilotElements 'ReplyAll').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $field = Wait-PilotControl 'DraftTo'
+    $script:stage = 'checking reply-all addresses and required confirmation'
+    $pattern = [Windows.Automation.ValuePattern]::Pattern
+    if ($field.GetCurrentPattern($pattern).Current.Value -cne "$reply; host@atelier.example" -or
+        (Get-PilotElements 'DraftCc').GetCurrentPattern($pattern).Current.Value -cne 'tym@atelier.example' -or
+        (Get-PilotElements 'DraftBcc').GetCurrentPattern($pattern).Current.Value -ne '' -or
+        !(Get-PilotElements 'ApproveRecipients')) { throw 'Unexpected reply-all draft.' }
+    foreach ($entry in @(
+        @('DraftFrom','alex@studio.example'), @('OriginalFrom',$source), @('OriginalSender',$agent),
+        @('OriginalReplyTo',$reply), @('OriginalTo','alex@studio.example; host@atelier.example'),
+        @('OriginalCc','tym@atelier.example')
+    )) {
+        if (!(Get-PilotElements $entry[0]).Current.Name.EndsWith($entry[1])) { throw 'Missing original address.' }
+    }
+    Write-Host 'PASS  Reply-all shows original addresses, excludes self and Bcc, requires confirmation.'
+}
+
 function Assert-CalendarAttendance([string] $Id, [string] $View) {
     $script:stage = "checking attendance in $View"
     $names = @(Get-PilotElements $Id | ForEach-Object { $_.Current.Name })
@@ -1625,6 +1669,9 @@ try {
             $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
             $field = Wait-PilotControl 'DraftTo'
             $stage = "checking synthetic $actionId recipients and quote"
+            if (!(Get-PilotElements 'OriginalFrom').Current.Name.EndsWith('test@atelier.example') -or
+                (Get-PilotElements 'OriginalSender') -or (Get-PilotElements 'OriginalReplyTo') -or
+                (Get-PilotElements 'ApproveRecipients')) { throw 'Incorrect original sender or warning.' }
             $toValue = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
             if ($actionId -eq 'DraftForward') {
                 if ($toValue.Length -ne 0) { throw 'Unexpected forward recipient.' }
@@ -1634,6 +1681,12 @@ try {
                 $quote -match 'SKRYTO_|jiny-cil|javascript:|mereni\.example') { throw 'Unsafe quote.' }
             Write-Host "PASS  Synthetic $actionId has visible text and the expected recipient set."
         }
+        $stage = 'opening narrow synthetic reply test'
+        if ($Live -or !$owned -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+        $app.Dispose()
+        $app = $null
+        $app = Start-CheckedPilot @('--fixture','9','--width','360','--lang',$Lang)
+        Assert-ReplyHeaders
     } else {
         # The original live window remains open and signed in. Never submit a login.
         $app.Dispose()
