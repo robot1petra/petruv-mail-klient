@@ -297,17 +297,21 @@ fn folder_url(key: &str) -> Result<Url, GraphError> {
     Ok(url)
 }
 
+pub(crate) fn valid_search(raw: &str) -> bool {
+    let term = raw.trim();
+    !term.is_empty()
+        && term.chars().count() <= 256
+        && !term
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\\'))
+}
+
 fn list_url(folder: &str, search: Option<&str>) -> Result<Url, GraphError> {
     let Some(raw) = search else {
         return folder_url(folder);
     };
     let term = raw.trim();
-    if term.is_empty()
-        || term.chars().count() > 256
-        || term
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '"' | '\\'))
-    {
+    if !valid_search(term) {
         return Err(InvalidData);
     }
     let mut url = endpoint(
@@ -792,6 +796,11 @@ mod tests {
 
     #[test]
     fn account_search_and_paging_stay_scoped() {
+        assert!(valid_search(&"ř".repeat(256)));
+        for invalid in [" ", "a\nb", "a\\b", "a\"b", &"ř".repeat(257)] {
+            assert!(!valid_search(invalid));
+            assert!(list_url("inbox", Some(invalid)).is_err());
+        }
         let url = list_url("inbox", Some("škola & text")).unwrap();
         assert_eq!(url.path(), "/v1.0/me/messages");
         assert!(

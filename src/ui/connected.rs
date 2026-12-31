@@ -5,6 +5,7 @@ use crate::connection::{Account, Failure};
 use crate::graph::GraphError;
 use crate::graph::folders::Directory;
 use std::sync::Arc;
+mod search;
 
 #[derive(Default)]
 pub(super) struct Pictures {
@@ -22,7 +23,7 @@ pub(super) struct Connection {
     pub event_notes: Option<Result<crate::graph::EventNotes, GraphError>>,
     pub pictures: Pictures,
     pub address: String,
-    pub query: String,
+    pub search: search::Search,
     pub account: Option<Account>,
     pub task: Option<ComponentTask>,
     pub attachment_task: Option<ComponentTask>,
@@ -54,6 +55,7 @@ pub enum Request {
     Refresh,
     Query(u64, String),
     SubmitSearch,
+    ClearSearch,
     More,
     OpenFolder(Folder),
     Connected(Result<Account, Failure>, bool),
@@ -174,6 +176,9 @@ impl Client {
                 link.task = None;
                 match result {
                     Ok(account) => {
+                        link.body_task = None;
+                        link.attachment_task = None;
+                        link.pictures = Pictures::default();
                         link.directories.clear();
                         let reload = if refreshed
                             && link
@@ -192,7 +197,7 @@ impl Client {
                             self.session.select_loaded_folder(account.folder);
                             None
                         };
-                        link.query = account.search.clone().unwrap_or_default();
+                        link.search.loaded(account.search.as_deref(), refreshed);
                         link.account = Some(account);
                         link.refreshed = refreshed;
                         link.error = None;
@@ -215,7 +220,9 @@ impl Client {
                                 Failure::Read(GraphError::Access | GraphError::WrongAccount)
                             ) =>
                     {
-                        link.error = Some(error)
+                        if !link.search.failed(error) {
+                            link.error = Some(error);
+                        }
                     }
                     Err(error) => self.disconnect(Some(error)),
                 }
@@ -273,6 +280,12 @@ impl Client {
                     }
                     Err(error) => link.error = Some(error),
                 }
+            }
+            Query(epoch, s)
+                if epoch == self.session.epoch
+                    && link.account.as_ref().is_some_and(Account::is_live) =>
+            {
+                link.search.edit(s);
             }
             _ if link.task.is_some() => {}
             BrowseFolders(epoch, action) if epoch == self.session.epoch && !self.calendar => {
@@ -418,24 +431,34 @@ impl Client {
                     }));
                 }
             }
-            Query(epoch, s) if epoch == self.session.epoch && link.account.is_some() => {
-                link.query = s;
-            }
-            SubmitSearch | More => {
-                if let Some(account) = link.account.clone() {
+            SubmitSearch | ClearSearch | More => {
+                if let Some(account) = link.account.clone().filter(Account::is_live) {
+                    if matches!(req, ClearSearch) {
+                        link.search = Default::default();
+                        if account.search.is_none() {
+                            return;
+                        }
+                    }
                     let more = matches!(req, More);
-                    let query = link.query.clone();
+                    if more && link.search.changed(account.search.as_deref()) {
+                        return;
+                    }
                     link.refreshed = false;
-                    link.body_task = None;
-                    link.attachment_task = None;
-                    link.pictures = Pictures::default();
                     link.error = None;
+                    let query = if more {
+                        None
+                    } else {
+                        let Some(value) = link.search.start() else {
+                            return;
+                        };
+                        Some(value)
+                    };
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(
-                            if more {
-                                account.more()
-                            } else {
+                            if let Some(query) = query {
                                 account.search_mail(query)
+                            } else {
+                                account.more()
                             },
                             more,
                         ))
@@ -860,6 +883,10 @@ impl Client {
             tabs.push(
                 tool(Symbol::Find, label, self.width >= 860.)
                     .automation_id("SearchServer")
+                    .is_enabled(
+                        self.connection.task.is_none()
+                            && (self.width > 680. || self.session.active().selected.is_none()),
+                    )
                     .on_click(cx.message(Command::Network(Request::SubmitSearch)))
                     .tooltip(label),
             );
@@ -873,6 +900,12 @@ impl Client {
                 tabs.push(
                     tool(Symbol::Download, label, self.width >= 1050.)
                         .automation_id("LoadMore")
+                        .is_enabled(
+                            self.connection.task.is_none()
+                                && self.connection.account.as_ref().is_some_and(|a| {
+                                    !self.connection.search.changed(a.search.as_deref())
+                                }),
+                        )
                         .on_click(cx.message(Command::Network(Request::More)))
                         .tooltip(label),
                 );

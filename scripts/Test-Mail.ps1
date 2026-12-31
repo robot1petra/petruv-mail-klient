@@ -1662,8 +1662,54 @@ try {
         [void](Wait-PilotControl 'PilotResults')
         Assert-DeliveredMail 'HTML'
         Write-Host 'PASS  Server search found delivered HTML by body marker.'
-        Invoke-PilotButton 'PilotFolderInbox'
-        [void](Wait-PilotControl 'PilotListInbox')
+        $stage = 'checking the applied query before editing'
+        $applied = (Wait-PilotControl 'SearchApplied').Current.Name
+        if (!$applied.EndsWith('KONEC-HTML')) { throw 'Incorrect applied query.' }
+        $valuePattern = [System.Windows.Automation.ValuePattern]::Pattern
+        (Wait-PilotControl 'Search').GetCurrentPattern($valuePattern).SetValue('bad"query')
+        [void](Wait-PilotControl 'SearchEdited')
+        Invoke-PilotButton 'SearchServer'
+        [void](Wait-PilotControl 'SearchInvalid')
+        if ((Get-PilotElements 'SearchApplied').Current.Name -cne $applied -or
+            !(Get-PilotElements 'PilotMessage0') -or (Get-PilotElements 'SearchEmpty')) {
+            throw 'Invalid search replaced the current results.'
+        }
+        Write-Host 'PASS  Edited and invalid queries preserve the last applied search and results.'
+        $stage = 'checking an empty server search'
+        $missingTerm = 'PetrMailNoMatch' + [guid]::NewGuid().ToString('N')
+        (Wait-PilotControl 'Search').GetCurrentPattern($valuePattern).SetValue($missingTerm)
+        [void](Wait-PilotControl 'SearchEdited' -Absent 'SearchInvalid')
+        Invoke-PilotButton 'SearchServer'
+        [void](Wait-PilotControl 'SearchEmpty' -Absent 'SearchLoading')
+        if (!(Get-PilotElements 'SearchApplied').Current.Name.EndsWith($missingTerm) -or
+            (Get-PilotElements 'SearchFailed') -or (Get-PilotElements 'PilotMessage0')) {
+            throw 'An empty result was confused with an error or stale results.'
+        }
+        Invoke-PilotButton 'ClearSearch'
+        [void](Wait-PilotControl 'PilotListInbox' -Absent 'SearchApplied')
+        [void](Wait-PilotControl 'PilotMessage0')
+        if ((Get-PilotElements 'Search').GetCurrentPattern($valuePattern).Current.Value) { throw 'Search not cleared.' }
+        Write-Host 'PASS  Successful empty server search and explicit return to the original folder.'
+        $needle = "Petr Mail $([char]183) $DeliveryTag $([char]183) HTML"
+        foreach ($field in 'subject','from') {
+            $stage = "verifying $field server search"
+            $term = if ($field -eq 'subject') {'subject:Petr'} else { 'from:' + $expectedAccount }
+            (Wait-PilotControl 'Search').GetCurrentPattern($valuePattern).SetValue($term)
+            [void](Wait-PilotControl 'SearchEdited')
+            Invoke-PilotButton 'SearchServer'
+            $applied = Wait-PilotControl @('SearchApplied','SearchFailed') -Absent 'SearchLoading'
+            if (!$applied.Current.Name.EndsWith($term)) {throw 'Wrong scope.'}
+            $stage = "checking exact synthetic subject for $field"
+            $found = $false
+            foreach ($n in 0..49) {
+                $row = Get-PilotElements "PilotMessage$n"
+                if ($row -and $row.Current.Name.Contains($needle)) {$found = $true;break}
+            }
+            if (!$found) {throw 'Expected test message not present.'}
+            Write-Host "PASS  $field search returned the tagged HTML message."
+            Invoke-PilotButton 'ClearSearch'
+            [void](Wait-PilotControl 'PilotListInbox' -Absent 'SearchApplied')
+        }
     }
     Invoke-PilotButton 'PilotCalendar'
     [void](Wait-PilotControl 'PilotWeekDay0')
