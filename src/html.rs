@@ -167,6 +167,7 @@ struct Builder {
     pending_joins: Vec<(usize, usize)>,
     boundary: usize,
     suppression: std::rc::Rc<std::collections::HashSet<usize>>,
+    typography: std::rc::Rc<std::collections::HashMap<usize, crate::inspection::Typography>>,
     l: Language,
     blocks: Vec<Block>,
     pending_links: Vec<Link>,
@@ -287,6 +288,7 @@ impl Builder {
             pending_joins: Vec::new(),
             boundary: 0,
             suppression: Default::default(),
+            typography: Default::default(),
             blocks: vec![],
             pending_links: vec![],
             link_label: None,
@@ -561,6 +563,28 @@ impl Builder {
             }
         }
     }
+    fn typography_for(&self, el: Element<'_>, mut s: Style) -> Style {
+        let tag = name(el);
+        let hints = self
+            .typography
+            .get(&crate::inspection::key(el))
+            .copied()
+            .unwrap_or_default();
+        s.bold = hints
+            .bold
+            .unwrap_or(s.bold || matches!(tag, "b" | "strong" | "th"));
+        s.italic = hints
+            .italic
+            .unwrap_or(s.italic || matches!(tag, "i" | "em" | "cite"));
+        if let Some(centered) = hints.centered {
+            s.centered = centered;
+        } else if let Some(align) = el.attr("align").filter(|v| !v.trim().is_empty()) {
+            s.centered = align.trim().eq_ignore_ascii_case("center");
+        } else if tag == "center" {
+            s.centered = true;
+        }
+        s
+    }
     fn element(&mut self, el: Element<'_>, mut s: Style) {
         let l = self.l;
         let tag = name(el);
@@ -583,17 +607,7 @@ impl Builder {
             return;
         }
         s.depth += 1;
-        s.bold |= matches!(tag, "b" | "strong" | "th")
-            || matches!(
-                style_value(el, "font-weight"),
-                "bold" | "600" | "700" | "800" | "900"
-            );
-        if matches!(
-            style_value(el, "font-weight"),
-            "normal" | "400" | "300" | "200" | "100"
-        ) {
-            s.bold = false;
-        }
+        s = self.typography_for(el, s);
         // Some email generators select a named font face instead of a numeric weight.
         // Project the hint only. The renderer never loads a font from a message.
         if let Some(face) = style_value(el, "font-family")
@@ -613,17 +627,8 @@ impl Builder {
             .iter()
             .any(|suffix| face.ends_with(suffix));
         }
-        s.italic |= matches!(tag, "i" | "em" | "cite") || style_value(el, "font-style") == "italic";
         s.heading |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
         // Map typographic hints to a small native hierarchy. Never pass CSS to WinUI.
-        let align = el
-            .attr("align")
-            .unwrap_or_else(|| style_value(el, "text-align"));
-        if !align.is_empty() {
-            s.centered = align.eq_ignore_ascii_case("center");
-        } else if tag == "center" {
-            s.centered = true;
-        }
         let size = style_value(el, "font-size");
         let px = size
             .strip_suffix("px")
@@ -898,7 +903,7 @@ impl Builder {
         {
             match name(child) {
                 "caption" => {
-                    self.children(child, Style { bold: true, ..s });
+                    self.children(child, self.typography_for(child, Style { bold: true, ..s }));
                     self.flush();
                 }
                 "tr" => rows.push(child),
@@ -917,6 +922,12 @@ impl Builder {
         let mut cells = vec![];
         let mut cols = 0;
         for (row, tr) in rows.iter().enumerate() {
+            let group = tr
+                .parent()
+                .and_then(Element::wrap)
+                .filter(|e| matches!(name(*e), "thead" | "tbody" | "tfoot"));
+            let row_style =
+                self.typography_for(*tr, group.map_or(s, |g| self.typography_for(g, s)));
             let mut col = 0;
             for td in tr.child_elements().filter(|e| {
                 matches!(name(*e), "td" | "th")
@@ -940,8 +951,9 @@ impl Builder {
                 busy[col..col + across].fill(row + down);
                 let mut builder = Self::new(self.l);
                 builder.suppression = self.suppression.clone();
+                builder.typography = self.typography.clone();
                 builder.joins = self.joins.clone();
-                builder.element(td, s);
+                builder.element(td, row_style);
                 builder.flush();
                 cells.push(Cell {
                     row,
@@ -1025,6 +1037,7 @@ pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
             ..Default::default()
         });
         b.suppression = std::rc::Rc::new(findings.suppressed);
+        b.typography = std::rc::Rc::new(findings.typography);
         b.element(html.root_element(), Style::default());
         b.flush();
         let incomplete=findings.incomplete || b.blocks.iter().any(|b|matches!(b,Block::Placeholder{label,..} if label==l.pick("Příliš hluboké vnoření","Nesting limit reached")));
@@ -1674,6 +1687,60 @@ pub fn plain(blocks: &[Block]) -> String {
 mod tests {
     use super::*;
     use Language::{Cs, En};
+
+    #[test]
+    fn native_typography_follows_specificity_and_resets_inside_a_paragraph() {
+        let blocks = convert(
+            r#"<style>p{font-weight:normal} .lead{font-weight:BOLD; font-style:italic; text-align:center}
+            #intro{font-weight:700 !important}</style><p id="intro" class="lead" align="left" style="font-weight:400">A<span style="font-style:normal;font-weight:normal">B</span>C</p>"#,
+            En,
+        );
+        let Block::Paragraph { centered, runs, .. } = &blocks[0] else {
+            panic!()
+        };
+        assert!(*centered);
+        assert_eq!(
+            runs.iter()
+                .map(|r| (r.text.as_str(), r.bold, r.italic))
+                .collect::<Vec<_>>(),
+            [("A", true, true), ("B", false, false), ("C", true, true)]
+        );
+        assert_eq!(citation(&blocks).trim(), "ABC");
+    }
+
+    #[test]
+    fn table_typography_uses_source_order_and_inline_priority() {
+        let blocks = convert(
+            "<style>.a,.b{font-weight:normal}.a{font-weight:600}.b{font-style:italic}tbody{text-align:center}tr{font-style:italic}</style><table><tr><td class='a b' style='font-style:normal ! IMPORTANT; font-style:italic'>Price</td><th>12</th></tr></table>",
+            En,
+        );
+        let Block::Table { cells, .. } = &blocks[0] else {
+            panic!()
+        };
+        let Block::Paragraph { runs, .. } = &cells[0].content[0] else {
+            panic!()
+        };
+        assert!(runs[0].bold && !runs[0].italic);
+        assert!(
+            matches!(&cells[1].content[0],Block::Paragraph{runs,centered:true,..} if runs[0].italic)
+        );
+    }
+
+    #[test]
+    fn formatting_budget_cannot_displace_hidden_content_checks() {
+        let rules = (0..520)
+            .map(|i| format!(".c{i}{{font-weight:bold}}"))
+            .collect::<String>();
+        let blocks = convert(
+            &format!(
+                "<style>{rules}.secret{{color:white;background-color:white}}</style><p>Visible</p><p class='secret'>HIDDEN</p>"
+            ),
+            En,
+        );
+        assert!(!plain(&blocks).contains("HIDDEN"));
+        assert_eq!(citation(&blocks).trim(), "Visible");
+        assert!(blocks.iter().any(|b|matches!(b,Block::Inspection{entries,incomplete:false} if entries.iter().any(|e|e.text.contains("HIDDEN")))));
+    }
 
     #[test]
     fn list_ordinals_and_paragraphs_survive_reading_and_quoting() {
