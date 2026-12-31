@@ -249,7 +249,8 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $Case.attachmentVerified = $true
         }
         if ($Number -in 5,6,8) {
-            $count = if ($Number -eq 5) { 12 } elseif ($Number -eq 6) { 3 } else { 1 }
+            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA','RGB','PAPER','CLEAR')
+            $count = if ($Number -eq 5) { $tokens.Count } elseif ($Number -eq 6) { 3 } else { 1 }
             $panel = Get-Sentinel $root 'InspectionPanel' $app.Id
             if (!$panel -or !$panel.Current.Name.EndsWith("($count)")) { throw 'Unexpected hidden content count.' }
         }
@@ -260,7 +261,6 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $filter = [System.Windows.Automation.PropertyCondition]::new(
                 [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'InspectionFinding')
             $findings = $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)
-            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA')
             if ($findings.Count -ne $tokens.Count) { throw 'Missing inspection entries.' }
             $expectedPrefix = if ($Case.language -eq 'cs') { 'Upozorn' } else { 'Warning' }
             foreach ($token in $tokens) {

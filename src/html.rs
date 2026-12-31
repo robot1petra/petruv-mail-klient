@@ -2075,6 +2075,9 @@ mod tests {
                 "CLASS",
                 "PARENT",
                 "ALPHA",
+                "RGB",
+                "PAPER",
+                "CLEAR",
             ];
             assert_eq!(entries.len(), names.len());
             for (e, name) in entries.iter().zip(names) {
