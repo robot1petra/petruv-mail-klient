@@ -173,6 +173,9 @@ pub(super) fn render(
                     let mut items = Vec::<View>::new();
                     for cell in [left, right] {
                         for (row, block) in cell.content.iter().enumerate() {
+                            if matches!(block, Block::Link(_)) {
+                                continue;
+                            }
                             items.push(
                                 Border::new()
                                     .grid_column(cell.col as i32)
@@ -251,14 +254,7 @@ pub(super) fn render(
                     .content(table)
                     .into()
             }
-            Block::Link(target) => text(format!(
-                "{} · {target}",
-                lang.pick("Cíl odkazu", "Link target")
-            ))
-            .automation_id("HtmlLinkTarget")
-            .font_size(12.)
-            .foreground(ThemeBrush::AccentText)
-            .into(),
+            Block::Link(_) => continue,
             Block::Placeholder {
                 label, logo: true, ..
             } if logo => {
@@ -304,4 +300,65 @@ pub(super) fn render(
         result.push(v)
     }
     StackPanel::new().spacing(10.).children(result).into()
+}
+
+pub(super) fn destinations(blocks: &[Block], lang: Language) -> Option<View> {
+    let hosts = crate::html::domains::collect(blocks);
+    if hosts.is_empty() {
+        return None;
+    }
+    let mut items: Vec<View> = vec![
+        text(lang.pick("Cíle odkazů ve zprávě", "Link destinations in this message"))
+            .font_weight(FontWeight::SEMI_BOLD)
+            .into(),
+    ];
+    for host in hosts {
+        let label = lang.pick("Cíl odkazu", "Link target");
+        let name = format!("{label} · {}", host.ascii);
+        let (prefix, domain) = host
+            .ascii
+            .split_at(host.bold_from.unwrap_or(host.ascii.len()));
+        let runs = [
+            (format!("{label} · {prefix}"), false),
+            (domain.to_owned(), true),
+        ]
+        .into_iter()
+        .filter(|(s, _)| !s.is_empty())
+        .map(|(text, is_bold)| {
+            RichTextInline::Run(RichTextRun {
+                text,
+                is_bold,
+                is_italic: false,
+            })
+        });
+        items.push(
+            RichTextBlock::new()
+                .automation_id("HtmlLinkTarget")
+                .automation_name(&name)
+                .paragraphs(RichText::single_paragraph(runs))
+                .text_wrapping(TextWrapping::Wrap)
+                .font_size(14.)
+                .is_text_selection_enabled(true)
+                .into(),
+        );
+        if let Some(name) = host.unicode {
+            items.push(
+                text(format!("Unicode · {name}"))
+                    .automation_id("HtmlLinkUnicode")
+                    .font_size(14.)
+                    .into(),
+            );
+        }
+    }
+    Some(
+        Border::new()
+            .automation_id("LinkDestinations")
+            .padding(12.)
+            .corner_radius(6.)
+            .background(ThemeBrush::CardBackground)
+            .border_thickness(1.)
+            .border_brush(ThemeBrush::CardStroke)
+            .content(StackPanel::new().spacing(6.).children(items))
+            .into(),
+    )
 }

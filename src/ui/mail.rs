@@ -624,6 +624,9 @@ impl Client {
             } else {
                 pieces.push(content);
             }
+            if let Some(panel) = document::destinations(blocks, l) {
+                pieces.push(panel);
+            }
             let copy = crate::html::citation(blocks);
             if !copy.is_empty() {
                 let label = l.pick("Vybrat text pro kopírování", "Select text to copy");

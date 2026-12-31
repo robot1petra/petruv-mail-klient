@@ -309,7 +309,7 @@ impl Client {
             self.connection.body_task = Some(cx.spawn_background(move |_| {
                 // Keep the in-flight state observable for the offline UI regression test.
                 if offline {
-                    std::thread::sleep(std::time::Duration::from_millis(900));
+                    std::thread::sleep(std::time::Duration::from_millis(2500));
                 }
                 Command::Network(Request::Body(
                     epoch,

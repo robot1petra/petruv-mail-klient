@@ -303,13 +303,32 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $contentId)
             $paragraphs = $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
             if ($Number -eq 9) {
-                foreach ($id in 'HtmlNotice','HtmlLinkTarget') {
+                foreach ($id in 'HtmlNotice','HtmlLinkTarget','HtmlLinkUnicode') {
                     $filter = [System.Windows.Automation.PropertyCondition]::new(
                         [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
                     foreach ($node in $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $filter)) {
                         $item = $node.Current
                         if ($item.IsOffscreen -or !$item.BoundingRectangle.IntersectsWith($rect) -or $item.ProcessId -ne $app.Id) { continue }
                         if ($id -eq 'HtmlLinkTarget' -and $item.Name.EndsWith('destination.example')) { $Case.target = $true }
+                        if ($id -eq 'HtmlLinkTarget' -and $item.Name.EndsWith(' xn--bcher-kva.example')) { $Case.asciiHost = $true }
+                        if ($id -eq 'HtmlLinkUnicode' -and $item.Name.EndsWith((' b' + [char]0xfc + 'cher.example'))) { $Case.unicodeHost = $true }
+                        if ($id -eq 'HtmlLinkTarget' -and $item.Name.EndsWith(' login.microsoft.com.example.org')) {
+                            $pattern = $node.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+                            $line = $pattern.DocumentRange.GetText(-1)
+                            $weights = foreach ($part in 'microsoft','example.org') {
+                                $pos = $line.IndexOf($part)
+                                if ($pos -lt 0) { throw 'Missing domain segment.' }
+                                $range = $pattern.DocumentRange.Clone()
+                                $ep = [System.Windows.Automation.Text.TextPatternRangeEndpoint]
+                                $unit = [System.Windows.Automation.Text.TextUnit]::Character
+                                [void]$range.MoveEndpointByUnit($ep::Start,$unit,($pos + 2))
+                                $range.MoveEndpointByRange($ep::End,$range,$ep::Start)
+                                [void]$range.MoveEndpointByUnit($ep::End,$unit,1)
+                                [int]$range.GetAttributeValue([System.Windows.Automation.TextPattern]::FontWeightAttribute)
+                            }
+                            if ($weights[0] -ge $weights[1]) { throw 'Registrable domain is not emphasized.' }
+                            $Case.domainWeights = @($weights)
+                        }
                         if ($id -eq 'HtmlNotice') {
                             $form = if ($Case.language -eq 'cs') { 'Formul' } else { 'Form disabled' }
                             $button = if ($Case.language -eq 'cs') { 'Neaktivn' } else { 'Disabled button' }
@@ -396,7 +415,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $next)
             $page++
         } while ($true)
-        if ($FullScroll -and $Number -eq 9 -and !($Case.target -and $Case.form -and $Case.button)) {
+        if ($FullScroll -and $Number -eq 9 -and !($Case.target -and $Case.asciiHost -and $Case.unicodeHost -and $Case.domainWeights.Count -eq 2 -and $Case.form -and $Case.button)) {
             throw 'Missing link target or disabled control notices.'
         }
         if ($FullScroll -and $Number -eq 8) {
@@ -441,7 +460,7 @@ try {
             $case = [ordered]@{
                 language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}; footerXs = @{}
                 imageWarning = $false; findings = 0; attachmentVerified = $false
-                target = $false; form = $false; button = $false
+                target = $false; asciiHost = $false; unicodeHost = $false; domainWeights = @(); form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false
                 blank = $false; pages = @(); error = $null; observed = @(); missing = @()
