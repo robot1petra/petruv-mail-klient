@@ -672,6 +672,17 @@ try {
             }
             if (Get-PilotElements 'ReviewLink2') { throw 'Unexpected hidden link.' }
             Write-Host 'PASS  Two exact labels, HTTPS addresses and hosts reviewed and cancelled offline.'
+            $stage = 'checking that CID pixels require a user action'
+            if ((Get-PilotElements 'InlinePicture') -or (Get-PilotElements 'InlineRendered')) { throw 'Inline image shown without a request.' }
+            Show-ReaderControl 'ShowInline'
+            Invoke-PilotButton 'ShowInline'
+            Show-ReaderControl 'InlineRendered'
+            Show-ReaderControl 'InlinePicture'
+            $image = Wait-PilotControl 'InlinePicture'
+            $stage = 'checking opened inline picture'
+            if ($image.Current.Name -cne 'Pilot CID' -or $image.Current.BoundingRectangle.Width -lt 100 -or
+                $image.Current.BoundingRectangle.Height -lt 40 -or (Get-PilotElements 'InlineError')) { throw 'Bad inline image.' }
+            Write-Host 'PASS  Inline PNG requested, isolated, opened and displayed.'
             Invoke-PilotButton 'PilotMessage1'
             [void](Wait-PilotControl 'PilotBodyLoading')
             $notice = Wait-PilotControl 'IncompleteInspection'
@@ -681,7 +692,7 @@ try {
             if (!$notice.Current.Name.StartsWith($prefix) -or $fallback.Current.Name -cne 'PLAIN-FALLBACK a[U+200B]b END-PLAIN') {
                 throw 'Missing visible fallback warning or Unicode marker.'
             }
-            foreach ($old in 'HtmlParagraph','HtmlLinkTarget','HtmlLinkUnicode','CopyPanel','InspectionPanel','InspectionFinding','AttachmentName','AttachmentDetails') {
+            foreach ($old in 'InlinePicture','InlineRendered','ShowInline','HtmlParagraph','HtmlLinkTarget','HtmlLinkUnicode','CopyPanel','InspectionPanel','InspectionFinding','AttachmentName','AttachmentDetails') {
                 if (Get-PilotElements $old) { throw 'Previous reader data retained.' }
             }
             Write-Host 'PASS  Unverified text has a warning, visible Unicode marker and no previous metadata.'
@@ -689,6 +700,8 @@ try {
             [void](Wait-PilotControl 'PilotBody')
             [void](Wait-PilotControl 'HtmlParagraph')
             if (Get-PilotElements 'IncompleteInspection') { throw 'Fallback warning retained.' }
+            if ((Get-PilotElements 'InlinePicture') -or (Get-PilotElements 'InlineRendered') -or !(Get-PilotElements 'ShowInline')) { throw 'Previous CID grant retained.' }
+            Write-Host 'PASS  CID grant expired when changing messages.'
             Write-Host 'PASS  Inspected HTML restored after plain fallback.'
         }
         Write-Host 'PASS  Message body view.'

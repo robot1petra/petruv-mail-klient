@@ -25,7 +25,7 @@ use windows_sys::Win32::{
     },
 };
 
-const LIMIT: usize = 5 * 1024 * 1024;
+const LIMIT: usize = crate::inline::MAX_BYTES;
 
 struct Sid(*mut std::ffi::c_void);
 impl Drop for Sid {
@@ -99,16 +99,24 @@ pub fn worker() -> bool {
     };
     let mut data = Vec::new();
     if reader
-        .take((LIMIT + 2) as u64)
+        .take((LIMIT + 6) as u64)
         .read_to_end(&mut data)
         .is_err()
-        || data.len() > LIMIT + 1
+        || data.len() > LIMIT + 5
     {
         return false;
     }
     let Some((&lang, bytes)) = data.split_first() else {
         return false;
     };
+    if matches!(lang, crate::inline::PNG | crate::inline::JPEG) && bytes.len() >= 4 {
+        let remaining = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        return crate::inline::decode(lang, &bytes[4..], remaining)
+            .is_some_and(|frame| writer.write_all(&frame).is_ok());
+    }
+    if lang > 1 || bytes.len() > LIMIT {
+        return false;
+    }
     let Ok(input) = std::str::from_utf8(bytes) else {
         return false;
     };
@@ -131,6 +139,15 @@ pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
 }
 pub fn probe() -> i32 {
     let mut stage = 10;
+    if picture(
+        crate::inline::PNG,
+        crate::inline::sample(),
+        crate::inline::TOTAL,
+    )
+    .is_none()
+    {
+        return 33;
+    }
     for (index, input) in html::safety::SAMPLES.iter().enumerate() {
         let Some(blocks) = project((*input).to_owned(), Language::En, &mut stage) else {
             return stage;
@@ -142,6 +159,29 @@ pub fn probe() -> i32 {
     0
 }
 fn project(input: String, lang: Language, stage: &mut i32) -> Option<Vec<Block>> {
+    let data = exchange(input.into_bytes(), u8::from(lang == Language::En), 0, stage)?;
+    let mut blocks: Vec<Block> = serde_json::from_slice(&data).ok()?;
+    *stage = 19;
+    html::validate(&mut blocks).then(|| html::newsletter(blocks, lang))
+}
+pub(crate) fn picture(
+    kind: u8,
+    bytes: Vec<u8>,
+    remaining: usize,
+) -> Option<crate::inline::Picture> {
+    if !matches!(kind, crate::inline::PNG | crate::inline::JPEG) || remaining > crate::inline::TOTAL
+    {
+        return None;
+    }
+    let raw = exchange(bytes, kind, remaining, &mut 0)?;
+    crate::inline::checked(&raw, remaining)
+}
+fn exchange(input: Vec<u8>, kind: u8, remaining: usize, stage: &mut i32) -> Option<Vec<u8>> {
+    let output_limit = if kind < 2 {
+        LIMIT
+    } else {
+        crate::inline::RAW_LIMIT.min(remaining + 9)
+    };
     if input.is_empty() || input.len() > LIMIT {
         return None;
     }
@@ -308,15 +348,18 @@ fn project(input: String, lang: Language, stage: &mut i32) -> Option<Vec<Block>>
     drop((child_in, child_out));
     let io = std::thread::Builder::new()
         .spawn(move || {
-            writer.write_all(&[u8::from(lang == Language::En)]).ok()?;
-            writer.write_all(input.as_bytes()).ok()?;
+            writer.write_all(&[kind]).ok()?;
+            if kind >= 2 {
+                writer.write_all(&(remaining as u32).to_le_bytes()).ok()?;
+            }
+            writer.write_all(&input).ok()?;
             drop(writer);
             let mut data = Vec::new();
             reader
-                .take((LIMIT + 1) as u64)
+                .take((output_limit + 1) as u64)
                 .read_to_end(&mut data)
                 .ok()?;
-            (data.len() <= LIMIT).then_some(data)
+            (data.len() <= output_limit).then_some(data)
         })
         .ok()?;
     let mut code = 1;
@@ -332,7 +375,5 @@ fn project(input: String, lang: Language, stage: &mut i32) -> Option<Vec<Block>>
         return None;
     }
     *stage = 18;
-    let mut blocks: Vec<Block> = serde_json::from_slice(&io.join().ok()??).ok()?;
-    *stage = 19;
-    html::validate(&mut blocks).then(|| html::newsletter(blocks, lang))
+    io.join().ok()?
 }

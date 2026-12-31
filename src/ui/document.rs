@@ -1,6 +1,13 @@
-//! Projection of inert runs. There is deliberately no hyperlink, URI, shell or encoded image sink.
+//! Projection of inert runs and locally encoded, verified frames. No URL source.
 use super::*;
 use crate::html::Block;
+pub(super) struct Images<'a> {
+    pub state: &'a connected::Pictures,
+    pub cx: &'a Ctx,
+    pub epoch: u64,
+    pub request: u64,
+    pub index: usize,
+}
 pub(super) fn render(
     blocks: &[Block],
     lang: Language,
@@ -8,6 +15,7 @@ pub(super) fn render(
     logo: bool,
     compact_images: bool,
     reveal: Callback<()>,
+    images: &Images<'_>,
 ) -> View {
     let mut result = Vec::new();
     let hidden = lang.pick("Skrytý obsah", "Hidden content");
@@ -202,6 +210,7 @@ pub(super) fn render(
                             logo,
                             true,
                             reveal.clone(),
+                            images,
                         ));
                     }
                     continue;
@@ -283,6 +292,7 @@ pub(super) fn render(
                                         logo,
                                         true,
                                         reveal.clone(),
+                                        images,
                                     ))
                                     .into(),
                             );
@@ -322,6 +332,7 @@ pub(super) fn render(
                                 logo,
                                 true,
                                 reveal.clone(),
+                                images,
                             ));
                         if c.header {
                             cell.background(ThemeBrush::CardBackground).into()
@@ -342,6 +353,43 @@ pub(super) fn render(
                     .into()
             }
             Block::Link(_) => continue,
+            Block::Placeholder {
+                cid: Some(id),
+                label,
+                ..
+            } if images.state.data.contains_key(id) => {
+                let image = &images.state.data[id];
+                let width = f64::from(image.width).min(available.max(1.)).min(720.);
+                let height =
+                    (width * f64::from(image.height) / f64::from(image.width)).clamp(1., 640.);
+                let event = |ok| {
+                    images
+                        .cx
+                        .message(Command::Network(connected::Request::InlineDisplay(
+                            images.epoch,
+                            images.request,
+                            images.index,
+                            id.clone(),
+                            ok,
+                        )))
+                };
+                let alt = label
+                    .split_once(" · ")
+                    .map_or(lang.pick("Vložený obrázek", "Inline image"), |(_, s)| s);
+                let mut native = Image::new()
+                    .source_data(EncodedImage::new(image.data.clone()))
+                    .automation_id("InlinePicture")
+                    .automation_name(alt)
+                    .stretch(Stretch::Uniform)
+                    .width(width)
+                    .height(height)
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .on_failed(event(false));
+                if !images.state.opened.contains(id) {
+                    native = native.on_opened(event(true));
+                }
+                native.into()
+            }
             Block::Placeholder {
                 label, logo: true, ..
             } if logo => {

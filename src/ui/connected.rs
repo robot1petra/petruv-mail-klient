@@ -5,14 +5,23 @@ use crate::connection::{Account, Failure};
 use crate::graph::GraphError;
 
 #[derive(Default)]
+pub(super) struct Pictures {
+    pub task: Option<ComponentTask>,
+    pub data: crate::graph::images::Pictures,
+    pub opened: std::collections::BTreeSet<String>,
+    pub failed: bool,
+}
+
+#[derive(Default)]
 pub(super) struct Connection {
+    pub pictures: Pictures,
     pub address: String,
     pub query: String,
     pub account: Option<Account>,
     pub task: Option<ComponentTask>,
     pub attachment_task: Option<ComponentTask>,
     pub body_task: Option<ComponentTask>,
-    body_request: u64,
+    pub body_request: u64,
     pub error: Option<Failure>,
     pub refreshed: bool,
     pub restoring: bool,
@@ -36,6 +45,14 @@ pub enum Request {
         usize,
         Result<crate::graph::attachments::List, GraphError>,
     ),
+    ShowInline(u64, u64, usize),
+    InlineReady(
+        u64,
+        u64,
+        usize,
+        Result<crate::graph::images::Pictures, GraphError>,
+    ),
+    InlineDisplay(u64, u64, usize, String, bool),
     Body(u64, u64, usize, Result<crate::graph::Reading, GraphError>),
 }
 
@@ -207,6 +224,74 @@ impl Client {
                 }
             }
             _ if link.task.is_some() => {}
+            ShowInline(epoch, request, index)
+                if epoch == self.session.epoch
+                    && request == link.body_request
+                    && link.body_task.is_none()
+                    && link.pictures.task.is_none()
+                    && link.pictures.data.is_empty()
+                    && link.error.is_none()
+                    && !self.calendar
+                    && !self.session.accounts.is_empty()
+                    && self.session.active().selected == Some(index) =>
+            {
+                let Some(account) = link.account.clone() else {
+                    return;
+                };
+                let Some(doc) = self
+                    .session
+                    .active()
+                    .items
+                    .get(index)
+                    .and_then(|i| i.html.as_ref())
+                else {
+                    return;
+                };
+                let ids = crate::graph::images::ids(doc);
+                if ids.is_empty() || ids.len() > 10 {
+                    link.pictures.failed = true;
+                    return;
+                }
+                link.pictures.failed = false;
+                link.pictures.task = Some(cx.spawn_background(move |_| {
+                    Command::Network(InlineReady(
+                        epoch,
+                        request,
+                        index,
+                        account.pictures(index, &ids),
+                    ))
+                }));
+            }
+            InlineReady(epoch, request, index, result)
+                if epoch == self.session.epoch
+                    && request == link.body_request
+                    && link.pictures.task.is_some()
+                    && self.session.active().selected == Some(index) =>
+            {
+                link.pictures.task = None;
+                match result {
+                    Ok(data) => link.pictures.data = data,
+                    Err(GraphError::Access) => {
+                        self.disconnect(Some(Failure::Read(GraphError::Access)))
+                    }
+                    Err(_) => link.pictures.failed = true,
+                }
+            }
+            InlineDisplay(epoch, request, index, id, ok)
+                if epoch == self.session.epoch
+                    && request == link.body_request
+                    && link.pictures.data.contains_key(&id)
+                    && self.session.active().selected == Some(index) =>
+            {
+                if ok {
+                    link.pictures.opened.insert(id);
+                } else {
+                    link.pictures = Pictures {
+                        failed: true,
+                        ..Default::default()
+                    };
+                }
+            }
             Address(address) if link.account.is_none() && address != link.address => {
                 link.address = address;
                 link.error = None;
@@ -229,6 +314,7 @@ impl Client {
                     link.refreshed = false;
                     link.body_task = None;
                     link.attachment_task = None;
+                    link.pictures = Pictures::default();
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(account.open_folder(folder), false))
                     }));
@@ -244,6 +330,7 @@ impl Client {
                     link.refreshed = false;
                     link.body_task = None;
                     link.attachment_task = None;
+                    link.pictures = Pictures::default();
                     link.error = None;
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(
@@ -262,6 +349,7 @@ impl Client {
                     link.refreshed = false;
                     link.body_task = None;
                     link.attachment_task = None;
+                    link.pictures = Pictures::default();
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(account.refresh(), true))
                     }));
@@ -286,6 +374,7 @@ impl Client {
             self.connection.error = None;
             self.connection.refreshed = false;
             let epoch = self.session.epoch;
+            self.connection.pictures = Pictures::default();
             self.connection.body_request += 1;
             let request = self.connection.body_request;
             let lang = self.lang;

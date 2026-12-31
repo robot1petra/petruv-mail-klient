@@ -263,6 +263,7 @@ impl Component for Client {
                 if !value && self.connection.account.is_some() {
                     self.connection.body_task = None;
                     self.connection.attachment_task = None;
+                    self.connection.pictures = Default::default();
                     self.session.dispatch(self.session.epoch, Action::Close);
                     self.connection.error = None;
                 }
@@ -292,6 +293,7 @@ impl Component for Client {
             }
             Command::SelectEvent(id) => self.selected_event = id,
             Command::Account(i) => {
+                self.connection.pictures = Default::default();
                 self.logo = false;
                 self.selected_event = None;
                 self.session.switch(i);
@@ -331,6 +333,7 @@ impl Component for Client {
                 if self.session.active().selected != before {
                     self.connection.body_task = None;
                     self.connection.attachment_task = None;
+                    self.connection.pictures = Default::default();
                     self.logo = false;
                 }
             }
