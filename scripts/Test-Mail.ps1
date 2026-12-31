@@ -317,6 +317,12 @@ function Assert-DeliveredMail([string] $Kind) {
         $parts = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
         $plain = @(Get-PilotElements 'PilotBody' | ForEach-Object { $_.Current.Name })
         $body = ($parts + $plain) -join ' '
+        if ($null -ne $ready -and ($parts.Count -gt 0 -or $plain.Count -gt 0)) {
+            $toLine = (Get-PilotElements 'MessageTo').Current.Name
+            $fromLine = (Get-PilotElements 'MessageFrom').Current.Name
+            if (($toLine -split '\s{2,}',2)[-1] -ine $expectedAccount -or ($fromLine -split '\s{2,}',2)[-1] -ine $expectedAccount -or (Get-PilotElements 'MessageCc')) { throw 'Delivery headers mismatch.' }
+            Write-Host 'PASS  Actual sender and sole visible recipient match the signed-in test mailbox.'
+        }
         if ($Kind -eq 'Text' -and $body.Contains('KONEC-TEXT') -and $body.Contains('1 234,50') -and $body.Contains("P$([char]345)$([char]237)li$([char]353)")) {
             Write-Host 'PASS  Delivered text, Czech characters, amount and end marker.'
             return
@@ -529,6 +535,29 @@ try {
         Restart-OfflinePilot
         Assert-Startup 'PilotSignIn'
         Write-Host 'PASS  One-time sign-in did not persist.'
+        # Only the synthetic --fixture process exposes these in-memory draft actions.
+        foreach ($actionId in @('DraftReply','ReplyAll','DraftForward')) {
+            $stage = 'closing the previous offline test'
+            if ($Live -or !$owned -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+            $app.Dispose()
+            $app = $null
+            $app = Start-CheckedPilot @('--fixture','5','--width','1024','--lang',$Lang)
+            [void](Wait-PilotControl 'HtmlReady')
+            $stage = "opening synthetic $actionId"
+            $button = Get-PilotElements $actionId
+            if ($null -eq $button -or (Get-PilotElements 'PilotLive')) { throw 'Unexpected mode.' }
+            $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $field = Wait-PilotControl 'DraftTo'
+            $stage = "checking synthetic $actionId recipients and quote"
+            $toValue = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($actionId -eq 'DraftForward') {
+                if ($toValue.Length -ne 0) { throw 'Unexpected forward recipient.' }
+            } elseif ($toValue -ne 'test@atelier.example') { throw 'Wrong recipient.' }
+            $quote = (Get-PilotElements 'DraftCitation').Current.Name
+            if (!$quote.Contains('Konec') -or !$quote.Contains('https://portal.example') -or
+                $quote -match 'SKRYTO_|jiny-cil|javascript:|mereni\.example') { throw 'Unsafe quote.' }
+            Write-Host "PASS  Synthetic $actionId has visible text and the expected recipient set."
+        }
     } else {
         # The original live window remains open and signed in. Never submit a login.
         $app.Dispose()

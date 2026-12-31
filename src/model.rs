@@ -14,8 +14,10 @@ pub struct Message {
     pub subject: String,
     pub name: String,
     pub from: String,
-    /// Display only. A future compose feature must keep structured recipients.
-    pub reply_to: String,
+    pub sender: String,
+    pub reply_to: Vec<String>,
+    pub to_recipients: Vec<String>,
+    pub cc_recipients: Vec<String>,
     pub time: String,
     pub preview: String,
     pub unread: bool,

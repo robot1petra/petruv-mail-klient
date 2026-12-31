@@ -663,8 +663,15 @@ impl Client {
             ),
             Some(Notice::Moved) => l.pick("Ukázka · Zpráva přesunuta.", "Demo · Message moved."),
             Some(Notice::Missing) => l.pick(
-                "Vyplňte jednu adresu příjemce a text zprávy.",
-                "Enter one recipient address and a message.",
+                "Zkontrolujte adresy, duplicity a text zprávy.",
+                "Check addresses, duplicates and message text.",
+            ),
+            Some(Notice::Review) => {
+                l.pick("Nejprve potvrďte příjemce.", "Confirm recipients first.")
+            }
+            Some(Notice::Changed) => l.pick(
+                "Odeslání zastaveno. Zkontrolujte citaci, obsah a účet.",
+                "Send blocked. Review the quote, message and account.",
             ),
             Some(Notice::Saved) => l.pick(
                 "Ukázka · Koncept zůstane do zavření aplikace.",
