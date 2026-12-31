@@ -21,6 +21,8 @@ pub struct Message {
     pub time: String,
     pub preview: String,
     pub unread: bool,
+    // Missing metadata must not be interpreted as permission to mark read.
+    pub read_receipt_requested: Option<bool>,
     pub attachment: bool,
 }
 

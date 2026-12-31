@@ -310,12 +310,11 @@ pub(crate) fn folder_key(folder: Folder, other: Option<&str>) -> Result<&str, Gr
     })
 }
 
+const MESSAGE_FIELDS: &str = "id,subject,from,sender,replyTo,toRecipients,ccRecipients,receivedDateTime,isRead,isReadReceiptRequested,hasAttachments";
+
 fn folder_url(key: &str) -> Result<Url, GraphError> {
     validate_id(key)?;
-    let mut url = endpoint(
-        &["mailFolders", key, "messages"],
-        "id,subject,from,sender,replyTo,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments",
-    )?;
+    let mut url = endpoint(&["mailFolders", key, "messages"], MESSAGE_FIELDS)?;
     url.query_pairs_mut()
         .append_pair("$orderby", "receivedDateTime desc")
         .append_pair("$top", &INBOX_SIZE.to_string());
@@ -339,10 +338,7 @@ fn list_url(folder: &str, search: Option<&str>) -> Result<Url, GraphError> {
     if !valid_search(term) {
         return Err(InvalidData);
     }
-    let mut url = endpoint(
-        &["messages"],
-        "id,subject,from,sender,replyTo,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments",
-    )?;
+    let mut url = endpoint(&["messages"], MESSAGE_FIELDS)?;
     url.query_pairs_mut()
         .append_pair("$search", &format!(r#""{term}""#))
         .append_pair("$top", &INBOX_SIZE.to_string());
@@ -631,6 +627,7 @@ struct MailRow {
     received_date_time: String,
 
     is_read: bool,
+    is_read_receipt_requested: Option<bool>,
     has_attachments: bool,
 }
 
@@ -675,6 +672,7 @@ impl MailRow {
             time: received.format(format).to_string(),
             preview: String::new(),
             unread: !self.is_read,
+            read_receipt_requested: self.is_read_receipt_requested,
             attachment: self.has_attachments,
         })
     }
@@ -1001,11 +999,12 @@ mod tests {
                 {"emailAddress": {"address": "c@example.test"}}
             ],
             "receivedDateTime": "2026-11-02T03:04:05.1234567Z",
-            "bodyPreview": "první\r\ndruhý", "isRead": false, "hasAttachments": true
+            "bodyPreview": "první\r\ndruhý", "isRead": false, "isReadReceiptRequested": true, "hasAttachments": true
         }))
         .unwrap();
         let m = row.message(Local::now().date_naive()).unwrap();
         assert_eq!(m.name, "Jana Od");
+        assert_eq!(m.read_receipt_requested, Some(true));
         assert_eq!(m.from, "a[U+202E]@example.test");
         assert_eq!(m.reply_to, ["b@example.test", "c@example.test"]);
         assert_eq!(m.sender, "agent@example.test");
@@ -1016,7 +1015,13 @@ mod tests {
             list_url("inbox", Some("find")).unwrap(),
         ] {
             let fields = url.query_pairs().find(|(k, _)| k == "$select").unwrap().1;
-            for name in ["toRecipients", "ccRecipients", "sender", "replyTo"] {
+            for name in [
+                "toRecipients",
+                "ccRecipients",
+                "sender",
+                "replyTo",
+                "isReadReceiptRequested",
+            ] {
                 assert!(fields.split(',').any(|f| f == name));
             }
             assert!(!fields.contains("bccRecipients"));
@@ -1024,6 +1029,23 @@ mod tests {
         assert!(m.subject.is_empty());
         assert!(m.preview.is_empty());
         assert!(m.unread && m.attachment);
+    }
+
+    #[test]
+    fn read_receipt_is_independent_of_delivery_and_read_status() {
+        let mut data = serde_json::json!({"id":"a","receivedDateTime":"2026-11-02T03:04:05Z",
+            "isRead":true,"isDeliveryReceiptRequested":true,"hasAttachments":false});
+        for expected in [None, Some(false), Some(true)] {
+            if let Some(value) = expected {
+                data["isReadReceiptRequested"] = value.into();
+            }
+            let m = serde_json::from_value::<MailRow>(data.clone())
+                .unwrap()
+                .message(Local::now().date_naive())
+                .unwrap();
+            assert!(!m.unread);
+            assert_eq!(m.read_receipt_requested, expected);
+        }
     }
 
     #[test]

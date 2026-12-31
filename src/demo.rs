@@ -158,6 +158,7 @@ fn inbox(account: &str, count: usize, today: NaiveDate) -> Vec<Message> {
                 time,
                 preview: letter.opening.into(),
                 unread: n == 2 || n.is_multiple_of(7),
+                read_receipt_requested: Some(payroll),
                 attachment: account == WORK && n == 1,
             })
         })
