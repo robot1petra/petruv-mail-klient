@@ -142,3 +142,15 @@ V syntetické zprávě Test-Mail.ps1 porovná vybraný rozsah ve formátovaných
 V místním režimu Test-Mail.ps1 otevře ukázkovou schránku při šířkách 780 a 1280 DIP. Zvolí první zprávu, druhou a znovu první. Při načítání i po něm porovná identitu a hranice seznamu, obou řádků, vyhledávacího pole a tlačítek Pošta a Obnovit se stavem před první volbou. Bezpečné je změnit zvýraznění výběru a obsah čtečky. Ztráta vyhledávacího pole, nové vytvoření seznamu i posun řádku znamenají neúspěch testu. Kontrola pracuje s UI Automation a neměří jas ani změny jednotlivých snímků na monitoru.
 
 Při návratu k první zprávě test očekává přímo odstavec HTML. Pokud zachytí druhé načítání, selže. Čtečka znovu použije pouze zkontrolované HTML z aktuálního seznamu. Obnovení schránky seznam nahradí a vyžádá nový převod. Náhradní prostý text se načítá znovu. Obrázky se při změně výběru zahodí. Krátké bliknutí mezi dvěma odečty automatizace vyžaduje samostatnou vizuální kontrolu.
+
+## Číslování a průchod obsahem bez snímků
+
+U zprávy 4 musí první odstavec položky začínat číslem na stejném řádku textového modelu. Ověřuje se pořadí 1, 2 u programu a 2, 1 u odpočtu. Jednotkový test navíc ověřuje změnu hodnoty uprostřed seznamu, vnořené položky, písmena a římské číslice v zobrazení i citaci.
+
+Pro průběžnou kontrolu v prostředí bez přístupu ke snímkům spusťte ve Windows PowerShellu 5.1
+
+```powershell
+.\scripts\Capture-Html.ps1 -Exe .\dist\petr-mail.exe -OutputDir .\content -ContentOnly -AllVariants -Width 1024,465
+```
+
+Tento režim vždy posouvá čtečku až na konec a kontroluje texty i geometrii přes UI Automation. Vytvoří pouze `content-report.json` s příznakem `contentOnly`, seznamem poloh `viewports` a prázdnými `pages`. Nelze jej kombinovat s `-IsolatedRunner`. Neověřuje jas, skutečnou barvu motivu ani vykreslené pixely. Pro T20 je stále nutný běh s `-FullScroll` bez `-ContentOnly` a vizuální kontrola snímků.
