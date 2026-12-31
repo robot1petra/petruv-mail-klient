@@ -26,6 +26,35 @@ fn paragraph_view(rich: RichTextBlock, quote: usize) -> View {
         .into()
 }
 
+// A row of blocked icons becomes a stack of native notices. Keep the
+// intervening warnings in reading order, with less padding inside the row.
+// Never include a large illustration, an embedded image or a logo.
+fn icon_groups(blocks: &[Block]) -> Vec<bool> {
+    let mut grouped = vec![false; blocks.len()];
+    let mut last_icon = None;
+    for (i, block) in blocks.iter().enumerate() {
+        match block {
+            Block::Placeholder {
+                image,
+                space: None,
+                cid: None,
+                logo: false,
+                ..
+            } => {
+                if *image {
+                    if let Some(start) = last_icon {
+                        grouped[start..=i].fill(true);
+                    }
+                    last_icon = Some(i);
+                }
+            }
+            Block::Inspection { .. } | Block::Link(_) => {}
+            _ => last_icon = None,
+        }
+    }
+    grouped
+}
+
 pub(super) fn render(
     blocks: &[Block],
     lang: Language,
@@ -38,6 +67,7 @@ pub(super) fn render(
     let mut result = Vec::new();
     let hidden = lang.pick("Skrytý obsah", "Hidden content");
     let mut previous_hidden = false;
+    let grouped = icon_groups(blocks);
     // The converter identifies a legal note followed by two short lines.
     // Keep the footer together without moving a warning across any text.
     let mut previous_action = None;
@@ -619,7 +649,7 @@ pub(super) fn render(
                 .border_thickness(1.)
                 .border_brush(ThemeBrush::CardStroke)
                 .corner_radius(5.)
-                .padding(8.)
+                .padding(Thickness::xy(8., if grouped[position] { 4. } else { 8. }))
                 .content(text(label).automation_id("HtmlNotice").font_size(12.))
                 .into(),
             Block::Rule => Border::new()
@@ -855,4 +885,47 @@ pub(super) fn review(
         .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
         .content(StackPanel::new().spacing(12.).margin(18.).children(items))
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Block, icon_groups};
+
+    fn card(image: bool) -> Block {
+        Block::Placeholder {
+            label: String::new(),
+            image,
+            space: None,
+            cid: None,
+            logo: false,
+        }
+    }
+
+    #[test]
+    fn only_tighten_notices_between_icons() {
+        let blocks = [
+            card(false),
+            card(true),
+            card(false),
+            card(true),
+            card(true),
+            card(false),
+        ];
+        assert_eq!(icon_groups(&blocks), [false, true, true, true, true, false]);
+    }
+
+    #[test]
+    fn separate_icons_across_visible_content() {
+        let mut illustration = card(true);
+        if let Block::Placeholder { space, .. } = &mut illustration {
+            *space = Some((480, 240));
+        }
+        let mut inline = card(true);
+        if let Block::Placeholder { cid, .. } = &mut inline {
+            *cid = Some("local".into());
+        }
+        for divider in [Block::Rule, illustration, inline] {
+            assert_eq!(icon_groups(&[card(true), divider, card(true)]), [false; 3]);
+        }
+    }
 }
