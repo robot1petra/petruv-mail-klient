@@ -1047,6 +1047,7 @@ fn pane(bar: View, content: StackPanel, id: &str) -> View {
         .into()
 }
 fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::List, l: Language) {
+    use crate::graph::attachments::Declaration;
     for entry in &list.entries {
         let kind = if entry.inline {
             l.pick("Vložená příloha", "Inline attachment")
@@ -1075,10 +1076,35 @@ fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::Lis
         if entry.suspicious {
             reasons.push(l.pick("Podezřelý název přílohy", "Suspicious attachment name"));
         }
-        if entry.unsupported {
-            reasons.push(l.pick("Nepodporovaná přípona", "Unsupported extension"));
+        let reason = match entry.declaration {
+            Declaration::File => None,
+            Declaration::UnsupportedExtension => {
+                Some(l.pick("Nepodporovaná přípona", "Unsupported extension"))
+            }
+            Declaration::UnknownMedia => Some(l.pick(
+                "Server neuvedl konkrétní typ souboru",
+                "No specific file type reported by the server",
+            )),
+            Declaration::ConflictingMedia => Some(l.pick(
+                "Přípona neodpovídá typu uvedenému serverem",
+                "Extension does not match the type reported by the server",
+            )),
+            Declaration::OutlookItem => Some(l.pick(
+                "Položku Outlooku nelze uložit jako soubor",
+                "Outlook items cannot be saved as files",
+            )),
+            Declaration::Reference => Some(l.pick(
+                "Odkaz na cloudový dokument nelze uložit jako přílohu",
+                "Cloud links cannot be saved as attachments",
+            )),
+            Declaration::UnknownKind => {
+                Some(l.pick("Neznámý druh přílohy", "Unknown attachment type"))
+            }
+        };
+        if let Some(reason) = reason {
+            reasons.push(reason);
         }
-        if entry.bytes > 25 * 1024 * 1024 {
+        if entry.oversized() {
             reasons.push(l.pick("Překročen limit 25 MiB", "Exceeds 25 MiB limit"));
         }
         if !reasons.is_empty() {

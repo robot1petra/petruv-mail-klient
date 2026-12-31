@@ -305,8 +305,13 @@ impl Mailbox {
                 // as the live reader. Never inject sample data into a real account.
                 let unicode = html.is_some() && index == 3 + 5;
                 mail.attachment |= unicode;
-                let attachments = (!read_only && mail.attachment)
-                    .then(|| crate::graph::attachments::sample(unicode));
+                let attachments = (!read_only && mail.attachment).then(|| {
+                    if unicode {
+                        crate::graph::attachments::sample(true)
+                    } else {
+                        crate::graph::attachments::mixed_sample()
+                    }
+                });
                 let mut item = Item {
                     origin: origin::Origin::Unknown,
                     attachments,

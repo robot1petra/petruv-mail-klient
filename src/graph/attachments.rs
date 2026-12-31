@@ -4,10 +4,56 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-const FIELDS: &str = "id,name,size,isInline";
+const FIELDS: &str = "id,name,size,isInline,contentType";
 const PAGE_SIZE: usize = 50;
 // Bound both network work and the number of native cards in one reader.
 const MAX_PAGES: usize = 5;
+const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
+
+// Only describes the server's metadata. A match never authorizes a download
+// or substitutes for inspecting the bytes and applying Windows policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declaration {
+    File,
+    UnsupportedExtension,
+    UnknownMedia,
+    ConflictingMedia,
+    OutlookItem,
+    Reference,
+    UnknownKind,
+}
+
+fn declaration(kind: Option<&str>, suffix: Option<&str>, media: Option<&str>) -> Declaration {
+    match kind.map(|v| v.strip_prefix('#').unwrap_or(v)) {
+        Some("microsoft.graph.itemAttachment") => return Declaration::OutlookItem,
+        Some("microsoft.graph.referenceAttachment") => return Declaration::Reference,
+        Some("microsoft.graph.fileAttachment") => {}
+        _ => return Declaration::UnknownKind,
+    }
+    let expected = match suffix {
+        Some(".pdf") => "application/pdf",
+        Some(".txt") => "text/plain",
+        Some(".jpg" | ".jpeg") => "image/jpeg",
+        Some(".png") => "image/png",
+        Some(".docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Some(".xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        Some(".pptx") => {
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        }
+        _ => return Declaration::UnsupportedExtension,
+    };
+    let Some(value) = media.filter(|v| v.len() <= 512 && !v.chars().any(char::is_control)) else {
+        return Declaration::UnknownMedia;
+    };
+    let mime = value.split(';').next().unwrap_or_default().trim();
+    if mime.eq_ignore_ascii_case(expected) {
+        Declaration::File
+    } else if mime.eq_ignore_ascii_case("application/octet-stream") || !mime.contains('/') {
+        Declaration::UnknownMedia
+    } else {
+        Declaration::ConflictingMedia
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -16,7 +62,12 @@ pub struct Entry {
     pub bytes: u64,
     pub inline: bool,
     pub suspicious: bool,
-    pub unsupported: bool,
+    pub declaration: Declaration,
+}
+impl Entry {
+    pub fn oversized(&self) -> bool {
+        self.bytes > MAX_FILE_BYTES
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
@@ -32,6 +83,10 @@ struct Page {
 #[derive(Deserialize)]
 struct Row {
     id: String,
+    #[serde(rename = "@odata.type")]
+    kind: Option<String>,
+    #[serde(rename = "contentType")]
+    media: Option<String>,
     name: String,
     size: u64,
     #[serde(rename = "isInline")]
@@ -138,9 +193,10 @@ fn project(row: Row) -> Result<Entry, GraphError> {
         })
         .map(|(_, ext)| format!(".{}", ext.to_ascii_lowercase()));
     let suspicious = name != *raw || suspicious_name(raw);
-    let unsupported = !matches!(
+    let declaration = declaration(
+        row.kind.as_deref(),
         extension.as_deref(),
-        Some(".pdf" | ".txt" | ".jpeg" | ".jpg" | ".png" | ".docx" | ".xlsx" | ".pptx")
+        row.media.as_deref(),
     );
     Ok(Entry {
         name,
@@ -148,7 +204,7 @@ fn project(row: Row) -> Result<Entry, GraphError> {
         bytes: row.size,
         inline: row.inline,
         suspicious,
-        unsupported,
+        declaration,
     })
 }
 fn continuation(base: &Url, link: &str) -> Result<Url, GraphError> {
@@ -233,13 +289,27 @@ pub fn list(token: &str, id: &str) -> Result<List, GraphError> {
 }
 pub(crate) fn sample(unicode: bool) -> Result<List, GraphError> {
     let json = if unicode {
-        r#"{"value":[{"id":"A","name":"doklad\u202Efdp.exe","size":1536,"isInline":false}]}"#
+        r##"{"value":[{"id":"A","@odata.type":"#microsoft.graph.fileAttachment","contentType":"application/pdf","name":"doklad\u202Efdp.exe","size":1536,"isInline":false}]}"##
     } else {
-        r#"{"value":[{"id":"B","name":"Program porady.pdf","size":184000,"isInline":false}]}"#
+        r##"{"value":[{"id":"B","@odata.type":"#microsoft.graph.fileAttachment","contentType":"application/pdf","name":"Program porady.pdf","size":184000,"isInline":false}]}"##
     };
     collect(url("sample")?, |_| {
         serde_json::from_str(json).map_err(|_| InvalidData)
     })
+}
+pub(crate) fn mixed_sample() -> Result<List, GraphError> {
+    let mut list = sample(false)?;
+    let json = r##"{"value":[
+        {"id":"C","@odata.type":"#microsoft.graph.fileAttachment","contentType":"image/png","name":"Navrh.pdf","size":2048,"isInline":false},
+        {"id":"D","@odata.type":"#microsoft.graph.referenceAttachment","name":"Online.pdf","size":80,"isInline":false},
+        {"id":"E","@odata.type":"#microsoft.graph.itemAttachment","name":"Pozvanka","size":900,"isInline":false},
+        {"id":"F","@odata.type":"#microsoft.graph.fileAttachment","contentType":"application/octet-stream","name":"Archiv.txt","size":26214401,"isInline":false}
+    ]}"##;
+    let other = collect(url("sample")?, |_| {
+        serde_json::from_str(json).map_err(|_| InvalidData)
+    })?;
+    list.entries.extend(other.entries);
+    Ok(list)
 }
 #[cfg(test)]
 mod tests {
@@ -251,7 +321,7 @@ mod tests {
         assert_eq!(u.query_pairs().count(), 2);
         assert!(
             u.query_pairs()
-                .any(|(k, v)| k == "$select" && v == "id,name,size,isInline")
+                .any(|(k, v)| k == "$select" && v == "id,name,size,isInline,contentType")
         );
         assert!(u.query_pairs().any(|(k, v)| k == "$top" && v == "50"));
         assert_eq!(url("../"), Err(InvalidData));
@@ -264,14 +334,67 @@ mod tests {
         }
     }
     #[test]
+    fn declared_media_does_not_override_kind_extension_or_size() {
+        use Declaration::*;
+        let file = Some("#microsoft.graph.fileAttachment");
+        for (suffix, media) in [
+            (".pdf", "APPLICATION/PDF"),
+            (".txt", "text/plain; charset=utf-8"),
+            (".jpg", "image/jpeg"),
+            (".jpeg", "image/jpeg"),
+            (".png", "image/png"),
+            (
+                ".docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+            (
+                ".xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+            (
+                ".pptx",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ),
+        ] {
+            assert_eq!(declaration(file, Some(suffix), Some(media)), File);
+            assert_eq!(declaration(None, Some(suffix), Some(media)), UnknownKind);
+            assert_eq!(declaration(file, Some(suffix), None), UnknownMedia);
+            assert_eq!(
+                declaration(file, Some(suffix), Some("text/html")),
+                ConflictingMedia
+            );
+        }
+        assert_eq!(
+            declaration(file, Some(".pdf"), Some("application/pdf\r\n")),
+            UnknownMedia
+        );
+        assert_eq!(
+            declaration(file, Some(".exe"), Some("application/pdf")),
+            UnsupportedExtension
+        );
+        let mut list = mixed_sample().unwrap();
+        assert_eq!(
+            list.entries
+                .iter()
+                .map(|e| e.declaration)
+                .collect::<Vec<_>>(),
+            [File, ConflictingMedia, Reference, OutlookItem, UnknownMedia]
+        );
+        let entry = list.entries.last_mut().unwrap();
+        assert!(entry.oversized());
+        entry.bytes -= 1;
+        assert!(!entry.oversized());
+    }
+
+    #[test]
     fn separate_last_suffix_and_mark_controls() {
         let row = sample(true).unwrap().entries.remove(0);
         assert_eq!(row.name, "doklad[U+202E]fdp.exe");
         assert_eq!(row.extension.as_deref(), Some(".exe"));
-        assert!(row.suspicious && row.unsupported);
+        assert!(row.suspicious && row.declaration == Declaration::UnsupportedExtension);
         let row = sample(false).unwrap().entries.remove(0);
         assert_eq!(row.extension.as_deref(), Some(".pdf"));
-        assert!(!row.suspicious && !row.unsupported);
+        assert!(!row.suspicious && row.declaration == Declaration::File);
         for name in [
             "s.pdf.exe",
             "x.exe.PDF",
@@ -290,6 +413,8 @@ mod tests {
         ] {
             let row = project(Row {
                 id: "a".into(),
+                kind: None,
+                media: None,
                 name: name.into(),
                 size: 1,
                 inline: false,
@@ -306,6 +431,8 @@ mod tests {
             value: range
                 .map(|i| Row {
                     id: format!("A{i}"),
+                    kind: None,
+                    media: None,
                     name: "a.txt".into(),
                     size: i as u64,
                     inline: true,
