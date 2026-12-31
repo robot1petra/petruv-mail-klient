@@ -415,7 +415,10 @@ impl Builder {
             .unwrap_or(1);
         for child in el.children() {
             if let Node::Text(t) = child.value() {
-                if let Some(&index) = self.joins.candidates.get(&std::ptr::from_ref(t).addr()) {
+                let address = std::ptr::from_ref(t).addr();
+                if self.suppression.contains(&address) {
+                    self.note(self.l.pick("Skrytý obsah", "Hidden content"), "", None);
+                } else if let Some(&index) = self.joins.candidates.get(&address) {
                     self.pending_joins.push((self.runs.len(), index));
                     self.append(t, s);
                 } else {
@@ -2052,6 +2055,8 @@ mod tests {
             let quote = citation(&blocks);
             assert!(
                 quote.contains("START-CHECK")
+                    && quote.contains("VISIBLE-INK")
+                    && quote.contains("VISIBLE-LAYER")
                     && quote.contains("END-CHECK")
                     && !quote.contains("SKRYTO_")
             );
@@ -2078,6 +2083,8 @@ mod tests {
                 "RGB",
                 "PAPER",
                 "CLEAR",
+                "INK",
+                "LAYER",
             ];
             assert_eq!(entries.len(), names.len());
             for (e, name) in entries.iter().zip(names) {

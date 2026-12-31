@@ -249,7 +249,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $Case.attachmentVerified = $true
         }
         if ($Number -in 5,6,8) {
-            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA','RGB','PAPER','CLEAR')
+            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA','RGB','PAPER','CLEAR','INK','LAYER')
             $count = if ($Number -eq 5) { $tokens.Count } elseif ($Number -eq 6) { 3 } else { 1 }
             $panel = Get-Sentinel $root 'InspectionPanel' $app.Id
             if (!$panel -or !$panel.Current.Name.EndsWith("($count)")) { throw 'Unexpected hidden content count.' }

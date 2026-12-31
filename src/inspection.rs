@@ -17,6 +17,7 @@ pub struct Finding {
 pub(crate) struct Report {
     // Text-node addresses are valid only during this immutable DOM conversion.
     pub joins: HashMap<usize, usize>,
+    // Addresses of whole elements or individual text nodes in the same DOM.
     pub suppressed: HashSet<usize>,
     pub entries: Vec<Finding>,
     pub incomplete: bool,
@@ -227,7 +228,7 @@ fn clipped(value: &str) -> Option<bool> {
 fn transparent(fg: &str) -> bool {
     matches!(colour(fg), Some((_, 0.)))
 }
-fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
+fn subtree_reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
     let v = |k: &str| p.get(k).map(String::as_str).unwrap_or_default();
     let zero = |s: &str| {
         let v = ["px", "%", "rem", "em", "pt"]
@@ -251,8 +252,6 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
             .and_then(|v| v.parse::<f32>().ok())
             .is_some_and(|x| (0.0..=0.75).contains(&x))
         || zero(font);
-    let fg = v("color");
-    let bg = v("background-color");
     Some(if el.attr("hidden").is_some() {
         lang.pick("Prvek má nastavené skrytí", "Element marked as hidden")
     } else if v("display") == "none" {
@@ -264,12 +263,10 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
         lang.pick("Styl skrývá obsah prvku", "Style hides the content")
     } else if v("mso-hide") == "all" {
         lang.pick("Skryto pro Outlook", "Hidden in Outlook")
-    } else if zero(v("opacity")) || transparent(fg) {
+    } else if zero(v("opacity")) {
         lang.pick("Nulová neprůhlednost", "Zero opacity")
     } else if small {
         lang.pick("Písmo do 1 px", "Font size up to 1 px")
-    } else if same_colour(fg, bg) {
-        lang.pick("Barva textu splývá s pozadím", "Text matches background")
     } else if (v("overflow") == "hidden"
         && ["width", "height", "max-width", "max-height"]
             .iter()
@@ -290,6 +287,58 @@ fn reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
         return None;
     })
 }
+// Colour can be overridden on a child. This is different from an
+// ancestor with opacity:0, clipping, or display:none.
+fn ink_reason(p: &Props, lang: Language) -> Option<&'static str> {
+    let fg = p.get("color")?;
+    if transparent(fg) {
+        Some(lang.pick("Nulová neprůhlednost", "Zero opacity"))
+    } else if p
+        .get("background-color")
+        .is_some_and(|bg| same_colour(fg, bg))
+    {
+        Some(lang.pick("Barva textu splývá s pozadím", "Text matches background"))
+    } else {
+        None
+    }
+}
+
+fn text_container(el: Element<'_>) -> bool {
+    matches!(
+        el.value().name(),
+        "html"
+            | "body"
+            | "main"
+            | "article"
+            | "section"
+            | "header"
+            | "footer"
+            | "p"
+            | "div"
+            | "span"
+            | "strong"
+            | "em"
+            | "b"
+            | "i"
+            | "font"
+            | "center"
+            | "blockquote"
+            | "table"
+            | "thead"
+            | "tbody"
+            | "tfoot"
+            | "tr"
+            | "td"
+            | "th"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+    ) && el.child_elements().next().is_some()
+}
+
 impl Report {
     fn add(&mut self, position: usize, why: &str, raw: &str, preview: bool) {
         if self.entries.len() >= 128 || raw.len() > 32768 {
@@ -350,6 +399,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         }
     }
     let mut visible_body = false;
+    let mut hidden_ink = HashMap::new();
     let mut colours = HashMap::<usize, (String, String)>::new();
     for (pos, el) in html.root_element().descendent_elements().enumerate() {
         if pos > 40000 {
@@ -419,7 +469,40 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         {
             report.incomplete = true
         }
-        if let Some(why) = reason(el, &props, lang) {
+        let subtree = subtree_reason(el, &props, lang);
+        let mut ink = ink_reason(&props, lang);
+        if ink.is_none() && let Some(&why) = parent.and_then(|k| hidden_ink.get(&k))
+            // Unknown colour syntax cannot establish that the text became visible.
+            && (props.get("color").and_then(|v| colour(v)).is_none()
+                || props.get("background-color").is_some_and(|v| !v.is_empty() && !matches!(colour(v), Some((_, 1.)))))
+        {
+            report.incomplete = true;
+            ink = Some(why);
+        }
+        if subtree.is_none()
+            && let Some(why) = ink
+            && text_container(el)
+        {
+            hidden_ink.insert(key(el), why);
+            // Suppress only the direct text. Each descendant inherits these
+            // colours before applying its own cascade. Skip the Unicode join
+            // path for hidden nodes, as a finding already contains marked text.
+            for node in el.children().filter_map(|n| n.value().as_text()) {
+                if !node.trim().is_empty() {
+                    report.suppressed.insert(std::ptr::from_ref(node).addr());
+                    report.add(pos + 1, why, node, false);
+                }
+            }
+            colours.insert(
+                key(el),
+                (
+                    props.remove("color").unwrap_or_default(),
+                    props.remove("background-color").unwrap_or_default(),
+                ),
+            );
+            continue;
+        }
+        if let Some(why) = subtree.or(ink) {
             report.suppressed.insert(key(el));
             let text = el.text().collect::<String>();
             if !text.trim().is_empty() {
@@ -624,6 +707,54 @@ mod tests {
             assert!(inspect(&Html::parse_document(invalid), lang).incomplete);
             assert!(crate::html::citation(&crate::html::convert(invalid, lang)).is_empty());
         }
+    }
+    #[test]
+    fn descendant_colours_restore_only_visible_text() {
+        for lang in [Language::Cs, Language::En] {
+            for html in [
+                "<p style='color:white;background:#fff'>PRIVATE-A<span style='color:#111'>Readable</span>PRIVATE-B</p>",
+                "<style>.ok{background:#234}</style><div style='background:white;color:#fff'>PRIVATE-A<div><b class='ok'>Readable</b></div>PRIVATE-B</div>",
+                "<div style='color:transparent'>PRIVATE-A<span style='color:#123'>Readable</span>PRIVATE-B</div>",
+            ] {
+                let blocks = crate::html::convert(html, lang);
+                assert_eq!(crate::html::citation(&blocks), "Readable");
+                assert!(!crate::html::plain(&blocks).contains("PRIVATE"));
+                let r = inspect(&Html::parse_document(html), lang);
+                assert!(!r.incomplete);
+                assert_eq!(
+                    r.entries
+                        .iter()
+                        .map(|e| e.text.as_str())
+                        .collect::<Vec<_>>(),
+                    ["PRIVATE-A", "PRIVATE-B"]
+                );
+            }
+        }
+    }
+    #[test]
+    fn child_colour_cannot_restore_an_entirely_hidden_subtree() {
+        for style in [
+            "opacity:0",
+            "display:none",
+            "clip-path:inset(50%)",
+            "visibility:hidden",
+            "font-size:1px",
+            "position:absolute;left:-600px",
+        ] {
+            let input = format!(
+                "<p>First</p><div style='color:white;background:white;{style}'><b style='color:black'>PRIVATE</b></div><p>Last</p>"
+            );
+            let blocks = crate::html::convert(&input, Language::En);
+            assert_eq!(crate::html::citation(&blocks), "First\nLast");
+            assert!(!crate::html::plain(&blocks).contains("PRIVATE"));
+        }
+        let input = "<div style='color:#fff;background:#fff'><span style='color:var(--ink)'>PRIVATE</span></div>";
+        let r = inspect(&Html::parse_document(input), Language::En);
+        assert!(r.incomplete);
+        assert_eq!(r.entries[0].text, "PRIVATE");
+        assert!(
+            !crate::html::plain(&crate::html::convert(input, Language::En)).contains("PRIVATE")
+        );
     }
     #[test]
     fn unicode_context() {
