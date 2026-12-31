@@ -245,6 +245,23 @@ function Measure-NewsletterSpacing {
     }
     $dpi = [PetrMailReferenceDpi]::GetDpiForWindow($app.MainWindowHandle)
     $body = Get-PilotElements 'HtmlBody'
+    $script:stage = 'checking blocked icons and intervening hidden content'
+    $property = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+    $para = [System.Windows.Automation.PropertyCondition]::new($property,'HtmlParagraph')
+    $notice = [System.Windows.Automation.PropertyCondition]::new($property,'HtmlNotice')
+    $nodes = $body.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.OrCondition]::new($para,$notice))
+    $count = 0
+    $order = foreach ($node in $nodes) {
+        $info = $node.Current
+        if ($info.AutomationId -eq 'HtmlParagraph') { $count++; continue }
+        if ($count -ne 6) { continue }
+        if ($info.Name -in @('Hidden content',('Skryt'+[char]253+' obsah'))) { 'hidden' }
+        elseif ($info.Name -match '^Extern') { 'image' }
+        else { 'unknown' }
+    }
+    if (($order -join ',') -ne 'image,hidden,image') { throw 'Notice order changed.' }
+    Write-Host 'PASS  Hidden content notice retained between two blocked images.'
     $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
     $saved = $scroll.Current.VerticalScrollPercent
     $width = $body.Current.BoundingRectangle.Width
@@ -386,7 +403,7 @@ function Measure-NewsletterSpacing {
         $avg = [Math]::Round($sum/23,2)
         $worst = [Math]::Round($worst,1)
         $script:stage = "checking mean absolute error $avg DIP and maximum $worst DIP"
-        if ($sum/23 -gt 8 -or $worst -gt 32) { throw 'Spacing regression.' }
+        if ($sum/23 -gt 4 -or $worst -gt 12) { throw 'Spacing regression.' }
         Write-Host "PASS  23 reference distances, mean absolute error $avg DIP, maximum $worst DIP."
     } finally {
         $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$saved)
