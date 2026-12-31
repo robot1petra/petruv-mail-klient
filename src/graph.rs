@@ -4,6 +4,8 @@
 
 pub mod attachments;
 pub(crate) mod delivery;
+#[cfg(any(test, windows))]
+pub(crate) mod images;
 
 use crate::mailbox::Folder;
 use std::io::Read;

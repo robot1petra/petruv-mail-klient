@@ -117,6 +117,7 @@ pub enum Block {
         label: String,
         image: bool,
         space: Option<(u16, u16)>,
+        cid: Option<String>,
         logo: bool,
     },
     Rule,
@@ -181,6 +182,31 @@ fn style_value<'a>(el: Element<'a>, key: &str) -> &'a str {
                 .then(|| v.split('!').next().unwrap_or("").trim())
         })
         .unwrap_or("")
+}
+pub(crate) fn valid_cid(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 512
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"<>/\\?#".contains(&b))
+}
+fn parse_cid(raw: &str) -> Option<String> {
+    if raw.len() > 1536 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut bytes = raw.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let a = char::from(bytes.next()?).to_digit(16)?;
+            let z = char::from(bytes.next()?).to_digit(16)?;
+            out.push((16 * a + z) as u8);
+        } else {
+            out.push(b);
+        }
+    }
+    let value = String::from_utf8(out).ok()?;
+    valid_cid(&value).then_some(value)
 }
 fn hidden(el: Element<'_>) -> bool {
     // Styles have already been resolved by inspection, including !important.
@@ -373,6 +399,7 @@ impl Builder {
             label,
             image: logo.is_some(),
             space: None,
+            cid: None,
             logo: logo.unwrap_or(false),
         });
     }
@@ -563,6 +590,15 @@ impl Builder {
                     l.pick("Obrázek nelze bezpečně zobrazit", "Image unavailable")
                 };
                 self.note(label, &alt, Some(logo));
+                if let Some(raw) = src
+                    .get(..4)
+                    .filter(|s| s.eq_ignore_ascii_case("cid:"))
+                    .and_then(|_| src.get(4..))
+                    && let Some(id) = parse_cid(raw)
+                    && let Some(Block::Placeholder { cid, .. }) = self.blocks.last_mut()
+                {
+                    *cid = Some(id);
+                }
                 if (src.starts_with("https://")
                     || src.starts_with("http://")
                     || src.starts_with("//"))
@@ -873,7 +909,13 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                     logo,
                     image,
                     space,
+                    cid,
                 } => {
+                    if let Some(id) = cid
+                        && (!*image || space.is_some() || !valid_cid(id))
+                    {
+                        return false;
+                    }
                     if let Some(size) = *space {
                         if !*image
                             || *logo
@@ -1036,11 +1078,13 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                 logo: false,
                 image: true,
                 space: None,
+                cid: None,
             } if label.starts_with(image) => {
                 if let Some(Block::Placeholder {
                     label: last,
                     image: true,
                     space: None,
+                    cid: None,
                     logo: false,
                 }) = result.last_mut()
                     && last.starts_with(image)
@@ -1057,6 +1101,7 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                         logo: false,
                         image: true,
                         space: None,
+                        cid: None,
                     });
                 }
             }

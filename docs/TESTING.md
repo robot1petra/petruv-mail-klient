@@ -92,3 +92,11 @@ U rozpoznané poznámky za dvěma nabídkami čtečka sdružuje sousední řádk
 U velkých externích obrázků se v těle zobrazí nativní zástupná plocha s vysvětlením a alternativním textem. Adresa obrázku není součástí tohoto prvku. Bez stahování se použijí číselné rozměry z atributů nebo jednoduché pixelové údaje z HTML. U šířky alespoň 480 bez známé výšky se výška odhadne na polovinu šířky. Převodník neaplikuje styly zprávy. Ověřený dokument dovolí nejvýše pět velkých ploch na nejvyšší úrovni. Výška odvozená z rozměrů je nejvýše 320 DIP. Dlouhý popisek se smí zalomit. V tabulkách, u malých obrázků a při nepodporovaných rozměrech zůstávají kompaktní popisky.
 
 Tlačítko nad zprávou přepíná velikost zástupných ploch pro dané spuštění aplikace. Neuděluje povolení stahovat obsah. Capture-Html.ps1 u vzorku 12 ověřuje dvě přepnutí, polohu popisku, zachování varování i dostupnost všech alternativních textů při posouvání. Kontrola nepokrývá síťový provoz ani načtení vložených obrázků CID z Graphu.
+
+### B02 a B06 – vložené přílohy CID
+
+V připojené schránce spouští čtení obrázků až tlačítko nad tělem zprávy. Každý požadavek je vázán na účet, aktuální zprávu a generaci načtení. Po změně detailu se obrázky zahodí. Neúplný seznam příloh, duplicita Content-ID, chybějící shoda, nepodporovaný typ, změna metadat či selhání převodu zastaví celou dávku. Obsah se vyžaduje jen z pevného koncového bodu Microsoft Graph. HTML ani MIME neudávají cílovou adresu.
+
+Převod JPEG a PNG běží ve stejném omezeném procesu jako HTML s limitem 2 s a 128 MiB. Vstup má nejvýše 5 MiB. Povolený rozměr je nejvýše 16 384 na osu a 12 milionů pixelů celkem. Čtečka předává nejvýše deset různých identifikátorů a povolí 64 MiB pro dekódované snímky při čtyřech bajtech na pixel. Nejde o limit celkové paměti okna. Rodič znovu ověří délku, rozměry a počet kanálů, poté z pixelů vytvoří PNG bez původních metadat. Nepodporují se animované PNG.
+
+Sonda --probe-reader kontroluje také izolovaný převod vygenerovaného PNG (kód chyby 33). Test-Mail.ps1 v obou jazycích ověřuje vyžádání, událost otevření obrázku, rozměry a zrušení volby po změně zprávy. Lokální režim nepoužívá Microsoft Graph. Pro integrační kontrolu je potřeba zpráva s jednoznačnou vloženou přílohou. Samostatně měřit síťový provoz podle T05.

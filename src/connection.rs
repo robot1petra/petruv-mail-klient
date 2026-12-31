@@ -244,10 +244,35 @@ impl Account {
         match &self.source{
             Source::Graph(token)=>graph::reading(token,&row.id,lang),
             Source::Local if index==1=>self.body(index).map(graph::Reading::UnverifiedText),
-            Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p hidden>PRIVATE-A</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<p>KONEC-HTML</p>").into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::UnverifiedText),Ok),
+            Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p hidden>PRIVATE-A</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<p>KONEC-HTML</p><img src='cid:sample@local' alt='Pilot CID'>" ).into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(graph::Reading::UnverifiedText),Ok),
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn pictures(
+        &self,
+        index: usize,
+        ids: &[String],
+    ) -> Result<graph::images::Pictures, GraphError> {
+        let row = self
+            .data
+            .messages
+            .get(index)
+            .ok_or(GraphError::InvalidData)?;
+        match &self.source {
+            Source::Graph(token) => graph::images::fetch(token, &row.id, ids),
+            Source::Local if index == 0 && ids == ["sample@local"] => {
+                let image = crate::isolated::picture(
+                    crate::inline::PNG,
+                    crate::inline::sample(),
+                    crate::inline::TOTAL,
+                )
+                .ok_or(GraphError::InvalidData)?;
+                Ok([(ids[0].clone(), image)].into())
+            }
+            _ => Err(GraphError::InvalidData),
+        }
+    }
     pub fn attachments(&self, index: usize) -> Result<graph::attachments::List, GraphError> {
         let row = self
             .data

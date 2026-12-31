@@ -635,6 +635,45 @@ impl Client {
                         .into(),
                 );
             }
+            let pictures = &self.connection.pictures;
+            if read_only && !crate::graph::images::ids(blocks).is_empty() {
+                if pictures.failed {
+                    pieces.push(
+                        text(l.pick(
+                            "Vložené obrázky nelze bezpečně zobrazit.",
+                            "Inline images could not be displayed safely.",
+                        ))
+                        .automation_id("InlineError")
+                        .into(),
+                    );
+                } else if pictures.task.is_some() {
+                    pieces.push(
+                        text(l.pick("Kontroluji vložené obrázky…", "Checking inline images…"))
+                            .automation_id("InlineBusy")
+                            .into(),
+                    );
+                } else if pictures.data.is_empty() {
+                    let caption = l.pick("Zobrazit vložené obrázky", "Show inline images");
+                    pieces.push(
+                        Button::new()
+                            .automation_id("ShowInline")
+                            .automation_name(caption)
+                            .content(text(caption).is_text_selection_enabled(false))
+                            .on_click(cx.message(Command::Network(connected::Request::ShowInline(
+                                self.session.epoch,
+                                self.connection.body_request,
+                                i,
+                            ))))
+                            .into(),
+                    );
+                } else if pictures.opened.len() == pictures.data.len() {
+                    pieces.push(
+                        text(l.pick("Vložené obrázky zobrazeny", "Inline images displayed"))
+                            .automation_id("InlineRendered")
+                            .into(),
+                    );
+                }
+            }
             let framed = read_only || i == crate::html::PLAN_FIXTURE + 3;
             let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
             let content = document::render(
@@ -648,6 +687,13 @@ impl Client {
                 self.logo,
                 self.compact_images,
                 cx.message(Command::Logo(self.session.epoch, i)),
+                &document::Images {
+                    state: pictures,
+                    cx,
+                    epoch: self.session.epoch,
+                    request: self.connection.body_request,
+                    index: i,
+                },
             );
             if framed {
                 pieces.push(
