@@ -404,10 +404,14 @@ impl Component for Client {
         } else {
             vec![self.header(cx), self.commands(cx)]
         };
-        if !self.calendar
-            && a.selected.is_none()
-            && (layout.nav == 0. || (a.read_only && self.width <= 840.))
-        {
+        // In split view the list and search must stay mounted while the
+        // reader changes. Removing the search row shifts the entire grid.
+        let show_search_row = if layout.nav == 0. {
+            a.selected.is_none()
+        } else {
+            a.read_only && self.width <= 840.
+        };
+        if !self.calendar && show_search_row {
             rows.push(
                 Border::new()
                     .grid_row(2)

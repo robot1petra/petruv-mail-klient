@@ -141,11 +141,14 @@ impl RowStyle {
         let mut row = Border::new()
             .border_brush(ThemeBrush::CardStroke)
             .border_thickness(Thickness::new(0., 0., 0., 1.))
+            // Reserve the selection stripe without moving the hit target.
+            .padding(Thickness::new(3., 0., 0., 0.))
             .content(Grid::new().columns([G::STAR, G::Auto]).children(actions));
         if selected {
             row = row
                 .border_brush(ThemeBrush::Accent)
                 .border_thickness(Thickness::new(3., 0., 0., 0.))
+                .padding(Thickness::new(0., 0., 0., 1.))
                 .background(ThemeBrush::CardBackground);
         }
         if let Some(name) = group {

@@ -136,3 +136,7 @@ Místní zpráva zahrnuje český text s tučným úsekem a kurzívou, dvě cito
 Každý nález je samostatné pole jen pro čtení. Přístupný popisek obsahuje druh, pozici a důvod. Vlastní hodnota je pouze zobrazený text s viditelnými značkami. Tím lze kopírovat jediný nález bez nadpisu i bez jiných nálezů. Pole je součástí rozbalovacího panelu nad zprávou. Zobrazení HTML zůstává oddělené.
 
 V syntetické zprávě Test-Mail.ps1 porovná vybraný rozsah ve formátovaných odstavcích před otevřením panelu, během něj i po zavření. Na dočasném stroji GitHub Actions dále ověří Ctrl+C a místní nabídku u výběru myší, úplné i částečné kopírování jediného nálezu včetně značky [U+202E] a původní zkoušky výběru celé zprávy před prohlédnutím i po něm. Na uživatelském počítači ani při živém testu se obsah schránky Windows netestuje. Capture-Html.ps1 kontroluje jazyk popisku a hodnotu každého ze 17 polí ve vzorku se skrytými úseky.
+
+## Stabilita seznamu při přepínání zpráv
+
+V místním režimu Test-Mail.ps1 otevře ukázkovou schránku při šířkách 780 a 1280 DIP. Zvolí první zprávu, druhou a znovu první. Při načítání i po něm porovná identitu a hranice seznamu, obou řádků, vyhledávacího pole a tlačítek Pošta a Obnovit se stavem před první volbou. Bezpečné je změnit zvýraznění výběru a obsah čtečky. Ztráta vyhledávacího pole, nové vytvoření seznamu i posun řádku znamenají neúspěch testu. Kontrola pracuje s UI Automation a neměří jas ani změny jednotlivých snímků na monitoru.

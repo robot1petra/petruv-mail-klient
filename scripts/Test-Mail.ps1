@@ -1163,6 +1163,52 @@ function Start-CheckedPilot([string[]] $Arguments) {
     }
 }
 
+# Only stable UIA identity and geometry are compared. Message text and
+# runtime IDs are never written to the log.
+function Get-ListLayout {
+    $layout = @{}
+    foreach ($id in 'Messages','PilotMessage0','PilotMessage1','PilotMail','Search','PilotRefresh') {
+        $script:stage = "measuring stable control $id"
+        $element = Get-PilotElements $id
+        if (!$element) { throw 'Control missing.' }
+        $r = $element.Current.BoundingRectangle
+        if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { throw 'Control outside viewport.' }
+        $layout[$id] = @{ identity = ($element.GetRuntimeId() -join '.'); bounds = $r }
+    }
+    return $layout
+}
+
+function Assert-ListLayout($Initial, [string] $Phase) {
+    $current = Get-ListLayout
+    foreach ($id in $Initial.Keys) {
+        $script:stage = "checking $id during $Phase"
+        if ($current[$id].identity -ne $Initial[$id].identity) { throw 'Control recreated.' }
+        if (!$current[$id].bounds.Equals($Initial[$id].bounds)) { throw 'Control moved.' }
+    }
+}
+
+function Assert-ReadingStability([string] $Width) {
+    if ($Live -or !$owned) { throw 'Offline test required.' }
+    $script:stage = 'closing the previous offline test'
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+    $app.Dispose()
+    $script:app = $null
+    $script:app = Start-CheckedPilot @('--self-test','--width',$Width,'--lang',$Lang)
+    Assert-Startup 'PilotSignIn'
+    Invoke-PilotButton 'PilotSignIn'
+    [void](Wait-PilotControl 'PilotMessage1')
+    Start-Sleep -Milliseconds 500
+    $initial = Get-ListLayout
+    foreach ($i in 0,1,0) {
+        Invoke-PilotButton "PilotMessage$i"
+        [void](Wait-PilotControl 'PilotBodyLoading')
+        Assert-ListLayout $initial "loading at width $Width"
+        [void](Wait-PilotControl @('PilotBody','ReaderMode') -Absent 'PilotBodyLoading')
+        Assert-ListLayout $initial "reading at width $Width"
+    }
+    Write-Host "PASS  Stable list, first two rows, search and toolbar through three selections at width $Width."
+}
+
 function Restart-OfflinePilot {
     if (!$owned -or $Live) { throw 'Not an offline process.' }
     $script:stage = 'closing the offline window normally'
@@ -1395,6 +1441,8 @@ try {
         Restart-OfflinePilot
         Assert-Startup 'PilotSignIn'
         Write-Host 'PASS  One-time sign-in did not persist.'
+        Assert-ReadingStability '780'
+        Assert-ReadingStability '1280'
         # Only the synthetic --fixture process exposes these in-memory draft actions.
         foreach ($actionId in @('DraftReply','ReplyAll','DraftForward')) {
             $stage = 'closing the previous offline test'
