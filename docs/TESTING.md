@@ -1,5 +1,13 @@
 # Ověření na místních vzorech
 
+## OneDrive · Kontrola obrysů při posunu
+
+Volitelný příkaz `Test-Mail.ps1 -Live -ProcessId 1234 -MeasureOutlines` zahrnuje kontroly `-MeasureNewsletter`. Použijte PID přihlášeného klienta v interaktivní relaci, referenční výřez 702,4 DIP a původní rozestupy obrázků. Při posunu v krocích po 5 % test vyhodnotí plně viditelná hlavní tlačítka. Každé ze šesti musí být zkontrolované alespoň ve dvou různých polohách.
+
+Pouze při tomto přepínači se klientská plocha ověřeného okna na okamžik vykreslí přes PrintWindow do paměti. Test nečte plochu Windows, nepoužívá schránku a obrázky neukládá. Vypisuje pořadí odstavce, krok posunu a procenta pokrytí v pořadí horní, pravá, dolní a levá hrana. Vzorek vynechává šest pixelů u zaoblených rohů. Na každé hraně musí alespoň 95 % vzorků vykázat rozdíl nejméně 40 v některém kanálu RGB proti vnitřní i vnější ploše. Kontrolní vzorek ověřuje i odmítnutí přerušené čáry a jednolité výplně.
+
+Kontrola se týká ustáleného vykreslení po posunu. Neposuzuje plynulost samotného rolování ani barevnou shodu s Outlookem.
+
 ## P01 · Rozpracovaný dotaz a výsledky ze serveru
 
 Při hledání v připojené poště ověřte, že se nad výsledky zobrazuje rozsah celé schránky a naposledy použitý dotaz. Po změně textu musí zůstat původní výsledky označené původním dotazem. Novější rozepsaný text se při dokončení předchozího hledání ani při obnovení výsledků nesmí přepsat. Pokud se dotaz liší, načítání další stránky starých výsledků není dostupné. Křížek vedle souhrnu vrátí původní složku. Na úzké ploše se nejprve vraťte ze zprávy na seznam.

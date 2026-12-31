@@ -11,6 +11,10 @@
 .EXAMPLE
   .\Test-Mail.ps1 -Live -ProcessId 1234 -CheckNewsletterRows
   Requires the reference newsletter in the inbox and a wide window (1280 DIP).
+.EXAMPLE
+  .\Test-Mail.ps1 -Live -ProcessId 1234 -MeasureOutlines
+  Adds in-memory PrintWindow checks of the six reference actions to -MeasureNewsletter.
+  Requires the foreground desktop session. No image is saved or copied to the clipboard.
 .NOTES
   Use 64-bit Windows PowerShell. Default mode starts only the offline self-test.
   For -Live, leave the signed-in client on its inbox. The test also starts a
@@ -32,11 +36,13 @@ param(
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletterRows,
     [Parameter(ParameterSetName = 'Live')][switch] $MeasureNewsletter,
+    [Parameter(ParameterSetName = 'Live')][switch] $MeasureOutlines,
     [Parameter(ParameterSetName = 'Live')][switch] $NewsletterFitOnly,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckWhiteLinks
 )
 
 Set-StrictMode -Version Latest
+if ($MeasureOutlines) { $MeasureNewsletter = $true }
 if ($NewsletterFitOnly -and ($CheckNewsletter -or $CheckNewsletterRows -or $MeasureNewsletter -or $DeliveryTag -or $CheckAttachmentList -or $CheckWhiteLinks)) { throw 'Use -NewsletterFitOnly on its own with -Live and -ProcessId.' }
 if ($MeasureNewsletter) { $CheckNewsletterRows = $true }
 if ($CheckNewsletterRows) { $CheckNewsletter = $true }
@@ -329,6 +335,90 @@ function Measure-NewsletterSpacing {
         }
         $byIndex[$n] = $matched[0]
     }
+    $outlines = @{}
+    if ($MeasureOutlines -and !('PetrMailOutline' -as [type])) {
+        Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+public static class PetrMailOutline {
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd,ref Point point);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out Rectangle rect);
+    static int Contrast(Color a,Color b) {
+        return Math.Max(Math.Abs(a.R-b.R),Math.Max(Math.Abs(a.G-b.G),Math.Abs(a.B-b.B)));
+    }
+    // Sample a straight edge against both margins to reject a solid fill.
+    // Exclude rounded corners. Allow for fractional DPI and UIA rounding.
+    static int Coverage(Bitmap bitmap, bool horizontal, bool far,int pad) {
+        int length = (horizontal ? bitmap.Width : bitmap.Height) - 2*pad;
+        int edge = far ? (horizontal ? bitmap.Height : bitmap.Width)-pad : pad;
+        int step = far ? 1 : -1;
+        int hits=0;
+        for(int i=pad+6;i<pad+length-6;i++) {
+            int outside=edge+step*(pad-2);
+            int inside=edge-step*(pad-3);
+            Color bg=horizontal ? bitmap.GetPixel(i,outside) : bitmap.GetPixel(outside,i);
+            Color fill=horizontal ? bitmap.GetPixel(i,inside) : bitmap.GetPixel(inside,i);
+            for(int j=-1;j<=3;j++) {
+                int p=edge+step*j;
+                Color ink=horizontal ? bitmap.GetPixel(i,p) : bitmap.GetPixel(p,i);
+                if(Contrast(ink,bg)>=40 && Contrast(ink,fill)>=40) {hits++;break;}
+            }
+        }
+        return 100*hits/(length-12);
+    }
+    public static bool SelfTest() {
+        using(Bitmap b=new Bitmap(176,56)) {
+            using(Graphics g=Graphics.FromImage(b)) {
+                g.Clear(Color.White);
+                g.DrawRectangle(Pens.Blue,7,7,161,41);
+            }
+            if(Coverage(b,true,false,8)!=100 || Coverage(b,false,true,8)!=100 ||
+               Coverage(b,true,true,8)!=100 || Coverage(b,false,false,8)!=100) return false;
+            using(Graphics g=Graphics.FromImage(b)) {
+                g.FillRectangle(Brushes.White,60,6,40,4);
+            }
+            if(Coverage(b,true,false,8)>=95 || Coverage(b,true,true,8)!=100) return false;
+            using(Graphics g=Graphics.FromImage(b)) {
+                g.FillRectangle(Brushes.Blue,7,7,162,42);
+            }
+            return Coverage(b,false,false,8)==0 && Coverage(b,true,true,8)==0;
+        }
+    }
+    public static int[] Measure(IntPtr hwnd,uint expected,int x,int y,int w,int h) {
+        uint pid;
+        Point start=new Point(x,y);
+        const int pad=8;
+        if(GetWindowThreadProcessId(hwnd,out pid)==0 || pid!=expected ||
+           w<32 || h<24 || w>1024 || h>256 || !ScreenToClient(hwnd,ref start))
+            throw new InvalidOperationException("Invalid action bounds or owner.");
+        Rectangle bounds;
+        Rectangle crop=new Rectangle(start.X-pad,start.Y-pad,w+2*pad,h+2*pad);
+        if(!GetClientRect(hwnd,out bounds) || !bounds.Contains(crop) || bounds.Width>8192 || bounds.Height>4320)
+            throw new InvalidOperationException("Action outside client area.");
+        // PW_RENDERFULLCONTENT ignores a translated viewport on some WinUI windows.
+        // Render only the selected app's client area. Never use a desktop fallback.
+        using(Bitmap frame=new Bitmap(bounds.Width,bounds.Height,System.Drawing.Imaging.PixelFormat.Format32bppRgb)) {
+            using(Graphics g=Graphics.FromImage(frame)) {
+                IntPtr dc=g.GetHdc();
+                try {
+                    if(!PrintWindow(hwnd,dc,3)) throw new InvalidOperationException("Button rendering unavailable.");
+                } finally { g.ReleaseHdc(dc); }
+            }
+            using(Bitmap b=frame.Clone(crop,frame.PixelFormat))
+            return new int[]{Coverage(b,true,false,pad),Coverage(b,false,true,pad),
+                Coverage(b,true,true,pad),Coverage(b,false,false,pad)};
+        }
+    }
+}
+'@
+    }
+    if ($MeasureOutlines) {
+        if (![PetrMailOutline]::SelfTest()) { throw 'Outline detector self-test failed.' }
+        Write-Host 'PASS  Outline detector accepts continuous strokes and rejects interrupted strokes and solid fills.'
+    }
     $buttonMetrics = @{}
     $buttonLabels = @{}
     $styles = @{}
@@ -375,6 +465,15 @@ function Measure-NewsletterSpacing {
                 }
                 if ($rectWidths.ContainsKey($n)) {
                     $target = $byIndex[$n].Current.BoundingRectangle
+                    if ($MeasureOutlines -and !$target.IsEmpty -and $target.Top -gt $rect.Top+8 -and
+                        $target.Bottom -lt $rect.Bottom-8 -and $target.Left -gt $rect.Left+8 -and $target.Right -lt $rect.Right-8) {
+                        $script:stage = "checking P$n outline at scroll step $position"
+                        $edges = [PetrMailOutline]::Measure($app.MainWindowHandle,$app.Id,$target.Left,$target.Top,$target.Width,$target.Height)
+                        Write-Host "P$n outline step $position coverage TRBL (%) $($edges -join ' ')"
+                        if (($edges | Measure-Object -Minimum).Minimum -lt 95) { throw 'Incomplete action outline.' }
+                        if (!$outlines.ContainsKey($n)) { $outlines[$n] = @() }
+                        $outlines[$n] += @($scroll.Current.VerticalScrollPercent)
+                    }
                     if (!$target.IsEmpty -and $target.Top -gt $rect.Top -and $target.Bottom -lt $rect.Bottom -and
                         (!$buttonMetrics.ContainsKey($n) -or $target.Height -gt $buttonMetrics[$n].Height)) {
                         $buttonMetrics[$n] = $target
@@ -447,6 +546,12 @@ function Measure-NewsletterSpacing {
             Write-Host "P$n native action $w x $h DIP, insets $left and $right, center offset $dy DIP."
         }
         Write-Host 'PASS  All six action labels centered inside their native targets.'
+        if ($MeasureOutlines) {
+            foreach ($n in $rectWidths.Keys) {
+                if (@($outlines[$n] | Sort-Object -Unique).Count -lt 2) { throw 'Need two complete views of each outlined action.' }
+            }
+            Write-Host 'PASS  All four rendered edges on six actions at multiple scroll positions.'
+        }
         $familyMatches = 0
         foreach ($n in 1..28) {
             $script:stage = "checking typeface and text role in paragraph $n"
