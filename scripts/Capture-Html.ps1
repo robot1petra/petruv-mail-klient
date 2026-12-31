@@ -266,7 +266,8 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             foreach ($token in $tokens) {
                 $matchesForToken = @($findings | Where-Object {
                     $_.Current.ProcessId -eq $app.Id -and $_.Current.Name.StartsWith($expectedPrefix) -and
-                    $_.Current.Name.EndsWith("SKRYTO_$token")
+                    $_.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.IsReadOnly -and
+                    $_.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.EndsWith("SKRYTO_$token")
                 })
                 if ($matchesForToken.Count -ne 1) { throw "Missing or duplicate hidden sample $token." }
             }

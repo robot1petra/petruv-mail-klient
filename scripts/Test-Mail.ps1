@@ -553,15 +553,43 @@ function Assert-Newsletter {
 
 # Only the disposable hosted Windows runner may replace its clipboard.
 # Never touch the clipboard in Live mode or on a developer's desktop.
-function Assert-HostedClipboard($Field, [string] $Expected, [string] $Phase) {
+function Invoke-HostedCopyCommand {
+    if ($Live -or !$owned -or $env:GITHUB_ACTIONS -ne 'true' -or
+        $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'robot1petra/petruv-mail-klient') { throw 'Synthetic runner required.' }
+    $uia = [System.Windows.Automation.AutomationElement]
+    $pidFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ProcessIdProperty, $app.Id)
+    $menuFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+    $buttonFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $actions = [System.Windows.Automation.OrCondition]::new($menuFilter,$buttonFilter)
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $windows = $uia::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $pidFilter)
+        foreach ($window in $windows) {
+            foreach ($entry in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $actions)) {
+                $info = $entry.Current
+                if ($info.ProcessId -eq $app.Id -and $info.IsEnabled -and !$info.IsOffscreen -and
+                    ($info.Name -match '^(Copy|Kop\u00edrovat)(\s|$)' -or $info.AutomationId -eq 'Copy')) {
+                    $entry.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    Start-Sleep -Milliseconds 300
+                    return
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ($timer.Elapsed.TotalSeconds -lt 4)
+    throw 'Copy menu item not available.'
+}
+
+function Assert-HostedClipboard($Field, [string] $Expected, [string] $Phase, [switch] $Finding) {
     if ($Live -or !$owned -or $env:GITHUB_ACTIONS -ne 'true' -or
         $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_REPOSITORY -ne 'robot1petra/petruv-mail-klient') { return }
     $script:stage = "checking synthetic plain-text clipboard $Phase"
     Add-Type -AssemblyName System.Windows.Forms
-    if ($Field.Current.ProcessId -ne $app.Id -or $Field.Current.AutomationId -ne 'SafeSelection') { throw 'Wrong copy field.' }
+    $fieldId = if ($Finding) { 'InspectionFinding' } else { 'SafeSelection' }
+    if ($Field.Current.ProcessId -ne $app.Id -or $Field.Current.AutomationId -ne $fieldId) { throw 'Wrong copy field.' }
     function Send-FieldKey([string] $Keys) {
         $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
-        if ($null -eq $focus -or $focus.Current.ProcessId -ne $app.Id -or $focus.Current.AutomationId -ne 'SafeSelection') {
+        if ($null -eq $focus -or $focus.Current.ProcessId -ne $app.Id -or $focus.Current.AutomationId -ne $fieldId) {
             throw 'Copy field does not own focus.'
         }
         [System.Windows.Forms.SendKeys]::SendWait($Keys)
@@ -569,26 +597,7 @@ function Assert-HostedClipboard($Field, [string] $Expected, [string] $Phase) {
     }
     function Invoke-FieldCopyMenu {
         Send-FieldKey '+{F10}'
-        $uia = [System.Windows.Automation.AutomationElement]
-        $pidFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ProcessIdProperty, $app.Id)
-        $menuFilter = [System.Windows.Automation.PropertyCondition]::new($uia::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        do {
-            $windows = $uia::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $pidFilter)
-            foreach ($window in $windows) {
-                foreach ($entry in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $menuFilter)) {
-                    $info = $entry.Current
-                    if ($info.ProcessId -eq $app.Id -and $info.IsEnabled -and !$info.IsOffscreen -and
-                        ($info.Name -match '^(Copy|Kop\u00edrovat)(\s|$)' -or $info.AutomationId -eq 'Copy')) {
-                        $entry.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                        Start-Sleep -Milliseconds 300
-                        return
-                    }
-                }
-            }
-            Start-Sleep -Milliseconds 150
-        } while ($timer.Elapsed.TotalSeconds -lt 4)
-        throw 'Copy menu item not available.'
+        Invoke-HostedCopyCommand
     }
     function Assert-PlainResult([string] $Expected) {
         $data = [System.Windows.Forms.Clipboard]::GetDataObject()
@@ -599,7 +608,9 @@ function Assert-HostedClipboard($Field, [string] $Expected, [string] $Phase) {
         if (($actual -replace '\r\n?', "`n") -cne ($Expected -replace '\r\n?', "`n")) { throw 'Unexpected clipboard text.' }
         [System.Windows.Forms.Clipboard]::Clear()
     }
-    if (!$Expected.StartsWith('Pilot') -or !$Expected.Contains('KONEC-HTML')) { throw 'Synthetic markers missing.' }
+    if ($Finding) {
+        if ($Expected -cne 'PRIVATE-A[U+202E]X') { throw 'Missing synthetic control marker.' }
+    } elseif (!$Expected.StartsWith('Pilot') -or !$Expected.Contains('KONEC-HTML')) { throw 'Synthetic markers missing.' }
     foreach ($method in @('keyboard','menu')) {
         foreach ($extent in @('all','partial')) {
             $script:stage = "checking $method copy of $extent text $Phase"
@@ -691,6 +702,23 @@ function Assert-FormattedSelection {
     $selection = @($pattern.GetSelection())
     if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected) { throw 'Selection was truncated.' }
     Write-Host 'PASS  One native selection crosses two formatted paragraphs.'
+    $script:stage = 'checking formatted selection while inspecting hidden text'
+    $panel = Get-PilotElements 'InspectionPanel'
+    $toggle = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $toggle.Expand()
+    try {
+        Start-Sleep -Milliseconds 650
+        $findings = @(Get-PilotElements 'InspectionFinding')
+        $values = @($findings | ForEach-Object { $_.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value })
+        if ($values.Count -ne 4 -or $values -cnotcontains 'PRIVATE-A[U+202E]X') { throw 'Expected findings missing.' }
+        $selection = @($pattern.GetSelection())
+        if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected) { throw 'Selection changed on expand.' }
+    } finally { $toggle.Collapse() }
+    Start-Sleep -Milliseconds 600
+    $script:stage = 'checking formatted selection after collapse'
+    $selection = @($pattern.GetSelection())
+    if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected) { throw 'Selection changed on collapse.' }
+    Write-Host 'PASS  Native selection survived opening and closing the inspection panel.'
     if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
         $env:GITHUB_REPOSITORY -ne 'robot1petra/petruv-mail-klient') { return }
     $script:stage = 'clearing the programmatic selection before the mouse gesture'
@@ -839,29 +867,44 @@ public static class PilotTextPointer {
         [PilotTextPointer]::keybd_event(0x43,0x2e,2,[UIntPtr]::Zero)
         Start-Sleep -Milliseconds 150
     } finally { [PilotTextPointer]::keybd_event(0x11,0x1d,2,[UIntPtr]::Zero) }
-    $script:stage = 'waiting for a clipboard change after Ctrl+C'
-    foreach ($attempt in 1..25) {
-        Start-Sleep -Milliseconds 150
-        if ([PilotTextPointer]::GetClipboardSequenceNumber() -ne $old -and
-            [PilotTextPointer]::IsClipboardFormatAvailable(13)) {break}
+    function Assert-BodyClipboard([uint32] $old, [string] $dragged) {
+        $script:stage = 'waiting for a clipboard change after copy'
+        foreach ($attempt in 1..25) {
+            Start-Sleep -Milliseconds 150
+            if ([PilotTextPointer]::GetClipboardSequenceNumber() -ne $old -and
+                [PilotTextPointer]::IsClipboardFormatAvailable(13)) {break}
+        }
+        $changed = [PilotTextPointer]::GetClipboardSequenceNumber() -ne $old
+        $unicode = [PilotTextPointer]::IsClipboardFormatAvailable(13)
+        $script:stage = "checking native clipboard change $changed and Unicode $unicode"
+        if (!$changed -or !$unicode) {
+            $current = @($pattern.GetSelection())
+            Write-Host "Selection after copy: $($current.Count) ranges. Text still focused: $($element.Current.HasKeyboardFocus)."
+            throw 'Missing formatted copy.'
+        }
+        $data = [System.Windows.Forms.Clipboard]::GetDataObject()
+        if (!$data -or !$data.GetDataPresent('UnicodeText',$false)) { throw 'Missing Unicode text.' }
+        $script:stage = 'checking native clipboard formats'
+        if ($data.GetFormats($false) -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich format.' }
+        $script:stage = 'checking native clipboard content'
+        $actual = [string]$data.GetData('UnicodeText',$false)
+        if (($actual -replace '[\r\n\u2029]+',' ') -cne ($dragged -replace '[\r\n\u2029]+',' ')) { throw 'Selection mismatch.' }
+        [System.Windows.Forms.Clipboard]::Clear()
     }
-    $changed = [PilotTextPointer]::GetClipboardSequenceNumber() -ne $old
-    $unicode = [PilotTextPointer]::IsClipboardFormatAvailable(13)
-    $script:stage = "checking native clipboard change $changed and Unicode $unicode"
-    if (!$changed -or !$unicode) {
-        $current = @($pattern.GetSelection())
-        Write-Host "Selection after copy: $($current.Count) ranges. Text still focused: $($element.Current.HasKeyboardFocus)."
-        throw 'Missing formatted copy.'
-    }
-    $data = [System.Windows.Forms.Clipboard]::GetDataObject()
-    if (!$data -or !$data.GetDataPresent('UnicodeText',$false)) { throw 'Missing Unicode text.' }
-    $script:stage = 'checking native clipboard formats'
-    if ($data.GetFormats($false) -match 'HTML|RTF|Rich Text|FileDrop|Bitmap|UniformResourceLocator') { throw 'Unexpected rich format.' }
-    $script:stage = 'checking native clipboard content'
-    $actual = [string]$data.GetData('UnicodeText',$false)
-    if (($actual -replace '[\r\n\u2029]+',' ') -cne ($dragged -replace '[\r\n\u2029]+',' ')) { throw 'Selection mismatch.' }
-    [System.Windows.Forms.Clipboard]::Clear()
+    Assert-BodyClipboard $old $dragged
     Write-Host 'PASS  Plain clipboard from selection in the formatted body.'
+    $script:stage = 'opening the native text copy menu'
+    $current = @($pattern.GetSelection())
+    if ($current.Count -ne 1 -or $current[0].GetText(-1) -cne $dragged -or
+        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
+        $uia::FocusedElement.Current.ProcessId -ne $app.Id) { throw 'Lost selection or focus.' }
+    $old = [PilotTextPointer]::GetClipboardSequenceNumber()
+    [System.Windows.Forms.SendKeys]::SendWait('+{F10}')
+    Start-Sleep -Milliseconds 400
+    $script:stage = 'invoking Copy in the formatted body menu'
+    Invoke-HostedCopyCommand
+    Assert-BodyClipboard $old $dragged
+    Write-Host 'PASS  Plain text from context menu in the formatted body.'
 }
 
 function Assert-WhiteLinks([switch] $LocalSample) {
@@ -880,10 +923,21 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     }
     $disclosure.Expand()
     Start-Sleep -Milliseconds 600
-    $findings = @(Get-PilotElements 'InspectionFinding' | ForEach-Object { $_.Current.Name })
+    $findingFields = @(Get-PilotElements 'InspectionFinding')
+    $findings = @($findingFields | ForEach-Object {
+        $value = $_.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current
+        if (!$value.IsReadOnly -or !$_.Current.Name -or $_.Current.ProcessId -ne $app.Id) { throw 'Unexpected inspection field.' }
+        $value.Value
+    })
     $details = $findings -join ' '
     if ($details -notmatch 'PRIVATE-WHITE' -or $details -notmatch 'PRIVATE-LINK') { throw 'Missing white text or hidden link.' }
     if ($LocalSample -and ($findings.Count -ne 4 -or $details -notmatch 'PRIVATE-A' -or $details -notmatch 'PRIVATE-B')) { throw 'Missing local details.' }
+    if ($LocalSample) {
+        $idx = [Array]::IndexOf($findings,'PRIVATE-A[U+202E]X')
+        if ($idx -lt 0 -or $details -match '[\u202a-\u202e]|hidden\.example') { throw 'Unsafe inspection text.' }
+        Assert-HostedClipboard $findingFields[$idx] $findings[$idx] 'from a marked finding' -Finding
+        Write-Host 'PASS  Read-only finding uses a visible Unicode marker and excludes the hidden destination.'
+    }
     $disclosure.Collapse()
     $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
     if (($paragraphs -join ' ') -match 'PRIVATE-' -or $paragraphs -notcontains 'KONEC-HTML') { throw 'Unexpected content.' }

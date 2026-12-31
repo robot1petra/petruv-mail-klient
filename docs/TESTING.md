@@ -126,3 +126,9 @@ Test sesbírá největší současně viditelné obdélníky šesti hlavních tl
 Přilehlé běžné odstavce stejné úrovně citace mají společný RichTextBlock. Hranicí zůstává například nadpis, samostatný odkaz, změna úrovně citace, obrázek, tabulka či upozornění. Pro přenos celé zprávy včetně více typů bloků je k dispozici původní pole pro výběr textu. Prostá citace zachovává označení citovaných řádků a zalomení mezi řádky tabulky. Obsah sloučené buňky se uvádí jen jednou.
 
 Místní zpráva zahrnuje český text s tučným úsekem a kurzívou, dvě citované věty, tabulku, skrytý obsah, samostatné odkazy a obrázek CID. Test-Mail.ps1 sleduje souvislý výběr od tučného úseku po druhý odstavec. Skutečná kontrola obsahu schránky Windows probíhá jen na dočasném stroji GitHub Actions nad syntetickými daty.
+
+## Nálezy a kopírování
+
+Každý nález je samostatné pole jen pro čtení. Přístupný popisek obsahuje druh, pozici a důvod. Vlastní hodnota je pouze zobrazený text s viditelnými značkami. Tím lze kopírovat jediný nález bez nadpisu i bez jiných nálezů. Pole je součástí rozbalovacího panelu nad zprávou. Zobrazení HTML zůstává oddělené.
+
+V syntetické zprávě Test-Mail.ps1 porovná vybraný rozsah ve formátovaných odstavcích před otevřením panelu, během něj i po zavření. Na dočasném stroji GitHub Actions dále ověří Ctrl+C a místní nabídku u výběru myší, úplné i částečné kopírování jediného nálezu včetně značky [U+202E] a původní zkoušky výběru celé zprávy před prohlédnutím i po něm. Na uživatelském počítači ani při živém testu se obsah schránky Windows netestuje. Capture-Html.ps1 kontroluje jazyk popisku a hodnotu každého ze 12 polí ve vzorku se skrytými úseky.
