@@ -33,6 +33,7 @@ param(
     [ValidateRange(1, 2147483647)][int] $ProcessId,
     [Parameter(ParameterSetName = 'Live')][ValidatePattern('^[0-9]{8}-[0-9]{6}-[0-9]{3}$')][string] $DeliveryTag,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckAttachmentList,
+    [Parameter(ParameterSetName = 'Live')][switch] $CheckDeliveryAttachment,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletterRows,
     [Parameter(ParameterSetName = 'Live')][switch] $MeasureNewsletter,
@@ -47,6 +48,7 @@ if ($NewsletterFitOnly -and ($CheckNewsletter -or $CheckNewsletterRows -or $Meas
 if ($MeasureNewsletter) { $CheckNewsletterRows = $true }
 if ($CheckNewsletterRows) { $CheckNewsletter = $true }
 if ($CheckWhiteLinks -and !$DeliveryTag) { throw 'CheckWhiteLinks requires DeliveryTag.' }
+if ($CheckDeliveryAttachment -and !$DeliveryTag) { throw 'CheckDeliveryAttachment requires DeliveryTag.' }
 $ErrorActionPreference = 'Stop'
 $app = $null
 $owned = $false
@@ -1298,6 +1300,26 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     Write-Host 'PASS  Multi-paragraph selection surface contains only visible text.'
 }
 
+function Assert-TaggedAttachment([string] $Tag, [switch] $MixedSample) {
+    $script:stage = 'checking the tagged text attachment without opening it'
+    $names = @(Get-PilotElements 'AttachmentName')
+    $details = @(Get-PilotElements 'AttachmentDetails')
+    $count = if ($MixedSample) { 6 } else { 1 }
+    if ($names.Count -ne $count -or $details.Count -ne $count) { throw 'Unexpected attachment count.' }
+    $name = "Petr-Mail-$Tag.txt"
+    $suffix = " $([char]183) $name"
+    $matchesAt = @(foreach ($i in 0..($count-1)) {
+        if ($names[$i].Current.Name.EndsWith($suffix,[StringComparison]::Ordinal)) { $i }
+    })
+    if ($matchesAt.Count -ne 1) { throw 'Missing or duplicate test attachment.' }
+    $index = $matchesAt[0]
+    $caption = $names[$index].Current.Name
+    if ($caption -cnotin @("P$([char]345)$([char]237)loha$suffix","Attachment$suffix") -or
+        !$details[$index].Current.Name.EndsWith(".txt $([char]183) 41 B",[StringComparison]::Ordinal) -or
+        (!$MixedSample -and (Get-PilotElements 'AttachmentWarning'))) { throw 'Wrong file declaration.' }
+    Write-Host 'PASS  One matching non-inline TXT attachment with the exact delivery name and 41 byte size.'
+}
+
 function Assert-DeliveredMail([string] $Kind) {
     $script:stage = "finding delivered $Kind sample"
     $subject = "Petr Mail $([char]183) $DeliveryTag $([char]183) $Kind"
@@ -1323,10 +1345,18 @@ function Assert-DeliveredMail([string] $Kind) {
             Write-Host 'PASS  Actual sender and sole visible recipient match the signed-in test mailbox.'
         }
         if ($Kind -eq 'Text' -and $body.Contains('KONEC-TEXT') -and $body.Contains('1 234,50') -and $body.Contains("P$([char]345)$([char]237)li$([char]353)")) {
+            if ($CheckDeliveryAttachment -or $body.Contains('PETR-TXT-41')) {
+                if (!$body.Contains('PETR-TXT-41')) { throw 'Missing TXT delivery marker.' }
+                if (Get-PilotElements 'AttachmentsLoading') { continue }
+                Assert-TaggedAttachment $DeliveryTag
+            }
             Write-Host 'PASS  Delivered text, Czech characters, amount and end marker.'
             return
         }
         if ($Kind -eq 'HTML' -and $parts -contains 'KONEC-HTML' -and $body.Contains("$([char]352)$([char]225)lek 2 L$([char]382)i$([char]269)ka 4")) {
+            if ($CheckDeliveryAttachment -and ((Get-PilotElements 'AttachmentName') -or (Get-PilotElements 'AttachmentsLoading'))) {
+                throw 'Text attachment leaked into the HTML reader.'
+            }
             if ($CheckWhiteLinks -or $body.Contains('VISIBLE-DARK')) { Assert-WhiteLinks }
             Write-Host 'PASS  Delivered HTML, both native table rows and end marker.'
             return
@@ -1420,7 +1450,8 @@ function Assert-ExternalSample([string]$Theme) {
             } else {
                 @('does not match','Cloud links','Outlook items','No specific file type')
             }
-            if ($files.Count -ne 5 -or $alerts.Count -ne 4) { throw 'Incorrect attachment warning count.' }
+            if ($files.Count -ne 6 -or $alerts.Count -ne 4) { throw 'Incorrect attachment warning count.' }
+            Assert-TaggedAttachment '20260101-100000-123' -MixedSample
             foreach ($k in 0..3) {
                 if (!$alerts[$k].Current.Name.Contains($labels[$k])) { throw 'Unexpected attachment warning.' }
             }

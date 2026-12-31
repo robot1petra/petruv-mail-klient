@@ -45,6 +45,12 @@ V Codexu otevřete rozbalenou složku a vyberte místní práci na tomto počít
 
 Pokud systém blokuje nepodepsaný soubor nebo skript, respektujte místní pravidla. Ručně lze prověřit stejné kroky v programu. Při chybě přihlášení viz SIGNIN.md. Při hlášení chyby uveďte commit, verzi Windows, verzi runtime, jazyk a neúspěšný krok. Neodesílejte celou adresu z prohlížeče.
 
+## Příloha v testu doručení
+
+Po jednom odeslání podle SIGNIN.md použijte v běžném přihlášeném okně s doručenou poštou `Test-Mail.ps1 -Live -ProcessId $processId -DeliveryTag $tag -CheckDeliveryAttachment -CheckWhiteLinks`. Kontrola nic neodesílá. V doručené i odeslané poště ověřuje přesný název podle identifikátoru, příponu TXT, velikost 41 B a nepřítomnost varování. Přílohu nestahuje ani neotevírá. Neověřuje tedy shodu přijatých bajtů. U HTML zprávy nesmí zůstat příloha textové zprávy.
+
+Přepínač `-CheckDeliveryAttachment` vyžaduje značku PETR-TXT-41 v textové zprávě. Pro starší běhy bez přílohy jej vynechte. Pokud je značka přítomná, klientský test ověří přílohu i bez přepínače. Samostatný přepínač `-CheckAttachmentList` kontroluje první dostupnou zprávu s přílohou bez vazby na konkrétní test.
+
 ## Bílý text a odkazy
 
 Lokální test v obou jazycích kontroluje bílý text i bílý odkaz na bílém pozadí. Jejich popisky patří pouze do panelu nálezů. Bílý text na tmavém pozadí musí zůstat čitelný. U dvou viditelných odkazů ověřujeme popisky i skutečné cíle bez otevření. Jeden popisek záměrně ukazuje jinou doménu. Výběr pro kopírování nesmí obsahovat skryté části ani přidané cílové adresy.
