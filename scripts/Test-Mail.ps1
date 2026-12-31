@@ -1160,6 +1160,17 @@ function Assert-DeliveredEvent([switch] $Detail) {
         $script:stage = 'checking the delivered event description state'
         if ($notes.Current.AutomationId -notin 'EventNotesEmpty','EventNotesReady') { throw 'Event unavailable.' }
         Write-Host "PASS  Event description request completed ($($notes.Current.AutomationId))."
+        $script:stage = 'checking organizer and event account'
+        $organizer = if ($Lang -eq 'cs') { 'Organizujete' } else { 'Organizer' }
+        if ((Get-PilotElements 'EventAttendance').Current.Name -cne $organizer -or
+            ((Get-PilotElements 'EventAccount').Current.Name -split '\s+\u00b7\s+')[-1] -ine $expectedAccount) {
+            throw 'Unexpected organizer or event account.'
+        }
+        Write-Host 'PASS  Event organizer and restored account match.'
+        if ([TimeZoneInfo]::Local.Id -ne 'UTC') {
+            if ((Get-PilotElements 'EventOriginalZone').Current.Name -notmatch ' UTC$') { throw 'Expected original UTC zone.' }
+            Write-Host 'PASS  Original UTC zone for tagged event.'
+        }
         Invoke-PilotButton 'PilotEventBack'
         [void](Wait-PilotControl 'PilotAgendaDay0')
         Write-Host 'PASS  Tagged event in agenda, detail open and return.'
@@ -1168,9 +1179,29 @@ function Assert-DeliveredEvent([switch] $Detail) {
     }
 }
 
+function Assert-CalendarAttendance([string] $Id, [string] $View) {
+    $script:stage = "checking attendance in $View"
+    $names = @(Get-PilotElements $Id | ForEach-Object { $_.Current.Name })
+    $accepted = if ($Lang -eq 'cs') { "P$([char]0x159)ijato" } else { 'Accepted' }
+    $tentative = if ($Lang -eq 'cs') { "P$([char]0x159)edb$([char]0x11b)$([char]0x17e)n$([char]0x11b)" } else { 'Tentative' }
+    if (!($names -clike "*$accepted*Demo*09*") -or !($names -clike "*$tentative*Demo*11:30*")) {
+        throw 'Missing or swapped event status.'
+    }
+    Write-Host "PASS  Accepted and tentative events in $View."
+}
+
 function Assert-EventNotes {
     if (!$owned -or $Live) { throw 'Synthetic event required.' }
     [void](Wait-PilotControl 'EventNotesReady')
+    $script:stage = 'checking event status, account, local offset and travel zones'
+    $accepted = if ($Lang -eq 'cs') { "P$([char]0x159)ijato" } else { 'Accepted' }
+    if ((Get-PilotElements 'EventAttendance').Current.Name -cne $accepted -or
+        (Get-PilotElements 'EventAccount').Current.Name -notlike '* pilot@example.test' -or
+        (Get-PilotElements 'EventPeriod').Current.Name -notmatch 'UTC' -or
+        (Get-PilotElements 'EventOriginalZone').Current.Name -notmatch '(?s)Pacific Standard Time.*Eastern Standard Time') {
+        throw 'Event metadata mismatch.'
+    }
+    Write-Host 'PASS  Event status, account, local offset and both travel zones.'
     $script:stage = 'checking safe native event description'
     $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
     $visibleText = $paragraphs -join ' '
@@ -1502,10 +1533,12 @@ try {
     Invoke-PilotButton 'PilotCalendar'
     [void](Wait-PilotControl 'PilotWeekDay0')
     if ($DeliveryTag) { Assert-DeliveredEvent }
+    if ($owned) { Assert-CalendarAttendance 'PilotEvent' 'week' }
     Invoke-PilotButton 'PilotAgenda'
     [void](Wait-PilotControl 'PilotAgendaDay0')
     if ($DeliveryTag) { Assert-DeliveredEvent -Detail }
     if ($owned) {
+        Assert-CalendarAttendance 'PilotEvent' 'agenda'
         Invoke-PilotButton 'PilotEvent'
         Assert-EventNotes
         Invoke-PilotButton 'PilotEventBack'
@@ -1518,6 +1551,7 @@ try {
     if ($owned) {
         Invoke-PilotButton 'PilotSpiral'
         [void](Wait-PilotControl 'DayDate')
+        Assert-CalendarAttendance 'SpiralEvent' 'spiral'
         Invoke-PilotButton 'SpiralEvent'
         [void](Wait-PilotControl 'PilotEventBack')
         Assert-EventNotes

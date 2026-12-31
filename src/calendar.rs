@@ -109,10 +109,60 @@ pub(crate) mod layout {
         for minute in 1..=DAY {
             y[minute] = y[minute - 1] + 0.9;
             if let Some(start) = starts[minute] {
-                y[minute] = y[minute].max(y[start] + 48.0);
+                // Room for time, attendance and subject even in a short slot.
+                y[minute] = y[minute].max(y[start] + 66.0);
             }
         }
         y
+    }
+}
+
+#[cfg(any(test, windows))]
+fn original_zones(
+    event: &crate::model::Event,
+    lang: crate::language::Language,
+    local: &str,
+) -> Option<String> {
+    if event.all_day {
+        return None;
+    }
+    let start = event.original_start_zone.as_deref();
+    let end = event.original_end_zone.as_deref();
+    let different = |name: &str| !name.eq_ignore_ascii_case(local);
+    if !start.is_some_and(different) && !end.is_some_and(different) {
+        return None;
+    }
+    let zone = |name: &str| {
+        if name == "tzone://Microsoft/Custom" {
+            lang.pick("vlastní pásmo", "custom time zone").to_owned()
+        } else {
+            name.to_owned()
+        }
+    };
+    match (start, end) {
+        (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => Some(format!(
+            "{} · {}",
+            lang.pick("Původní pásmo", "Original time zone"),
+            zone(a)
+        )),
+        _ => {
+            let mut labels = Vec::new();
+            if let Some(a) = start {
+                labels.push(format!(
+                    "{} · {}",
+                    lang.pick("Původní pásmo začátku", "Original start zone"),
+                    zone(a)
+                ));
+            }
+            if let Some(b) = end {
+                labels.push(format!(
+                    "{} · {}",
+                    lang.pick("Původní pásmo konce", "Original end zone"),
+                    zone(b)
+                ));
+            }
+            Some(labels.join("\n"))
+        }
     }
 }
 
@@ -281,12 +331,79 @@ mod ui {
     }
 
     fn event_name(event: &Event, lang: Language) -> String {
-        format!("{}, {}", title(event, lang), description(event, lang))
+        format!(
+            "{}, {}",
+            summary_title(event, lang),
+            description(event, lang)
+        )
     }
 
-    pub fn detail(event: &Event, lang: Language, back: Callback<()>, notes: View) -> View {
+    fn summary_title(event: &Event, lang: Language) -> String {
+        let subject = title(event, lang);
+        match event.attendance.label(lang) {
+            Some(status) => format!("{status} · {subject}"),
+            None => subject.to_owned(),
+        }
+    }
+
+    fn local_zone() -> String {
+        use windows_sys::Win32::System::Time::{
+            DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation, TIME_ZONE_ID_INVALID,
+        };
+        let mut info = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        // SAFETY: the OS writes to one valid structure for the duration of this call.
+        if unsafe { GetDynamicTimeZoneInformation(&mut info) } == TIME_ZONE_ID_INVALID {
+            return String::new();
+        }
+        let key = info
+            .TimeZoneKeyName
+            .split(|c| *c == 0)
+            .next()
+            .unwrap_or_default();
+        String::from_utf16_lossy(key)
+    }
+
+    pub fn detail(
+        event: &Event,
+        lang: Language,
+        account: &str,
+        back: Callback<()>,
+        notes: View,
+    ) -> View {
         let text = description(event, lang);
         let name = title(event, lang);
+        let mut metadata: Vec<View> = Vec::new();
+        if let Some(status) = event.attendance.label(lang) {
+            metadata.push(
+                TextBlock::new()
+                    .automation_id("EventAttendance")
+                    .text(status)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .into(),
+            );
+        }
+        metadata.push(
+            TextBlock::new()
+                .automation_id("EventAccount")
+                .text(format!(
+                    "{} · {account}",
+                    lang.pick("Můj účet", "My account")
+                ))
+                .text_wrapping(TextWrapping::Wrap)
+                .is_text_selection_enabled(true)
+                .into(),
+        );
+        if let Some(zone) = super::original_zones(event, lang, &local_zone()) {
+            metadata.push(
+                TextBlock::new()
+                    .automation_id("EventOriginalZone")
+                    .text(zone)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .is_text_selection_enabled(true)
+                    .into(),
+            );
+        }
         let body = StackPanel::new().margin(16.).spacing(10.).children((
             Button::new()
                 .content(lang.pick("Zpět do kalendáře", "Back to calendar"))
@@ -297,7 +414,9 @@ mod ui {
                 .font_weight(FontWeight::SEMI_BOLD)
                 .text_wrapping(TextWrapping::Wrap)
                 .is_text_selection_enabled(true),
+            StackPanel::new().spacing(4.).children(metadata),
             TextBlock::new()
+                .automation_id("EventPeriod")
                 .text(&text)
                 .text_wrapping(TextWrapping::Wrap)
                 .is_text_selection_enabled(true),
@@ -337,7 +456,7 @@ mod ui {
                     .font_weight(FontWeight::SEMI_BOLD);
                 let mut summary: Vec<View> = vec![
                     TextBlock::new()
-                        .text(title(event, lang))
+                        .text(summary_title(event, lang))
                         .text_wrapping(TextWrapping::Wrap)
                         .font_weight(FontWeight::SEMI_BOLD)
                         .into(),
@@ -461,7 +580,7 @@ mod ui {
                             .horizontal_alignment(HorizontalAlignment::Stretch)
                             .content(
                                 TextBlock::new()
-                                    .text(title(item.event, lang))
+                                    .text(summary_title(item.event, lang))
                                     .text_wrapping(TextWrapping::Wrap),
                             )
                             .automation_id("PilotEvent")
@@ -495,7 +614,7 @@ mod ui {
                     .text(format!(
                         "{}\n{}",
                         time_label(item, lang),
-                        title(item.event, lang)
+                        summary_title(item.event, lang)
                     ))
                     .text_wrapping(TextWrapping::Wrap)
                     .text_trimming(TextTrimming::CharacterEllipsis)
@@ -557,6 +676,33 @@ mod tests {
     use chrono::DateTime;
 
     #[test]
+    fn original_zone_labels_handle_travel_and_floating_dates() {
+        use crate::language::Language::{Cs, En};
+        let mut event = crate::demo::accounts().remove(0).events.remove(0);
+        event.all_day = false;
+        event.original_start_zone = Some("UTC".into());
+        event.original_end_zone = Some("UTC".into());
+        assert_eq!(super::original_zones(&event, En, "utc"), None);
+        assert_eq!(
+            super::original_zones(&event, Cs, "Central Europe Standard Time").as_deref(),
+            Some("Původní pásmo · UTC")
+        );
+        event.original_end_zone = Some("Eastern Standard Time".into());
+        assert_eq!(
+            super::original_zones(&event, En, "UTC").as_deref(),
+            Some("Original start zone · UTC\nOriginal end zone · Eastern Standard Time")
+        );
+        event.original_start_zone = None;
+        event.original_end_zone = Some("tzone://Microsoft/Custom".into());
+        assert_eq!(
+            super::original_zones(&event, En, "").as_deref(),
+            Some("Original end zone · custom time zone")
+        );
+        event.all_day = true;
+        assert_eq!(super::original_zones(&event, En, ""), None);
+    }
+
+    #[test]
     fn reuses_lanes_and_resets_the_width_after_a_group() {
         let slots = lanes(&[0..60, 10..40, 20..30, 40..80, 60..90, 90..100]);
         let actual: Vec<_> = slots.iter().map(|p| (p.index, p.count)).collect();
@@ -569,7 +715,7 @@ mod tests {
         let y = ruler(&periods);
         for (period, position) in periods.iter().zip(lanes(&periods)) {
             assert_eq!(position.count, 1);
-            assert!(y[period.end] - y[period.start] >= 48.0);
+            assert!(y[period.end] - y[period.start] >= 66.0);
         }
         assert!(y.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(lanes(&[]).is_empty());

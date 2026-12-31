@@ -24,6 +24,29 @@ pub struct Message {
     pub attachment: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attendance {
+    Organizer,
+    Accepted,
+    Tentative,
+    Declined,
+    Pending,
+    Unknown,
+}
+
+impl Attendance {
+    pub fn label(self, lang: crate::language::Language) -> Option<&'static str> {
+        Some(match self {
+            Self::Organizer => lang.pick("Organizujete", "Organizer"),
+            Self::Accepted => lang.pick("Přijato", "Accepted"),
+            Self::Tentative => lang.pick("Předběžně", "Tentative"),
+            Self::Declined => lang.pick("Odmítnuto", "Declined"),
+            Self::Pending => lang.pick("Bez odpovědi", "Not responded"),
+            Self::Unknown => return None,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Event {
     pub id: String,
@@ -33,4 +56,7 @@ pub struct Event {
     pub all_day: bool,
     pub location: String,
     pub organizer: String,
+    pub attendance: Attendance,
+    pub original_start_zone: Option<String>,
+    pub original_end_zone: Option<String>,
 }

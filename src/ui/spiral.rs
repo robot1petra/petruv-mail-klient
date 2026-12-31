@@ -109,6 +109,10 @@ impl Client {
             } else {
                 &e.subject
             };
+            let title = match e.attendance.label(lang) {
+                Some(status) => format!("{status} · {title}"),
+                None => title.to_owned(),
+            };
             let mut label = if e.all_day {
                 format!("{} · {title}", lang.pick("Celý den", "All day"))
             } else {
@@ -287,6 +291,7 @@ impl Client {
             calendar::detail(
                 event,
                 self.lang,
+                &self.session.active().address,
                 cx.message(Command::SelectEvent(None)),
                 self.event_description(cx),
             )

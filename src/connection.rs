@@ -356,6 +356,13 @@ impl Account {
                     all_day: false,
                     location: "Room 1".into(),
                     organizer: address.clone(),
+                    attendance: if minute == 540 || minute == 735 {
+                        crate::model::Attendance::Accepted
+                    } else {
+                        crate::model::Attendance::Tentative
+                    },
+                    original_start_zone: Some("Pacific Standard Time".into()),
+                    original_end_zone: Some("Eastern Standard Time".into()),
                 })
             })
             .collect(),
