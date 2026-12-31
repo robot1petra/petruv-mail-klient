@@ -70,7 +70,7 @@ pub(super) fn render(
     logo: bool,
     compact_images: bool,
     reveal: Callback<()>,
-    images: &Images<'_>,
+    images: Option<&Images<'_>>,
 ) -> View {
     let mut result = Vec::new();
     let hidden = lang.pick("Skrytý obsah", "Hidden content");
@@ -243,7 +243,9 @@ pub(super) fn render(
                     .text_wrapping(TextWrapping::Wrap)
                     .font_size(size)
                     .is_text_selection_enabled(true);
-                let control = action.as_ref().filter(|_| uniform && !*footer_note);
+                let control = action
+                    .as_ref()
+                    .filter(|_| images.is_some() && uniform && !*footer_note);
                 if *footer_note && uniform && *quote == 0 {
                     text(accessible)
                         .font_family("Segoe UI")
@@ -346,7 +348,7 @@ pub(super) fn render(
                                 (size * 1.35).max(if *small { 18. } else { 24. })
                             })
                             .font_weight(weight);
-                        if let Some(choice) = control {
+                        if let (Some(choice), Some(images)) = (control, images) {
                             let name = format!(
                                 "{} · {}",
                                 lang.pick("Zkontrolovat odkaz", "Review link"),
@@ -573,8 +575,9 @@ pub(super) fn render(
                 cid: Some(id),
                 label,
                 ..
-            } if images.state.data.contains_key(id) => {
-                let image = &images.state.data[id];
+            } if let Some(images) = images
+                && let Some(image) = images.state.data.get(id) =>
+            {
                 let width = f64::from(image.width).min(available.max(1.)).min(720.);
                 let height =
                     (width * f64::from(image.height) / f64::from(image.width)).clamp(1., 640.);
@@ -608,7 +611,7 @@ pub(super) fn render(
             }
             Block::Placeholder {
                 label, logo: true, ..
-            } if logo => {
+            } if logo && images.is_some() => {
                 // The only bundled CID is an authored 96 x 32 wordmark, constructed with
                 // native elements. No bytes from mail ever reach the platform decoder.
                 Border::new()
@@ -627,7 +630,7 @@ pub(super) fn render(
             }
             Block::Placeholder {
                 label, logo: true, ..
-            } => Button::new()
+            } if images.is_some() => Button::new()
                 .on_click(reveal.clone())
                 .content(
                     TextBlock::new()

@@ -14,6 +14,9 @@ pub(super) struct Pictures {
 
 #[derive(Default)]
 pub(super) struct Connection {
+    pub event_request: u64,
+    pub event_task: Option<ComponentTask>,
+    pub event_notes: Option<Result<crate::graph::EventNotes, GraphError>>,
     pub pictures: Pictures,
     pub address: String,
     pub query: String,
@@ -54,6 +57,12 @@ pub enum Request {
     ),
     InlineDisplay(u64, u64, usize, String, bool),
     Body(u64, u64, usize, Result<crate::graph::Reading, GraphError>),
+    EventNotes(
+        u64,
+        u64,
+        String,
+        Result<crate::graph::EventNotes, GraphError>,
+    ),
 }
 
 pub(super) fn explain(error: Failure, l: Language) -> &'static str {
@@ -172,6 +181,8 @@ impl Client {
                         link.refreshed = refreshed;
                         link.error = None;
                         self.selected_event = None;
+                        link.event_task = None;
+                        link.event_notes = None;
                         if !refreshed {
                             self.calendar = false;
                             self.week = true;
@@ -200,6 +211,20 @@ impl Client {
             {
                 link.attachment_task = None;
                 self.session.set_attachments(epoch, index, result);
+            }
+            EventNotes(epoch, request, id, result)
+                if self.session.epoch == epoch
+                    && link.event_request == request
+                    && link.event_task.is_some()
+                    && self.calendar
+                    && self.selected_event.as_deref() == Some(id.as_str()) =>
+            {
+                link.event_task = None;
+                if matches!(result, Err(GraphError::Access)) {
+                    self.disconnect(Some(Failure::Read(GraphError::Access)));
+                } else {
+                    link.event_notes = Some(result);
+                }
             }
             Body(epoch, request, index, result)
                 if self.session.epoch == epoch
@@ -366,6 +391,25 @@ impl Client {
                 self.disconnect(error);
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn select_event(&mut self, id: Option<String>, cx: &ComponentContext<Self>) {
+        let link = &mut self.connection;
+        link.event_request += 1;
+        link.event_task = None;
+        link.event_notes = None;
+        self.selected_event = id.filter(|key| {
+            self.calendar && self.session.active().events.iter().any(|e| e.id == *key)
+        });
+        if let (Some(account), Some(id)) = (link.account.clone(), self.selected_event.clone()) {
+            let epoch = self.session.epoch;
+            let request = link.event_request;
+            let lang = self.lang;
+            link.event_task = Some(cx.spawn_background(move |_| {
+                let result = account.event_notes(&id, lang);
+                Command::Network(Request::EventNotes(epoch, request, id, result))
+            }));
         }
     }
 

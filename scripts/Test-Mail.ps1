@@ -1156,12 +1156,43 @@ function Assert-DeliveredEvent([switch] $Detail) {
     if ($Detail) {
         $hits[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         [void](Wait-PilotControl 'PilotEventBack')
+        $notes = Wait-PilotControl @('EventNotesEmpty','EventNotesReady','EventNotesError','EventCancelled')
+        $script:stage = 'checking the delivered event description state'
+        if ($notes.Current.AutomationId -notin 'EventNotesEmpty','EventNotesReady') { throw 'Event unavailable.' }
+        Write-Host "PASS  Event description request completed ($($notes.Current.AutomationId))."
         Invoke-PilotButton 'PilotEventBack'
         [void](Wait-PilotControl 'PilotAgendaDay0')
         Write-Host 'PASS  Tagged event in agenda, detail open and return.'
     } else {
         Write-Host 'PASS  Tagged event in week with expected start and end.'
     }
+}
+
+function Assert-EventNotes {
+    if (!$owned -or $Live) { throw 'Synthetic event required.' }
+    [void](Wait-PilotControl 'EventNotesReady')
+    $script:stage = 'checking safe native event description'
+    $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
+    $visibleText = $paragraphs -join ' '
+    $target = Get-PilotElements 'EventLinkHost'
+    $notices = @(Get-PilotElements 'HtmlNotice' | ForEach-Object { $_.Current.Name })
+    if (!$visibleText.Contains('AGENDA-START') -or !$visibleText.Contains('AGENDA-END') -or
+        $visibleText.Contains('PRIVATE-EVENT') -or !$target -or !$target.Current.Name.EndsWith(' example.org') -or
+        !(($notices -join ' ').Contains('Banner'))) { throw 'Incorrect event content.' }
+    foreach ($id in 'BodyReview','ConfirmLink','ShowInline','InlinePicture','EventPlainText') {
+        if (Get-PilotElements $id) { throw 'Unexpected event action or fallback.' }
+    }
+    $panel = Wait-PilotControl 'InspectionPanel'
+    $toggle = $panel.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $toggle.Expand()
+    Start-Sleep -Milliseconds 650
+    $findings = @(Get-PilotElements 'InspectionFinding')
+    if ($findings.Count -ne 1 -or
+        $findings[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'PRIVATE-EVENT') {
+        throw 'Event hidden text not isolated.'
+    }
+    $toggle.Collapse()
+    Write-Host 'PASS  Event HTML, hidden text disclosure, inert host and blocked image.'
 }
 
 function Start-CheckedPilot([string[]] $Arguments) {
@@ -1476,8 +1507,12 @@ try {
     if ($DeliveryTag) { Assert-DeliveredEvent -Detail }
     if ($owned) {
         Invoke-PilotButton 'PilotEvent'
+        Assert-EventNotes
         Invoke-PilotButton 'PilotEventBack'
         [void](Wait-PilotControl 'PilotAgendaDay0')
+        foreach ($id in 'InspectionPanel','InspectionFinding','EventNotesReady','EventLinkHost') {
+            if (Get-PilotElements $id) { throw 'Event data persisted after return.' }
+        }
         Write-Host 'PASS  Event detail and return.'
     }
     if ($owned) {
@@ -1485,6 +1520,7 @@ try {
         [void](Wait-PilotControl 'DayDate')
         Invoke-PilotButton 'SpiralEvent'
         [void](Wait-PilotControl 'PilotEventBack')
+        Assert-EventNotes
         Invoke-PilotButton 'PilotEventBack'
         $today = (Wait-PilotControl 'DayDate').Current.Name
         Invoke-PilotButton 'DayNext'

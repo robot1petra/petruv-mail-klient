@@ -277,7 +277,20 @@ impl Client {
             .into()
     }
     pub(super) fn calendar_content(&self, cx: &Ctx) -> View {
-        if self.spiral && self.selected_event.is_none() {
+        if let Some(event) = self
+            .session
+            .active()
+            .events
+            .iter()
+            .find(|e| Some(&e.id) == self.selected_event.as_ref())
+        {
+            calendar::detail(
+                event,
+                self.lang,
+                cx.message(Command::SelectEvent(None)),
+                self.event_description(cx),
+            )
+        } else if self.spiral {
             self.day_view(cx)
         } else {
             calendar::view(
@@ -285,7 +298,6 @@ impl Client {
                 self.lang,
                 self.week,
                 self.width as f32,
-                self.selected_event.as_deref(),
                 &|id| cx.message(Command::SelectEvent(id)),
                 &|day| cx.message(Command::Day(day)),
             )

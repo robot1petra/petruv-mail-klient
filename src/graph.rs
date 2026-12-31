@@ -122,6 +122,80 @@ pub enum Reading {
     Document(Vec<crate::html::Block>),
 }
 
+#[derive(Clone)]
+pub enum EventNotes {
+    Empty,
+    Cancelled,
+    Body(Reading),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventBodyRow {
+    id: String,
+    is_cancelled: bool,
+    body: Option<ItemBody>,
+}
+
+fn event_body_url(id: &str) -> Result<Url, GraphError> {
+    validate_id(id)?;
+    endpoint(&["events", id], "id,isCancelled,body")
+}
+
+impl EventBodyRow {
+    fn notes(
+        self,
+        expected: &str,
+        convert: impl FnOnce(String) -> Option<Vec<crate::html::Block>>,
+    ) -> Result<EventNotes, GraphError> {
+        if self.id != expected {
+            return Err(InvalidData);
+        }
+        if self.is_cancelled {
+            return Ok(EventNotes::Cancelled);
+        }
+        let body = self.body.ok_or(InvalidData)?;
+        if body.content.trim().is_empty() {
+            return Ok(EventNotes::Empty);
+        }
+        if body.content_type.eq_ignore_ascii_case("text") {
+            return BodyRow { id: self.id, body }
+                .plain_text(expected)
+                .map(Reading::UnverifiedText)
+                .map(EventNotes::Body);
+        }
+        if !body.content_type.eq_ignore_ascii_case("html") {
+            return Err(InvalidData);
+        }
+        let doc = convert(body.content).ok_or(InvalidData)?;
+        if doc.is_empty() {
+            return Ok(EventNotes::Empty);
+        }
+        Ok(EventNotes::Body(Reading::Document(doc)))
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn event_notes(
+    token: &str,
+    id: &str,
+    lang: crate::language::Language,
+) -> Result<EventNotes, GraphError> {
+    let url = event_body_url(id)?;
+    let http = client()?;
+    let row: EventBodyRow = get(&http, token, url.clone(), Some(IMMUTABLE), 5 * MIB)?;
+    if row.id != id {
+        return Err(InvalidData);
+    }
+    match row.notes(id, |html| crate::isolated::read(html, lang)) {
+        Err(InvalidData) => {
+            let fallback: EventBodyRow = get(&http, token, url, Some(TEXT_BODY), 5 * MIB)?;
+            fallback.notes(id, |_| None)
+        }
+        other => other,
+    }
+}
+
 #[cfg(windows)]
 pub fn reading(
     token: &str,
@@ -611,6 +685,39 @@ fn display_text(raw: &str, multiline: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn selected_event_is_bound_to_its_identity_and_never_renders_raw_html() {
+        let url = event_body_url("a/b").unwrap();
+        assert_eq!(url.path(), "/v1.0/me/events/a%2Fb");
+        assert!(event_body_url("..").is_err());
+        let row = |cancelled: bool, kind: &str, value: &str| EventBodyRow {
+            id: "A".into(),
+            is_cancelled: cancelled,
+            body: Some(ItemBody {
+                content_type: kind.into(),
+                content: value.into(),
+            }),
+        };
+        assert!(matches!(
+            row(false, "html", "x").notes("B", |_| panic!()),
+            Err(InvalidData)
+        ));
+        assert!(matches!(
+            row(true, "html", "x").notes("A", |_| panic!()),
+            Ok(EventNotes::Cancelled)
+        ));
+        assert!(matches!(
+            row(false, "html", " ").notes("A", |_| panic!()),
+            Ok(EventNotes::Empty)
+        ));
+        assert!(matches!(
+            row(false, "html", "<p>unparsed</p>").notes("A", |_| None),
+            Err(InvalidData)
+        ));
+        assert!(
+            matches!(row(false,"text","a\u{202e}b").notes("A", |_| panic!()),Ok(EventNotes::Body(Reading::UnverifiedText(t))) if t.contains("[U+202E]"))
+        );
+    }
     use super::*;
     use serde_json::json;
 
