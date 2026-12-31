@@ -518,7 +518,31 @@ impl Component for Client {
         let root = Grid::new()
             .rows([G::Auto, G::Auto, G::Auto, G::STAR, G::Auto])
             .children(rows);
-        if let Some(i) = a.confirmation {
+        if let Some((epoch, i)) = self.connection.confirming
+            && epoch == self.session.epoch
+            && a.selected == Some(i)
+        {
+            use crate::graph::reporting::Kind;
+            let item = &a.items[i];
+            root.content_dialog(ContentDialog::new()
+                .title(l.pick("Nahlásit Microsoftu?", "Report to Microsoft?"))
+                .is_open(true)
+                .content(StackPanel::new().spacing(10.).children((
+                    text(&a.address), text(subject(item,l)).font_weight(FontWeight::SEMI_BOLD),
+                    text(&item.mail.from),
+                    text(l.pick("Vyberte typ hlášení. V prohlížeči potvrďte přístup ke čtení a zápisu pošty pro toto hlášení. Zpráva zůstane ve složce.",
+                        "Choose a report type. Confirm mail read and write access in your browser for this report. The message stays in this folder.")),
+                )))
+                .primary_button_text(l.pick("Nahlásit spam","Report spam"))
+                .secondary_button_text(l.pick("Nahlásit phishing","Report phishing"))
+                .close_button_text(l.pick("Zrušit","Cancel"))
+                .default_button(ContentDialogButton::Close)
+                .on_closed(cx.callback(move |result| Command::Network(connected::Request::ConfirmReport(epoch,i,match result {
+                    ContentDialogResult::Primary => Some(Kind::Spam),
+                    ContentDialogResult::Secondary => Some(Kind::Phishing),
+                    _ => None,
+                })))))
+        } else if let Some(i) = a.confirmation {
             let item = &a.items[i];
             let epoch = self.session.epoch;
             root.content_dialog(
