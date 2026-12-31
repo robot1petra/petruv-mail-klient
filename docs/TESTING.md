@@ -35,7 +35,7 @@ Jedenáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovn
 | 3 | Vlákno z Wordu | Dvě úrovně citací, zvýraznění, adresa Evy a poslední podpis. Podtržení se zatím převádí na běžný text. |
 | 4 | Pozvánka | Čas, místo, organizátorka, číslovaný seznam, Teams a ICS včetně cílů. Odkazy jsou neaktivní. |
 | 5 | Aktivní obsah | Varování u obrázku, SVG, rámce, videa a formuláře. Text formuláře je neaktivní. Zobrazený text odkazu a cíl se liší. Žádné původní skripty, žádné načítání. |
-| 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. Rodinné emoji a perské slovo rozdělené formátováním bez varování. Přesně tři nálezy pro skrytý znak v adrese, změnu směru v ukázkovém názvu souboru a skryté značky Unicode. Jde o text v těle, nikoli přílohu. |
+| 6 | Poškozené HTML | České, polské, ukrajinské, japonské a arabské znaky, číslování od tří, tabulka a konec zprávy. Rodinné emoji a perské slovo rozdělené formátováním bez varování. Přesně tři nálezy pro skrytý znak v adrese, změnu směru v ukázkovém názvu souboru a skryté značky Unicode. Navíc se samostatně kontroluje příloha ze syntetické odpovědi Graphu. Musí mít označený U+202E, příponu .exe, velikost 1536 B a současně varování před názvem i typem. Žádný soubor se nevytváří. |
 | 7 | Tmavá šablona | Čitelný kontrast se systémovými barvami a zalomení dlouhé adresy. Ověřit i po přepnutí motivu. |
 | 8 | Galerie na cestách | Oba tarify, roční i měsíční ceny, různě dlouhé popisy blokovaných obrázků a patička. Při šířce 465 DIP tarify pod sebou. |
 | 9 | Oznámení | Viditelný cíl odkazu i upozornění na neaktivní formulář a tlačítko. |
@@ -57,3 +57,7 @@ cargo build --locked --target x86_64-pc-windows-msvc --release
 Skript ověřuje okno, přítomnost čtečky přes UI Automation, neprázdnost obrazové plochy, rozměry a postup svislého posunu. V GitHub Actions se do artefaktu `native-html-captures` ukládají PNG a `report.json`. Úspěšné pořízení snímku samo o sobě nepotvrzuje přijatelný vzhled. Porovnejte čitelnost a úplnost s tabulkou. Každý zcela chybějící viditelný prvek předložte k rozhodnutí s číslem vzorku, snímkem, důvodem a možnostmi bezpečné náhrady. Bez rozhodnutí se nesmí schválit změna referenčního výsledku.
 
 Při úplném posunu se navíc vyžaduje viditelnost konkrétních částí zprávy z `scripts/html-checkpoints.json`. Kontrolují se odstavce v nativní čtečce, nikoli výskyt slov v předmětu či v seznamu. Report obsahuje pole `observed` a `missing`. Bez výběru motivu sedmý vzor spouští skript s volbou `--dark`. Formulář, rámeček a video z pátého vzoru musejí zachovat popisek, textovou alternativu a vysvětlení blokování podle B01. Nahrazení zaškrtnutím testu bez kontroly obsahu není přijatelné.
+
+### Metadata příloh
+
+V živém režimu otevřete zprávu označenou sponkou. Čtečka samostatně žádá pouze jméno, velikost a příznak vložené přílohy. Zkontrolujte přepnutí na jinou zprávu před dokončením dotazu, návrat, opakované načtení a odpojení. Při chybě nebo další stránce se musí ukázat upozornění. Bez sponky se seznam nenačítá, takže samotné vložené obrázky nemusí být uvedeny. Kontrola přípony nezjišťuje skutečný formát souboru. Ukládání a kontrola pomocí Windows Attachment Services zůstávají otevřené.

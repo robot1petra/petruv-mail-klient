@@ -247,6 +247,19 @@ impl Account {
         }
     }
 
+    pub fn attachments(&self, index: usize) -> Result<graph::attachments::List, GraphError> {
+        let row = self
+            .data
+            .messages
+            .get(index)
+            .filter(|m| m.attachment)
+            .ok_or(GraphError::InvalidData)?;
+        match &self.source {
+            Source::Graph(token) => graph::attachments::list(token, &row.id),
+            Source::Local => graph::attachments::sample(false),
+        }
+    }
+
     pub fn body(&self, index: usize) -> Result<String, GraphError> {
         let row = self
             .data

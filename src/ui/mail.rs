@@ -469,6 +469,25 @@ impl Client {
         {
             pieces.push(warning(l.pick("Upozornění · Neviditelné znaky v hlavičce jsou označeny kódem Unicode. Zkontrolujte skutečnou adresu.","Warning · Invisible header characters are marked with Unicode codes. Check the actual address.").to_owned()));
         }
+        if m.attachment {
+            if read_only && self.connection.attachment_task.is_some() {
+                pieces.push(
+                    text(l.pick("Načítám seznam příloh…", "Loading attachment list…"))
+                        .automation_id("AttachmentsLoading")
+                        .into(),
+                );
+            } else if let Some(Ok(list)) = &item.attachments {
+                attachment_rows(&mut pieces, list, l);
+            } else {
+                pieces.push(warning(
+                    l.pick(
+                        "Seznam příloh není dostupný. Obsah souborů se nestahoval.",
+                        "Attachment list unavailable. File contents were not requested.",
+                    )
+                    .to_owned(),
+                ));
+            }
+        }
         if item.different_reply() {
             pieces.push(warning(format!(
                 "{} · {}",
@@ -848,6 +867,72 @@ fn pane(bar: View, content: StackPanel) -> View {
                 .content(content),
         ))
         .into()
+}
+fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::List, l: Language) {
+    for entry in &list.entries {
+        let kind = if entry.inline {
+            l.pick("Vložená příloha", "Inline attachment")
+        } else {
+            l.pick("Příloha", "Attachment")
+        };
+        let suffix = entry
+            .extension
+            .as_deref()
+            .unwrap_or(l.pick("neurčena", "unknown"));
+        let mut rows: Vec<View> = vec![
+            text(format!("{} · {}", kind, entry.name))
+                .automation_id("AttachmentName")
+                .font_weight(FontWeight::SEMI_BOLD)
+                .into(),
+            text(format!(
+                "{} {} · {} B",
+                l.pick("Přípona", "Extension"),
+                suffix,
+                entry.bytes
+            ))
+            .automation_id("AttachmentDetails")
+            .into(),
+        ];
+        let mut reasons = Vec::new();
+        if entry.suspicious {
+            reasons.push(l.pick("Podezřelý název přílohy", "Suspicious attachment name"));
+        }
+        if entry.unsupported {
+            reasons.push(l.pick("Nepodporovaná přípona", "Unsupported extension"));
+        }
+        if entry.bytes > 25 * 1024 * 1024 {
+            reasons.push(l.pick("Překročen limit 25 MiB", "Exceeds 25 MiB limit"));
+        }
+        if !reasons.is_empty() {
+            rows.push(
+                Border::new()
+                    .background(ThemeBrush::SystemCriticalBackground)
+                    .padding(8.)
+                    .corner_radius(4.)
+                    .content(text(reasons.join(" · ")).automation_id("AttachmentWarning"))
+                    .into(),
+            );
+        }
+        pieces.push(
+            Border::new()
+                .background(ThemeBrush::CardBackground)
+                .border_thickness(1.)
+                .border_brush(ThemeBrush::CardStroke)
+                .corner_radius(6.)
+                .padding(10.)
+                .content(StackPanel::new().spacing(5.).children(rows))
+                .into(),
+        );
+    }
+    if list.more {
+        pieces.push(warning(
+            l.pick(
+                "Seznam není úplný. Další přílohy nebyly načteny.",
+                "Incomplete list. More attachments were not loaded.",
+            )
+            .to_owned(),
+        ));
+    }
 }
 fn warning(value: String) -> View {
     Border::new()

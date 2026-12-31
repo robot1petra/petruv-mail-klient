@@ -10,6 +10,7 @@ pub(super) struct Connection {
     pub query: String,
     pub account: Option<Account>,
     pub task: Option<ComponentTask>,
+    pub attachment_task: Option<ComponentTask>,
     pub body_task: Option<ComponentTask>,
     body_request: u64,
     pub error: Option<Failure>,
@@ -29,6 +30,12 @@ pub enum Request {
     More,
     OpenFolder(Folder),
     Connected(Result<Account, Failure>, bool),
+    Attachments(
+        u64,
+        u64,
+        usize,
+        Result<crate::graph::attachments::List, GraphError>,
+    ),
     Body(u64, u64, usize, Result<crate::graph::Reading, GraphError>),
 }
 
@@ -169,6 +176,14 @@ impl Client {
                     Err(error) => self.disconnect(Some(error)),
                 }
             }
+            Attachments(epoch, request, index, result)
+                if link.body_request == request
+                    && link.attachment_task.is_some()
+                    && self.session.epoch == epoch =>
+            {
+                link.attachment_task = None;
+                self.session.set_attachments(epoch, index, result);
+            }
             Body(epoch, request, index, result)
                 if self.session.epoch == epoch
                     && link.body_request == request
@@ -211,6 +226,7 @@ impl Client {
                 if let Some(account) = link.account.clone() {
                     link.refreshed = false;
                     link.body_task = None;
+                    link.attachment_task = None;
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(account.open_folder(folder), false))
                     }));
@@ -225,6 +241,7 @@ impl Client {
                     let query = link.query.clone();
                     link.refreshed = false;
                     link.body_task = None;
+                    link.attachment_task = None;
                     link.error = None;
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(
@@ -242,6 +259,7 @@ impl Client {
                 if let Some(account) = link.account.clone() {
                     link.refreshed = false;
                     link.body_task = None;
+                    link.attachment_task = None;
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(account.refresh(), true))
                     }));
@@ -270,6 +288,22 @@ impl Client {
             let request = self.connection.body_request;
             let lang = self.lang;
             let offline = cx.input().offline_test;
+            self.connection.attachment_task = account
+                .data
+                .messages
+                .get(index)
+                .is_some_and(|m| m.attachment)
+                .then(|| {
+                    let account = account.clone();
+                    cx.spawn_background(move |_| {
+                        Command::Network(Request::Attachments(
+                            epoch,
+                            request,
+                            index,
+                            account.attachments(index),
+                        ))
+                    })
+                });
             self.connection.body_task = Some(cx.spawn_background(move |_| {
                 // Keep the in-flight state observable for the offline UI regression test.
                 if offline {

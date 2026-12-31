@@ -199,6 +199,7 @@ impl Component for Client {
                 self.connection.refreshed = false;
                 if !value && self.connection.account.is_some() {
                     self.connection.body_task = None;
+                    self.connection.attachment_task = None;
                     self.session.dispatch(self.session.epoch, Action::Close);
                     self.connection.error = None;
                 }
@@ -266,6 +267,7 @@ impl Component for Client {
                 self.session.dispatch(epoch, action);
                 if self.session.active().selected != before {
                     self.connection.body_task = None;
+                    self.connection.attachment_task = None;
                     self.logo = false;
                 }
             }
