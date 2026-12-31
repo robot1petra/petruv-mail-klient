@@ -1555,6 +1555,29 @@ function Assert-NarrowReturn {
     $script:app = $null
     $script:app = Start-CheckedPilot @('--fixture','4','--width','465','--lang',$Lang)
     [void](Wait-PilotControl 'HtmlReady')
+    $meeting = @(Get-PilotElements 'BodyReview')
+    if ($meeting.Count -ne 1 -or (Get-PilotElements 'PilotLive')) {throw 'Expected one offline meeting action.'}
+    $reader = Wait-PilotControl 'HtmlBody'
+    $area = $reader.Current.BoundingRectangle
+    $view = $reader.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+    if ($view.Current.HorizontallyScrollable) { throw 'Horizontal meeting overflow.' }
+    $visible = $false
+    foreach ($percent in 0,20,40,60,80,100) {
+        if ($view.Current.VerticallyScrollable) {
+            $view.SetScrollPercent(-1, [double]$percent)
+            Start-Sleep -Milliseconds 250
+        }
+        $rect = $meeting[0].Current.BoundingRectangle
+        if (!$meeting[0].Current.IsOffscreen -and $rect.Top -ge $area.Top -and $rect.Bottom -le $area.Bottom -and
+            $rect.Left -ge $area.Left -and $rect.Right -le $area.Right -and $rect.Height -ge 38) {
+            $visible = $true
+            break
+        }
+    }
+    if (!$visible) {throw 'Meeting action does not fit the narrow reader.'}
+    $label = "P$([char]345)ipojit se ke sch$([char]367)zce"
+    Assert-BodyReview $label 'https://teams.example/l/meetup-join/mapa?lang=cs&region=cz'
+    Write-Host 'PASS  Narrow meeting action opens only the exact offline review and cancels.'
     Return-ToTestList
     $value = [Windows.Automation.ValuePattern]::Pattern
     (Wait-PilotControl 'Search').GetCurrentPattern($value).SetValue('studio')

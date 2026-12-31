@@ -702,7 +702,6 @@ impl Client {
                     );
                 }
             }
-            let framed = read_only || i == crate::html::PLAN_FIXTURE + 3;
             // A 600 DIP newsletter column inside 18 DIP padding and a 1 DIP stroke.
             let column_limit = if document::is_newsletter(blocks) {
                 600.
@@ -713,11 +712,7 @@ impl Client {
             let content = document::render(
                 blocks,
                 l,
-                if framed {
-                    (available - 40.).clamp(100., column_limit)
-                } else {
-                    available
-                },
+                (available - 40.).clamp(100., column_limit),
                 self.logo,
                 self.compact_images,
                 cx.message(Command::Logo(self.session.epoch, i)),
@@ -729,22 +724,18 @@ impl Client {
                     index: i,
                 }),
             );
-            if framed {
-                pieces.push(
-                    Border::new()
-                        .automation_id("FormattedDocument")
-                        .max_width(if column_limit == 600. { 638. } else { 680. })
-                        .corner_radius(8.)
-                        .padding(Thickness::xy(18., 18.))
-                        .border_thickness(1.)
-                        .border_brush(ThemeBrush::CardStroke)
-                        .background(ThemeBrush::CardBackground)
-                        .content(content)
-                        .into(),
-                );
-            } else {
-                pieces.push(content);
-            }
+            pieces.push(
+                Border::new()
+                    .automation_id("FormattedDocument")
+                    .max_width(if column_limit == 600. { 638. } else { 680. })
+                    .corner_radius(8.)
+                    .padding(Thickness::xy(18., 18.))
+                    .border_thickness(1.)
+                    .border_brush(ThemeBrush::CardStroke)
+                    .background(ThemeBrush::CardBackground)
+                    .content(content)
+                    .into(),
+            );
             if let Some(panel) = document::destinations(blocks, l, cx, self.session.epoch, i) {
                 pieces.push(panel);
             }

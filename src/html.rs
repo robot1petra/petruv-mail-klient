@@ -645,6 +645,9 @@ impl Builder {
         s.heading |= s.large || (21.0..34.0).contains(&px);
         s.emphasis |= matches!(tag, "a" | "td")
             && (!style_value(el, "background-color").is_empty()
+                || (tag == "a"
+                    && style_value(el, "display").eq_ignore_ascii_case("inline-block")
+                    && crate::inspection::opaque_colour(style_value(el, "background")))
                 || el.attr("bgcolor").is_some()
                 || style_value(el, "border").contains("solid"))
             && (tag == "a"
@@ -952,14 +955,29 @@ pub fn document(index: usize, l: Language) -> Vec<Block> {
         return vec![];
     };
     #[cfg(any(windows, test))]
-    if index >= PLAN_FIXTURE {
+    {
+        // Exercise the same parent-side validation and layout as isolated mail.
         let mut blocks = convert(input, l);
-        return if validate(&mut blocks) {
+        if validate(&mut blocks) {
+            // Only compiled fixtures can access the bundled demonstration logo.
+            // The live validator must keep clearing this flag on worker output.
+            for block in &mut blocks {
+                if let Block::Placeholder {
+                    logo,
+                    cid: Some(id),
+                    ..
+                } = block
+                    && id == "logo"
+                {
+                    *logo = true;
+                }
+            }
             newsletter(blocks, l)
         } else {
             Vec::new()
-        };
+        }
     }
+    #[cfg(not(any(windows, test)))]
     convert(input, l)
 }
 fn paired_columns(el: Element<'_>) -> bool {
@@ -1144,6 +1162,7 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
             if let Block::Paragraph {
                 action,
                 sole_link,
+                emphasis,
                 runs,
                 quote,
                 heading,
@@ -1166,6 +1185,8 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                 {
                     *action = Some(choice.clone());
                 }
+                // Sender styling alone must never create a button lookalike.
+                *emphasis &= action.is_some();
             }
             next = match block {
                 Block::Link(link) => link.reviews.first(),
@@ -1248,6 +1269,7 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
             Block::Link(host) => {
                 if let Some(Block::Paragraph {
                     runs,
+                    action: Some(_),
                     heading: false,
                     emphasis,
                     secondary,
@@ -1990,6 +2012,60 @@ mod tests {
         assert_eq!(plain(&total.content), "2\u{a0}420,00 Kč");
     }
     #[test]
+    fn meeting_button_is_bound_to_the_reviewed_address_in_every_reader() {
+        for lang in [Cs, En] {
+            let blocks = document(3, lang);
+            let buttons: Vec<_> = blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Paragraph {
+                        emphasis: true,
+                        action: Some(review),
+                        ..
+                    } => Some(review.address.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                buttons,
+                ["https://teams.example/l/meetup-join/mapa?lang=cs&region=cz"]
+            );
+            assert!(!plain(&blocks).contains("lang=cs"));
+            assert!(!citation(&blocks).contains("teams.example"));
+            assert_eq!(
+                domains::collect(&blocks)
+                    .iter()
+                    .map(|d| d.reviews.len())
+                    .sum::<usize>(),
+                3
+            );
+        }
+    }
+
+    #[test]
+    fn appearance_is_not_authority_for_links() {
+        for (target, background) in [
+            ("http://example.test", "navy"),
+            ("javascript:void(0)", "red"),
+            ("https://example.test", "transparent"),
+            ("https://example.test", "url(https://image.example)"),
+        ] {
+            let mut blocks = convert(
+                &format!(
+                    "<h1>A</h1><h2>B</h2><p><a href='{target}' style='display:inline-block;background:{background}'>Join</a></p>"
+                ),
+                En,
+            );
+            assert!(validate(&mut blocks));
+            let doc = newsletter(blocks, En);
+            assert!(
+                !doc.iter()
+                    .any(|b| matches!(b, Block::Paragraph { emphasis: true, .. }))
+            );
+        }
+    }
+
+    #[test]
     fn decorations_links_and_nested_quotes_survive() {
         let doc = document(2, Cs);
         assert!(
@@ -1998,7 +2074,7 @@ mod tests {
         );
         assert!(doc.iter().any(|b|matches!(b,Block::Paragraph{runs,..} if runs.iter().any(|r|r.italic && r.text.contains("vedle okna")))));
         assert!(doc.iter().any(|b|matches!(b,Block::Paragraph{runs,..} if runs.iter().any(|r|r.bold && r.text.contains("Tyrkysová")))));
-        let meeting = document(3, En);
+        let meeting = convert(FIXTURES[3].1, En);
         assert_eq!(
             meeting
                 .iter()
@@ -2114,7 +2190,7 @@ mod tests {
     #[test]
     fn multilingual_fixture_keeps_only_real_unicode_findings() {
         for lang in [Cs, En] {
-            let mut blocks = document(5, lang);
+            let mut blocks = convert(FIXTURES[5].1, lang);
             assert!(validate(&mut blocks));
             let text = citation(&blocks);
             for expected in [
@@ -2172,7 +2248,7 @@ mod tests {
     }
     #[test]
     fn hostile_markup_never_becomes_an_action() {
-        let doc = document(4, En);
+        let doc = convert(FIXTURES[4].1, En);
         let body = plain(&doc);
         for term in [
             "SKRYTO_",
@@ -2298,7 +2374,7 @@ mod tests {
     #[test]
     fn inspection_matrix_keeps_each_finding_out_of_quotes() {
         for lang in [Cs, En] {
-            let mut blocks = document(4, lang);
+            let mut blocks = convert(FIXTURES[4].1, lang);
             assert!(validate(&mut blocks));
             let quote = citation(&blocks);
             assert!(
@@ -2387,9 +2463,9 @@ mod tests {
     }
     #[test]
     fn link_targets_do_not_break_sentences_or_repeat_identical_urls() {
-        let body = plain(&document(5, Cs));
+        let body = plain(&convert(FIXTURES[5].1, Cs));
         assert!(body.contains("stránce překladatelů.\nhttps://slova.example/vystava"));
-        let long = plain(&document(6, Cs));
+        let long = plain(&convert(FIXTURES[6].1, Cs));
         assert_eq!(long.matches("https://knihovna.example/katalog/").count(), 1);
     }
     #[test]
