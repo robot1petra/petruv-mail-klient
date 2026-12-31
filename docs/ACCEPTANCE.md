@@ -30,7 +30,7 @@ Větev je určena pro vývojové ověření. Zelený běh sestavení nezastupuje
 | T18 | Balíček je nepodepsaný. Zbývá podepsané nasazení a trasování na čistém spravovaném systému. |
 | T19 | Prošly přepínače cs a en. Zbývá kombinace systémových jazyků a regionů. |
 | T20 | Snímky samy nedokládají úplnost. Ověřit každý prvek, oba motivy, jazyky a dolní části zpráv po každé změně. |
-| T21 | Ověřeny jednoduché selektory, pořadí pravidel, priorita !important, zděděné pozadí a odmítnutí citace při nevyhodnotitelném stylu. Zbývá širší sada CSS v obou motivech. |
+| T21 | Ověřeny jednoduché selektory, pořadí pravidel, priorita !important, zděděné pozadí, změna barvy uvnitř skrytého textu a odmítnutí citace při nevyhodnotitelném stylu. Zbývá širší sada CSS v obou motivech. |
 | T22 | U testovaných řídicích znaků se vypisují kódy. Ověřit všechny kontexty včetně příloh a legitimní kombinace napříč textovými uzly. |
 | T23 | Panel je oddělený od těla. Zbývá ověřit asistivní technologie, offline a přepnutí účtu. |
 | T24 | [Běh 52863983726](https://github.com/robot1petra/petruv-mail-klient/actions/runs/52863983726) ověřil celý výběr v poli pro kopírování přes Ctrl+A a Ctrl+C před prohlédnutím nálezů i po něm. Zbývá ověřit jednotlivé prvky formátovaného těla a cesty do konceptů a odeslaných dat. |
