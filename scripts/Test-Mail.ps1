@@ -711,12 +711,42 @@ public static class PilotTextPointer {
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
-    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    public static bool Move(int x, int y) {
+        int w=GetSystemMetrics(0), h=GetSystemMetrics(1);
+        if (x<0 || y<0 || x>=w || y>=h) return false;
+        mouse_event(0x8001, (uint)((x+0.5)*65536/w), (uint)((y+0.5)*65536/h),0,System.UIntPtr.Zero);
+        return true;
+    }
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);
     [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 }
 '@
     }
+    # Establish the desktop can actually deliver injected pointer events to
+    # XAML. Test the existing expander with a reversible click, then close it.
+    Show-ReaderControl 'CopyPanel'
+    $script:stage = 'checking mouse delivery to the synthetic copy expander'
+    $panel = Get-PilotElements 'CopyPanel'
+    $expander = $panel.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $panelRect = $panel.Current.BoundingRectangle
+    $mid = [System.Windows.Point]::new([int]($panelRect.Left+$panelRect.Width/2),[int]($panelRect.Top+$panelRect.Height/2))
+    $uia = [System.Windows.Automation.AutomationElement]
+    if ($expander.Current.ExpandCollapseState -ne 'Collapsed' -or
+        $uia::FromPoint($mid).Current.ProcessId -ne $app.Id -or
+        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
+        ![PilotTextPointer]::Move($mid.X,$mid.Y)) {throw 'Unexpected expander.'}
+    Start-Sleep -Milliseconds 200
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
+        !$panel.Current.BoundingRectangle.Contains($mid)) {throw 'Lost foreground.'}
+    [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [PilotTextPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 750
+    $script:stage = 'confirming WinUI accepted the control click'
+    if ($expander.Current.ExpandCollapseState -ne 'Expanded') { throw 'No response to control click.' }
+    $expander.Collapse()
+    Start-Sleep -Milliseconds 600
+    Write-Host 'PASS  Mouse activated the synthetic copy expander.'
     $script:stage = 'checking visible text and foreground pilot before pointer input'
     $point = $null
     foreach ($pos in 0,15,30,45,60,75,90,100) {
@@ -744,7 +774,7 @@ public static class PilotTextPointer {
     $script:stage = 'checking foreground pilot before pointer input'
     if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Wrong foreground.' }
     $script:stage = 'targeting text on the disposable desktop'
-    if (![PilotTextPointer]::SetCursorPos($x,$y)) { throw 'Pointer unavailable.' }
+    if (![PilotTextPointer]::Move($x,$y)) { throw 'Pointer unavailable.' }
     Start-Sleep -Milliseconds 150
     if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
         $uia::FromPoint($point).Current.ProcessId -ne $app.Id -or
@@ -764,7 +794,7 @@ public static class PilotTextPointer {
         Start-Sleep -Milliseconds 150
         foreach ($step in 1..12) {
             if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) { throw 'Lost foreground.' }
-            if (![PilotTextPointer]::SetCursorPos([int]($x+($destX-$x)*$step/12),[int]($y+($destY-$y)*$step/12))) { throw 'Drag failed.' }
+            if (![PilotTextPointer]::Move([int]($x+($destX-$x)*$step/12),[int]($y+($destY-$y)*$step/12))) { throw 'Drag failed.' }
             Start-Sleep -Milliseconds 45
         }
     } finally { [PilotTextPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
