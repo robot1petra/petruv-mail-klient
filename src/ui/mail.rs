@@ -36,6 +36,8 @@ impl RowStyle {
         } else {
             sender_name(item, l)
         };
+        let label = item.origin.label(l);
+        let accessible_from = label.map_or_else(|| from.clone(), |tag| format!("{tag} · {from}"));
         let selected = self.selected == Some(i);
         let state = if m.unread {
             l.pick("Nepřečtená", "Unread")
@@ -49,14 +51,25 @@ impl RowStyle {
         };
         let act = |a| self.sender.message(Command::Mail(self.epoch, a));
         let subject = subject(item, l);
+        let mut byline: Vec<View> = vec![
+            inline(&from).grid_column(1).font_weight(weight).into(),
+            inline(&m.time).grid_column(2).font_size(12.).into(),
+        ];
+        if let Some(tag) = label {
+            byline.push(
+                inline(tag)
+                    .font_size(12.)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .foreground(ThemeBrush::AccentText)
+                    .automation_id(format!("ExternalLabel{i}"))
+                    .into(),
+            );
+        }
         let mut lines: Vec<View> = vec![
             Grid::new()
-                .columns([G::STAR, G::Auto])
-                .column_spacing(4.)
-                .children((
-                    inline(&from).font_weight(weight),
-                    inline(&m.time).grid_column(1).font_size(12.),
-                ))
+                .columns([G::Auto, G::STAR, G::Auto])
+                .column_spacing(if label.is_some() { 4. } else { 2. })
+                .children(byline)
                 .into(),
         ];
         let mut head = vec![inline(subject).font_weight(weight).into()];
@@ -162,7 +175,7 @@ impl RowStyle {
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .horizontal_content_alignment(HorizontalAlignment::Stretch)
             .automation_name(format!(
-                "{state} · {from} · {subject} · {}{}",
+                "{state} · {accessible_from} · {subject} · {}{}",
                 m.time,
                 if m.attachment {
                     l.pick(" · Příloha", " · Attachment")
@@ -544,6 +557,9 @@ impl Client {
                     .automation_id("MessageSender")
                     .into(),
             );
+        }
+        if let Some(warning) = item.origin.warning(&m.from, l) {
+            pieces.push(address_warning("ExternalWarning", warning));
         }
         // Keep a changed reply destination next to the sender, even when the
         // message has many recipients or a long list of attachments.

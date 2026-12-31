@@ -1330,6 +1330,36 @@ function Assert-DeliveredEvent([switch] $Detail) {
     }
 }
 
+function Assert-ExternalSample([string]$Theme) {
+    if ($Live -or !$owned) { throw 'Synthetic message required.' }
+    [void](Wait-PilotControl 'HtmlReady')
+    if ((Get-PilotElements 'PilotLive') -or (Get-PilotElements 'ExternalWarning') -or
+        (Get-PilotElements 'ExternalLabel0')) { throw 'Unexpected origin.' }
+    $tag = if ($Lang -eq 'cs') { "Extern$([char]237)" } else { 'External' }
+    foreach ($index in 1,2) {
+        $row = Wait-PilotControl "PilotMessage$index"
+        $label = Wait-PilotControl "ExternalLabel$index"
+        if (!$row.Current.Name.Contains($tag) -or $label.Current.Name -cne $tag -or
+            $label.Current.IsOffscreen -or $label.Current.BoundingRectangle.Width -lt 20) {
+            throw 'Missing external label.'
+        }
+        Invoke-PilotButton "PilotMessage$index"
+        $hostName = if ($index -eq 1) { 'externi.example' } else { 'host.example' }
+        $banner = Wait-PilotControl 'ExternalWarning'
+        if ($banner.Current.IsOffscreen -or !$banner.Current.Name.Contains($hostName) -or
+            (($banner.Current.Name -match 'koleg|colleague') -ne ($index -eq 2)) -or
+            ([bool](Get-PilotElements 'MessageReplyTo') -ne ($index -eq 1))) {
+            throw 'Wrong external or reply-to warning.'
+        }
+        Invoke-PilotButton 'PilotMessage0'
+        [void](Wait-PilotControl 'HtmlReady' -Absent 'ExternalWarning')
+        if (!(Get-PilotElements 'MessageFrom').Current.Name.Contains('jana.mala@studio.example')) {
+            throw 'Unexpected internal sample.'
+        }
+    }
+    Write-Host "PASS  External label, partner, namesake and separate reply warning ($Theme)."
+}
+
 function Assert-ReplyHeaders {
     if ($Live -or !$owned) { throw 'Synthetic message required.' }
     [void](Wait-PilotControl 'HtmlReady')
@@ -1936,6 +1966,16 @@ try {
         Assert-ReadingStability '780'
         Assert-ReadingStability '1280'
         Assert-NarrowReturn
+        foreach ($theme in 'light','dark') {
+            $stage = "checking synthetic sender warnings ($theme)"
+            if ($Live -or !$owned -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+            $app.Dispose()
+            $app = $null
+            $params = @('--fixture','1','--width','1280','--lang',$Lang)
+            if ($theme -eq 'dark') { $params += '--dark' }
+            $app = Start-CheckedPilot $params
+            Assert-ExternalSample $theme
+        }
         # Only the synthetic --fixture process exposes these in-memory draft actions.
         foreach ($actionId in @('DraftReply','ReplyAll','DraftForward')) {
             $stage = 'closing the previous offline test'

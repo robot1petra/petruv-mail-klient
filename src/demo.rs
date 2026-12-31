@@ -29,6 +29,13 @@ static PAYROLL: Letter = Letter {
     opening: "Prosíme o kontrolu údajů ještě dnes.",
     rest: "V této ukázkové zprávě se adresa pro odpověď liší od adresy odesílatele.\n\nPři kontrole porovnejte obě domény. Žádné skutečné údaje neposílejte.",
 };
+static GUEST: Letter = Letter {
+    name: "Tomáš Kučera",
+    address: "tomas@host.example",
+    subject: "Fotografie z vernisáže",
+    opening: "Posílám výběr fotografií z vernisáže.",
+    rest: "V této ukázce má host stejné jméno jako kolega z ateliéru.",
+};
 static STUDIO: [Letter; 5] = [
     Letter {
         name: "Tomáš Kučera",
@@ -94,7 +101,8 @@ fn letter(account: &str, number: usize) -> Option<&'static Letter> {
     match (account, number) {
         (WORK, 1) => Some(&MEETING),
         (WORK, 2) => Some(&PAYROLL),
-        (WORK, 3..=COUNT) => Some(&STUDIO[(number - 3) % STUDIO.len()]),
+        (WORK, 3) => Some(&GUEST),
+        (WORK, 4..=COUNT) => Some(&STUDIO[(number - 3) % STUDIO.len()]),
         (PERSONAL, 1..=3) => HOME.get(number - 1),
         _ => None,
     }

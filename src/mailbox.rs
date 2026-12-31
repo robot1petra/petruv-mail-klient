@@ -5,6 +5,7 @@ use crate::{
     model::{Event, Message, Snapshot},
 };
 use std::rc::Rc;
+pub(crate) mod origin;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Folder {
@@ -83,6 +84,7 @@ pub enum Notice {
 #[derive(Clone)]
 pub struct Item {
     pub mail: Message,
+    pub(crate) origin: origin::Origin,
     pub folder: Folder,
     pub body: String,
     unverified_text: bool,
@@ -255,7 +257,7 @@ pub struct Mailbox {
 }
 impl Mailbox {
     fn new(snapshot: Snapshot, lang: Language, read_only: bool) -> Self {
-        let items: Vec<_> = snapshot
+        let mut items: Vec<_> = snapshot
             .messages
             .into_iter()
             .enumerate()
@@ -305,6 +307,7 @@ impl Mailbox {
                 let attachments = (!read_only && mail.attachment)
                     .then(|| crate::graph::attachments::sample(unicode));
                 let mut item = Item {
+                    origin: origin::Origin::Unknown,
                     attachments,
                     unverified_text: read_only,
                     plain_locations: Default::default(),
@@ -326,6 +329,9 @@ impl Mailbox {
                 Rc::new(item)
             })
             .collect();
+        if !read_only && snapshot.id == "work" {
+            origin::classify_demo(&mut items, &snapshot.address);
+        }
         let mut state = Self {
             address: snapshot.address,
             events: snapshot.events,
@@ -407,6 +413,7 @@ impl Mailbox {
             attachment: false,
         };
         let mut item = Item {
+            origin: origin::Origin::Unknown,
             mail,
             folder: Folder::Drafts,
             body: String::new(),
