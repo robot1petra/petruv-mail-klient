@@ -71,6 +71,10 @@ Místní Test-Mail.ps1 otevře po zprávě HTML druhou zprávu se simulovaným v
 
 ### Živá kontrola rozložení newsletteru
 
+Pro samostatnou kontrolu přizpůsobení oknu použijte `Test-Mail.ps1 -Live -ProcessId 1234 -NewsletterFitOnly`. Ponechte přihlášený klient v doručené poště. Tento přepínač se nekombinuje s ostatními scénáři. V seznamu načítá řádky posouváním, ověří variantu referenční zprávy z 15. listopadu podle jejího obsahu a při záměně v jednookenním režimu se vrátí na seznam. Ve zprávě zkontroluje rozměry dostupné přes UI Automation a obnoví výchozí pozici posuvníku těla. Nepouští prohlížeč, nemění přihlášení ani neodesílá zprávy.
+
+Opakujte s volbou aplikace `--width` pro 360, 465, 780, 1024 a 1280 DIP. Kontroluje se všech 28 odstavců a 10 tlačítek ve vodorovných mezích čtečky, absence vodorovného posouvání celé zprávy, hierarchie písma a poloha nabídek. Při šířce samotné čtečky do 470 DIP musí být nabídky pod sebou, od 530 DIP vedle sebe. Mezi těmito hodnotami je dovoleno obojí. Měření obdélníků prvků nedokládá vykreslení každého znaku ani kontrast a nenahrazuje snímky T20.
+
 Volba `Test-Mail.ps1 -Live -ProcessId 1234 -CheckNewsletterRows` vyžaduje široké okno (1280 DIP) a referenční zprávu z 15. listopadu s oddílem o mobilní aplikaci. Skript prochází čtečku posuvníkem, zkontroluje 28 odstavců a pořadí identifikačních textů. Ze souřadnic řádků kontroluje vystředění úvodu a nadpisů (nejvýše 1 % šířky čtečky, minimální tolerance 5 px), levý okraj sekcí a zápatí (3 px), odsazení akcí, hierarchii písma a pozice obou nabídek. Po každé fázi vrátí posuvník do původní polohy. Do protokolu nevypisuje tělo zprávy. Měření nepokrývá barevnost, obrysy, podtržení ani celkovou vizuální podobnost.
 
 ### B03 – zobrazení hostitelů
