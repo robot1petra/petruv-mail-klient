@@ -1,8 +1,10 @@
 # Připojení účtu Microsoft pro čtení
 
-> Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro stávající test není nutné vytvářet novou registraci. Při přihlášení se nejdříve ověří adresa z profilu Microsoft Graph. Při neshodě se Doručená ani kalendář nevyžádají. Používejte primární adresu vyhrazeného účtu Outlook.com.
+> Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro čtení zadejte adresu Outlook.com nebo adresu či přihlašovací jméno (UPN) pracovního nebo školního účtu Microsoft 365. Před načtením pošty a kalendáře se musí shodovat s mail nebo userPrincipalName v profilu Microsoft Graph. Klient používá jako primární adresu mail, při chybějící hodnotě UPN. Přístup k organizační schránce vyžaduje ověření na testovacím tenantu.
 
 ## Samostatný test doručení
+
+Režim přijímá výhradně primární adresu @outlook.com. Přihlašovací jméno odlišné od primární adresy pro odeslání nestačí. Z uložené pracovní adresy s jinou doménou se formulář nevyplní.
 
 Pouze pro vyhrazený testovací účet. Spusťte `petr-mail.exe --test-delivery`, zkontrolujte předvyplněnou adresu (bez uloženého účtu ji zadejte) a zvolte **Přihlásit a spustit test odeslání**. Po přihlášení se ověří adresa. Jediným příjemcem je ověřená adresa z profilu. Program odešle prostý text a HTML ukázku a vytvoří na zítřek od 10.15 do 10.35 místního času událost bez hostů a připomínky se stavem Volno. Testovací položky zůstanou v účtu.
 
@@ -12,7 +14,7 @@ Stavový řádek ukazuje přijetí jednotlivých požadavků. Doručení ověřt
 
 ## Kontrola registrace
 
-Registrace je navržená pro osobní a organizační účty. Tento první test v klientu přijímá adresy @outlook.com. Hesla, klientské tajemství ani přístupové tokeny se nepředávají vývojáři.
+Registrace je navržená pro osobní a organizační účty. Hesla, klientské tajemství ani přístupové tokeny se nepředávají vývojáři. Neověřený vydavatel může vyžadovat kontrolu IT. Klient toleruje vrácené identitní rozsahy openid, profile a email. O zápisová oprávnění při čtení nežádá.
 
 1. V [Microsoft Entra admin center](https://entra.microsoft.com/) vyberte správný tenant. Otevřete **Entra ID → App registrations → New registration**. Použijte samostatnou registraci pro pilot, aby se dříve udělená oprávnění jiné aplikace nepřenesla do testu.
 2. Zvolte srozumitelný název a v **Supported account types** vyberte **Any Entra ID Tenant + Personal Microsoft accounts** (`AzureADandPersonalMicrosoftAccount`). Potvrďte **Register**.
@@ -35,6 +37,8 @@ Při HTTP 403, jednorázovém přihlášení nebo v režimu testu odeslání se 
 **Pracovní účty.** Výchozí zásady Microsoft Entra mohou pro čtení pošty a kalendáře vyžadovat souhlas správce. Pokud se zobrazí žádost o schválení, postupujte podle pravidel příslušné organizace. Správce zkontroluje ID, vydavatele a přesný seznam oprávnění. Volba **Grant admin consent** uděluje souhlas pro celý tenant. Pro omezený pilot je vhodné omezit přístup k podnikové aplikaci na přiřazené testovací uživatele. Zachovejte pravidla Conditional Access.
 
 ## Jak funguje izolovaný modul
+
+Při úspěšné obnově staršího záznamu Outlook.com klient po ověření primární adresy doplní do záznamu ID účtu Graph. Při dalších obnovách kontroluje před čtením i toto ID. Po aktualizaci záznamu používejte novou verzi programu. Starší sestavení nový formát neznají. Pokud se celý záznam nevejde do Správce pověření, použijte jednorázové přihlášení. Klient v takovém případě neukládá soubor s tokenem.
 
 Klient vyžaduje autorizační kód přes Microsoft identity platform v2 (`common`), kontroluje jednorázový `state` a používá PKCE S256. Po dobu nejvýše tří minut čeká na návrat prohlížeče na náhodném portu rozhraní `127.0.0.1`. Následující výměna kódu za token má limit 25 sekund. Při zavření karty bez návratu se čekání ukončí po vypršení limitu.
 

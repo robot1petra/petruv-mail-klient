@@ -23,6 +23,7 @@ pub use crate::model::{Event, Message, Snapshot};
 /// Never propagate request URLs, tokens, response bodies or server error text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GraphError {
+    MailboxUnavailable,
     WrongAccount,
     Unauthorized,
     Access,
@@ -50,7 +51,12 @@ pub fn fetch_for(
     token: &str,
     expected: &str,
 ) -> Result<(Snapshot, Option<GraphError>), GraphError> {
-    fetch_folder(token, expected, "inbox", None).map(|p| (p.snapshot, p.issue))
+    fetch_folder(token, Identity::Login(expected), "inbox", None).map(|p| (p.snapshot, p.issue))
+}
+
+pub(crate) enum Identity<'a> {
+    Login(&'a str),
+    Primary(&'a str, Option<&'a str>),
 }
 
 pub(crate) struct FolderData {
@@ -67,15 +73,12 @@ pub(crate) fn verify_renewed(token: &str, address: &str, id: &str) -> Result<(),
         None,
         64 * 1024,
     )?;
-    profile.verify(address)?;
-    if profile.id != id {
-        return Err(GraphError::WrongAccount);
-    }
+    profile.verify(Identity::Primary(address, Some(id)))?;
     Ok(())
 }
 pub(crate) fn fetch_folder(
     token: &str,
-    expected: &str,
+    expected: Identity<'_>,
     folder: &str,
     search: Option<&str>,
 ) -> Result<FolderData, GraphError> {
@@ -416,7 +419,7 @@ fn body_url(id: &str) -> Result<Url, GraphError> {
     endpoint(&["messages", id], "id,body")
 }
 
-fn validate_id(id: &str) -> Result<(), GraphError> {
+pub(crate) fn validate_id(id: &str) -> Result<(), GraphError> {
     // Outlook IDs are opaque and case-sensitive. The URL builder also encodes
     // any slash in base64 as part of this single path segment.
     if id.is_empty()
@@ -461,6 +464,9 @@ fn get<T: DeserializeOwned>(
         request = request.header("Prefer", value);
     }
     let response = request.send().map_err(|_| GraphError::Network)?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Err(missing_resource(response));
+    }
     check_status(response.status())?;
     let json = response
         .headers()
@@ -476,6 +482,45 @@ fn get<T: DeserializeOwned>(
         return Err(InvalidData);
     }
     read_json(response, limit)
+}
+
+fn missing_resource(reader: impl Read) -> GraphError {
+    #[derive(Deserialize)]
+    struct Envelope {
+        error: Detail,
+    }
+    #[derive(Deserialize)]
+    struct Detail {
+        code: String,
+    }
+    match read_json::<Envelope>(reader, 16 * 1024) {
+        Ok(body)
+            if matches!(
+                body.error.code.as_str(),
+                "MailboxNotEnabledForRESTAPI"
+                    | "ErrorMailboxNotEnabledForRESTAPI"
+                    | "MailboxNotFound"
+            ) =>
+        {
+            GraphError::MailboxUnavailable
+        }
+        _ => GraphError::Service,
+    }
+}
+
+#[test]
+fn missing_message_does_not_imply_missing_mailbox() {
+    assert_eq!(
+        missing_resource(
+            br#"{"error":{"code":"MailboxNotEnabledForRESTAPI","message":"ignored"}}"#.as_slice()
+        ),
+        GraphError::MailboxUnavailable
+    );
+    assert_eq!(
+        missing_resource(br#"{"error":{"code":"ErrorItemNotFound"}}"#.as_slice()),
+        GraphError::Service
+    );
+    assert_eq!(missing_resource(&vec![0u8; 17000][..]), GraphError::Service);
 }
 
 fn check_status(status: StatusCode) -> Result<(), GraphError> {
@@ -510,10 +555,23 @@ struct Profile {
 }
 
 impl Profile {
-    fn verify(&self, expected: &str) -> Result<String, GraphError> {
+    fn verify(&self, expected: Identity<'_>) -> Result<String, GraphError> {
         validate_id(&self.id)?;
         let address = self.address()?;
-        if expected.is_ascii() && address.eq_ignore_ascii_case(expected) {
+        let matches = match expected {
+            Identity::Login(input) => {
+                crate::connection::valid_address(input)
+                    && (address.eq_ignore_ascii_case(input)
+                        || self
+                            .user_principal_name
+                            .as_deref()
+                            .is_some_and(|upn| upn.eq_ignore_ascii_case(input)))
+            }
+            Identity::Primary(input, id) => {
+                address.eq_ignore_ascii_case(input) && id.is_none_or(|value| value == self.id)
+            }
+        };
+        if matches && crate::connection::valid_address(&address) {
             Ok(address)
         } else {
             Err(GraphError::WrongAccount)
@@ -524,9 +582,8 @@ impl Profile {
         [self.mail.as_deref(), self.user_principal_name.as_deref()]
             .into_iter()
             .flatten()
-            .map(str::trim)
             .find(|s| !s.is_empty())
-            .map(display_text)
+            .map(str::to_owned)
             .ok_or(InvalidData)
     }
 }
@@ -895,11 +952,11 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            profile.verify("BOX@example.test").unwrap(),
+            profile.verify(Identity::Login("BOX@example.test")).unwrap(),
             "box@example.test"
         );
         assert_eq!(
-            profile.verify("other@example.test"),
+            profile.verify(Identity::Login("other@example.test")),
             Err(GraphError::WrongAccount)
         );
         let other = Profile {
@@ -907,8 +964,27 @@ mod tests {
             ..profile
         };
         assert_eq!(
-            other.verify("box@example.test"),
-            Err(GraphError::WrongAccount)
+            other.verify(Identity::Login("BOX@example.test")).unwrap(),
+            "other@example.test"
+        );
+        assert_eq!(
+            other.verify(Identity::Login("other@example.test")).unwrap(),
+            "other@example.test"
+        );
+        assert!(
+            other
+                .verify(Identity::Primary("box@example.test", None))
+                .is_err()
+        );
+        assert!(
+            other
+                .verify(Identity::Primary("other@example.test", Some("456")))
+                .is_err()
+        );
+        assert!(
+            other
+                .verify(Identity::Primary("other@example.test", Some("123")))
+                .is_ok()
         );
     }
 

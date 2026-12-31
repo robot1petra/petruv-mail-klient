@@ -14,12 +14,31 @@ pub fn valid_address(value: &str) -> bool {
     let Some((name, domain)) = value.split_once('@') else {
         return false;
     };
-    !name.is_empty()
+    value.len() <= 254
+        && !name.is_empty()
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && !name.contains("..")
         && name.len() <= 64
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
-        && domain.eq_ignore_ascii_case("outlook.com")
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-'".contains(&b))
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+pub fn valid_delivery_address(value: &str) -> bool {
+    valid_address(value)
+        && value
+            .split_once('@')
+            .is_some_and(|(_, domain)| domain.eq_ignore_ascii_case("outlook.com"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,10 +74,12 @@ impl ReadSession {
             }
             #[cfg(windows)]
             {
-                let (address, saved) = crate::credentials::load(options)
+                let (address, id, saved) = crate::credentials::load(options)
                     .map_err(|_| GraphError::Access)?
                     .ok_or(GraphError::Access)?;
-                if !address.eq_ignore_ascii_case(&account.address) {
+                if !address.eq_ignore_ascii_case(&account.address)
+                    || id.as_ref().is_some_and(|id| id != &account.id)
+                {
                     return Err(GraphError::Access);
                 }
                 let grant = auth::renew(&saved).map_err(|e| match e {
@@ -69,6 +90,7 @@ impl ReadSession {
                 crate::credentials::rotate(
                     options,
                     &address,
+                    &account.id,
                     &saved,
                     grant.refresh.as_ref().map(|r| r.as_str()),
                 )
@@ -124,6 +146,7 @@ pub struct Account {
     pub(crate) report: Option<graph::delivery::Report>,
 }
 
+#[cfg(windows)]
 const TEST_ADDRESS: &str = "petr-mail-fixture@outlook.com";
 
 impl Account {
@@ -135,13 +158,15 @@ impl Account {
             if options.offline_test
                 || options.fixture.is_some()
                 || remember
-                || !valid_address(address)
+                || !valid_delivery_address(address)
             {
                 return Err(Failure::Address);
             }
             let grant = auth::delivery_sign_in().map_err(Failure::Login)?;
             let token = Arc::new(grant.access);
-            let mut account = Self::read(token.clone(), address, None).map_err(Failure::Read)?;
+            let mut account =
+                Self::read(token.clone(), graph::Identity::Primary(address, None), None)
+                    .map_err(Failure::Read)?;
             let report = graph::delivery::send(&token, address).map_err(Failure::Read)?;
             // Never repeat writes if a subsequent read fails.
             for delay in [2, 4, 6] {
@@ -169,13 +194,12 @@ impl Account {
             account.report = Some(report);
             return Ok(account);
         }
-        let (account, address, refresh) = if options.offline_test {
+        let (account, refresh) = if options.offline_test {
             if options.session_test.is_none() {
                 return Ok(Self::fixture());
             }
             (
                 Self::fixture(),
-                TEST_ADDRESS,
                 Some(Zeroizing::new("synthetic-v1".to_owned())),
             )
         } else {
@@ -183,23 +207,32 @@ impl Account {
                 return Err(Failure::Address);
             }
             let grant = auth::sign_in(CLIENT_ID, remember).map_err(Failure::Login)?;
-            let account = Self::read(Arc::new(grant.access), address, remember.then_some(options))
-                .map_err(Failure::Read)?;
-            (account, address, grant.refresh)
+            let account = Self::read(
+                Arc::new(grant.access),
+                graph::Identity::Login(address),
+                remember.then_some(options),
+            )
+            .map_err(Failure::Read)?;
+            (account, grant.refresh)
         };
         #[cfg(not(windows))]
-        let _ = (address, refresh);
+        let _ = refresh;
         #[cfg(windows)]
         if remember {
             let refresh = refresh.ok_or(Failure::Storage)?;
-            crate::credentials::save(options, address, &refresh)?;
+            let owner = if options.offline_test {
+                TEST_ADDRESS
+            } else {
+                &account.data.address
+            };
+            crate::credentials::save(options, owner, &account.data.id, &refresh)?;
         }
         Ok(account)
     }
 
     #[cfg(windows)]
     pub(crate) fn restore(options: Options) -> Result<Option<Self>, Failure> {
-        let Some((address, saved)) = crate::credentials::load(options)? else {
+        let Some((address, id, saved)) = crate::credentials::load(options)? else {
             return Ok(None);
         };
         let (account, rotated) = if options.offline_test {
@@ -214,13 +247,18 @@ impl Account {
         } else {
             let grant = auth::renew(&saved).map_err(Failure::Login)?;
             // Graph verifies the stored address before fetching mail or calendar data.
-            let account = Self::read(Arc::new(grant.access), &address, Some(options))
-                .map_err(Failure::Read)?;
+            let account = Self::read(
+                Arc::new(grant.access),
+                graph::Identity::Primary(&address, id.as_deref()),
+                Some(options),
+            )
+            .map_err(Failure::Read)?;
             (account, grant.refresh)
         };
         crate::credentials::rotate(
             options,
             &address,
+            &account.data.id,
             &saved,
             rotated.as_ref().map(|r| r.as_str()),
         )?;
@@ -229,7 +267,7 @@ impl Account {
 
     fn read(
         token: Arc<Zeroizing<String>>,
-        expected: &str,
+        expected: graph::Identity<'_>,
         remembered: Option<Options>,
     ) -> Result<Self, GraphError> {
         let graph::FolderData {
@@ -343,7 +381,12 @@ impl Account {
                     next,
                 } = token
                     .get(&self.data, |token| {
-                        graph::fetch_folder(token, &self.data.address, key, search.as_deref())
+                        graph::fetch_folder(
+                            token,
+                            graph::Identity::Primary(&self.data.address, Some(&self.data.id)),
+                            key,
+                            search.as_deref(),
+                        )
                     })
                     .map_err(Failure::Read)?;
                 let updated = Self {
@@ -677,12 +720,35 @@ mod tests {
     }
 
     #[test]
-    fn reject_ambiguous_startup_and_non_test_domains() {
+    fn work_sign_in_and_delivery_have_separate_address_rules() {
         let args = ["--self-test".into(), "--self-test".into()];
         assert!(Options::parse(&args, Language::Cs).is_none());
         assert!(valid_address("EXAMPLE@Outlook.com"));
         let options = Options::parse(&[], Language::En).unwrap();
-        for a in ["", "a@b", "a@b@outlook.com", "a@outlook.com.invalid"] {
+        let delivery = Options::parse(&["--test-delivery".into()], Language::En).unwrap();
+        for a in [
+            "o'brien@firma.example",
+            "a@outlook.com.invalid",
+            "a+b@team-2.school.example",
+        ] {
+            assert!(valid_address(a));
+            assert_eq!(
+                Account::connect(delivery, a, false).err(),
+                Some(Failure::Address)
+            );
+        }
+        assert!(valid_delivery_address("EXAMPLE@Outlook.com"));
+        for a in [
+            "",
+            "a@b",
+            "a@b@outlook.com",
+            "a@bad..example",
+            "a@-abc.example",
+            "a@abc-.example",
+            "a b@x.test",
+            "a@a.test\n",
+            "a..b@x.test",
+        ] {
             assert_eq!(
                 Account::connect(options, a, false).err(),
                 Some(Failure::Address)
