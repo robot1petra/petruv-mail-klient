@@ -34,7 +34,9 @@ use GraphError::InvalidData;
 
 const MIB: usize = 1024 * 1024;
 const INBOX_SIZE: usize = 50;
-const EVENT_LIMIT: usize = 1000;
+const EVENT_PAGE_SIZE: usize = 1000;
+const MAX_WEEK_ROWS: usize = 4096;
+const MAX_WEEK_PAGES: usize = 16;
 const IMMUTABLE: &str = r#"IdType="ImmutableId""#;
 const TEXT_BODY: &str = r#"IdType="ImmutableId", outlook.body-content-type="text""#;
 const UTC_EVENTS: &str = r#"IdType="ImmutableId", outlook.timezone="UTC""#;
@@ -87,7 +89,9 @@ pub(crate) fn fetch_folder(
         .map(|row| row.message(today))
         .collect::<Result<_, _>>()?;
 
-    let (events, issue) = match calendar_page(&client, token, today) {
+    let (events, issue) = match calendar_week(today, |url| {
+        get(&client, token, url, Some(UTC_EVENTS), 4 * MIB)
+    }) {
         Ok(events) => (events, None),
         Err(GraphError::Access) => return Err(GraphError::Access),
         Err(error) => (Vec::new(), Some(error)),
@@ -105,15 +109,47 @@ pub(crate) fn fetch_folder(
     })
 }
 
-fn calendar_page(client: &Client, token: &str, today: NaiveDate) -> Result<Vec<Event>, GraphError> {
-    let page: Page<EventRow> = get(
-        client,
-        token,
-        calendar_url(today)?,
-        Some(UTC_EVENTS),
-        4 * MIB,
-    )?;
-    page.events()
+// Publish only a complete week. Pagination can overlap while an occurrence
+// is moving. Keep one row per immutable ID and never revive a cancellation.
+fn calendar_week(
+    today: NaiveDate,
+    mut fetch: impl FnMut(Url) -> Result<Page<EventRow>, GraphError>,
+) -> Result<Vec<Event>, GraphError> {
+    use std::collections::{HashMap, HashSet};
+    let base = calendar_url(today)?;
+    let mut next = base.clone();
+    let mut visited = HashSet::new();
+    let mut remaining = MAX_WEEK_ROWS;
+    let mut events = HashMap::new();
+    let mut cancelled = HashSet::new();
+    for _ in 0..MAX_WEEK_PAGES {
+        if !visited.insert(next.clone()) {
+            return Err(InvalidData);
+        }
+        let page = fetch(next)?;
+        if page.value.len() > EVENT_PAGE_SIZE {
+            return Err(InvalidData);
+        }
+        remaining = remaining.checked_sub(page.value.len()).ok_or(InvalidData)?;
+        for row in page.value {
+            if row.is_cancelled {
+                validate_id(&row.id)?;
+                events.remove(&row.id);
+                cancelled.insert(row.id);
+            } else if !cancelled.contains(&row.id) {
+                let event = row.event()?;
+                events.insert(event.id.clone(), event);
+            }
+        }
+        let Some(link) = page.next_link else {
+            let mut week: Vec<_> = events.into_values().collect();
+            week.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.id.cmp(&b.id)));
+            return Ok(week);
+        };
+        // Use the entire opaque query supplied by Graph, on the same endpoint.
+        next = checked_continuation(&base, &link)?;
+    }
+    Err(InvalidData)
 }
 
 #[derive(Clone)]
@@ -284,17 +320,24 @@ fn continuation(
 ) -> Result<Option<Url>, GraphError> {
     let Some(raw) = link else { return Ok(None) };
     let base = list_url(folder, search)?;
-    let url = Url::parse(&raw).map_err(|_| InvalidData)?;
+    checked_continuation(&base, &raw).map(Some)
+}
+
+fn checked_continuation(base: &Url, raw: &str) -> Result<Url, GraphError> {
+    if raw.len() > 16 * 1024 || raw.chars().any(char::is_control) {
+        return Err(InvalidData);
+    }
+    let url = Url::parse(raw).map_err(|_| InvalidData)?;
     if url.origin() != base.origin()
         || !url.path().eq_ignore_ascii_case(base.path())
         || !url.username().is_empty()
         || url.password().is_some()
         || url.fragment().is_some()
-        || url.query().is_none()
+        || url.query().is_none_or(str::is_empty)
     {
         return Err(InvalidData);
     }
-    Ok(Some(url))
+    Ok(url)
 }
 pub(crate) fn more_messages(
     token: &str,
@@ -328,7 +371,7 @@ fn calendar_url(date: NaiveDate) -> Result<Url, GraphError> {
     url.query_pairs_mut()
         .append_pair("startDateTime", &midnight(date)?.to_rfc3339())
         .append_pair("endDateTime", &midnight(until)?.to_rfc3339())
-        .append_pair("$top", &EVENT_LIMIT.to_string());
+        .append_pair("$top", &EVENT_PAGE_SIZE.to_string());
     Ok(url)
 }
 
@@ -633,24 +676,6 @@ fn midnight(date: NaiveDate) -> Result<DateTime<Local>, GraphError> {
         .from_local_datetime(&date.and_time(NaiveTime::MIN))
         .earliest()
         .ok_or(InvalidData)
-}
-
-impl Page<EventRow> {
-    fn events(self) -> Result<Vec<Event>, GraphError> {
-        // Do not follow URLs from responses. An incomplete calendar must
-        // not appear to be a complete week with apparently free slots.
-        if self.next_link.is_some() || self.value.len() > EVENT_LIMIT {
-            return Err(InvalidData);
-        }
-        let mut events = self
-            .value
-            .into_iter()
-            .filter(|row| !row.is_cancelled)
-            .map(EventRow::event)
-            .collect::<Result<Vec<_>, _>>()?;
-        events.sort_by_key(|e| e.start);
-        Ok(events)
-    }
 }
 
 impl EventRow {
@@ -986,6 +1011,160 @@ mod tests {
         assert!(original_zone(Some("x".repeat(129))).is_none());
     }
 
+    fn week_row(id: &str, hour: u8, cancelled: bool) -> EventRow {
+        serde_json::from_value(json!({
+            "id": id, "isCancelled": cancelled, "isAllDay": false,
+            "start": {"dateTime":format!("2026-03-30T{hour:02}:00:00"),"timeZone":"UTC"},
+            "end": {"dateTime":format!("2026-03-30T{hour:02}:30:00"),"timeZone":"UTC"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn week_follows_opaque_pages_and_merges_occurrences_by_id() {
+        let day = NaiveDate::from_ymd_opt(2026, 3, 26).unwrap();
+        let base = calendar_url(day).unwrap();
+        let second = base.join("?$skiptoken=a%2Bb%2Fc%3D&$top=25").unwrap();
+        let last = base.join("?$skiptoken=last").unwrap();
+        let mut pages = [
+            (
+                base,
+                Page {
+                    value: vec![
+                        week_row("A", 9, false),
+                        week_row("a", 10, false),
+                        week_row("B", 8, false),
+                        week_row("C", 11, true),
+                    ],
+                    next_link: Some(second.to_string()),
+                },
+            ),
+            (
+                second,
+                Page {
+                    value: vec![],
+                    next_link: Some(last.to_string()),
+                },
+            ),
+            (
+                last,
+                Page {
+                    value: vec![
+                        week_row("A", 12, false),
+                        week_row("B", 8, true),
+                        week_row("C", 11, false),
+                        week_row("D", 10, false),
+                    ],
+                    next_link: None,
+                },
+            ),
+        ]
+        .into_iter();
+        let result = calendar_week(day, |url| {
+            let (expected, page) = pages.next().unwrap();
+            assert_eq!(url.as_str(), expected.as_str());
+            Ok(page)
+        })
+        .unwrap();
+        assert!(pages.next().is_none());
+        assert_eq!(
+            result.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["D", "a", "A"]
+        );
+        assert_eq!((result[2].start - result[1].start).num_hours(), 2);
+    }
+
+    #[test]
+    fn week_rejects_untrusted_or_repeated_links_before_request() {
+        let day = NaiveDate::from_ymd_opt(2026, 3, 26).unwrap();
+        let base = calendar_url(day).unwrap();
+        for link in [
+            "http://graph.microsoft.com/v1.0/me/calendar/calendarView?x",
+            "https://graph.microsoft.com/v1.0/me/messages?x",
+            "https://graph.microsoft.com/v1.0/users/another/calendar/calendarView?x",
+            "https://user@graph.microsoft.com/v1.0/me/calendar/calendarView?x",
+            "https://graph.microsoft.com/v1.0/me/calendar/calendarView?x#other",
+            "https://graph.microsoft.com/v1.0/me/calendar/calendarView?",
+            base.as_str(),
+        ] {
+            let mut calls = 0;
+            let result = calendar_week(day, |_| {
+                calls += 1;
+                Ok(Page {
+                    value: vec![week_row("A", 8, false)],
+                    next_link: Some(link.into()),
+                })
+            });
+            assert!(matches!(result, Err(InvalidData)));
+            assert_eq!(calls, 1);
+        }
+    }
+
+    #[test]
+    fn week_does_not_publish_partial_results_or_follow_unbounded_pages() {
+        let day = NaiveDate::from_ymd_opt(2026, 3, 26).unwrap();
+        let base = calendar_url(day).unwrap();
+        for error in [
+            GraphError::Access,
+            GraphError::Throttled,
+            GraphError::Network,
+        ] {
+            let result = calendar_week(day, |url| {
+                if url != base {
+                    return Err(error);
+                }
+                Ok(Page {
+                    value: vec![week_row("A", 8, false)],
+                    next_link: Some(base.join("?p=2").unwrap().into()),
+                })
+            });
+            assert_eq!(result.err(), Some(error));
+        }
+        for size in [0, EVENT_PAGE_SIZE, EVENT_PAGE_SIZE + 1] {
+            let mut calls = 0;
+            let result = calendar_week(day, |_| {
+                calls += 1;
+                Ok(Page {
+                    value: (0..size).map(|_| week_row("A", 8, true)).collect(),
+                    next_link: Some(base.join(&format!("?p={calls}")).unwrap().into()),
+                })
+            });
+            assert!(matches!(result, Err(InvalidData)));
+            assert_eq!(
+                calls,
+                match size {
+                    0 => MAX_WEEK_PAGES,
+                    EVENT_PAGE_SIZE => MAX_WEEK_ROWS / EVENT_PAGE_SIZE + 1,
+                    _ => 1,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn week_can_include_more_than_one_thousand_occurrences() {
+        let day = NaiveDate::from_ymd_opt(2026, 3, 26).unwrap();
+        let base = calendar_url(day).unwrap();
+        let events = calendar_week(day, |url| {
+            if url == base {
+                Ok(Page {
+                    value: (0..EVENT_PAGE_SIZE)
+                        .map(|i| week_row(&i.to_string(), 9, false))
+                        .collect(),
+                    next_link: Some(base.join("?p=2").unwrap().into()),
+                })
+            } else {
+                Ok(Page {
+                    value: vec![week_row("early", 8, false)],
+                    next_link: None,
+                })
+            }
+        })
+        .unwrap();
+        assert_eq!(events.len(), EVENT_PAGE_SIZE + 1);
+        assert_eq!(events[0].id, "early");
+    }
+
     #[test]
     fn agenda_preserves_all_day_dates_and_omits_cancellations() {
         let event = |id: &str, cancelled: bool| {
@@ -999,7 +1178,9 @@ mod tests {
             "value":[event("a",true),event("b",false)]
         }))
         .unwrap();
-        let events = page.events().unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 3, 29).unwrap();
+        let mut pages = [page].into_iter();
+        let events = calendar_week(day, |_| Ok(pages.next().unwrap())).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].id, "b");
         assert_eq!(events[0].attendance, crate::model::Attendance::Unknown);
@@ -1010,6 +1191,10 @@ mod tests {
             "@odata.nextLink": "https://example.test/", "value": []
         }))
         .unwrap();
-        assert!(matches!(partial.events(), Err(InvalidData)));
+        let mut pages = [partial].into_iter();
+        assert!(matches!(
+            calendar_week(day, |_| Ok(pages.next().unwrap())),
+            Err(InvalidData)
+        ));
     }
 }
