@@ -40,6 +40,7 @@ enum Source {
 pub struct Account {
     source: Source,
     pub folder: Folder,
+    pub other: Option<graph::folders::Entry>,
     pub(crate) next: Option<url::Url>,
     pub(crate) search: Option<String>,
     pub data: Arc<Snapshot>,
@@ -150,9 +151,10 @@ impl Account {
             snapshot: data,
             issue: calendar_issue,
             next,
-        } = graph::fetch_folder(&token, expected, Folder::Inbox, None)?;
+        } = graph::fetch_folder(&token, expected, "inbox", None)?;
         Ok(Self {
             folder: Folder::Inbox,
+            other: None,
             source: Source::Graph(token),
             next,
             search: None,
@@ -169,6 +171,31 @@ impl Account {
     pub fn open_folder(&self, folder: Folder) -> Result<Self, Failure> {
         self.load_list(folder, None)
     }
+    pub fn browse(
+        &self,
+        parent: Option<graph::folders::Entry>,
+        next: Option<&url::Url>,
+    ) -> Result<graph::folders::Directory, Failure> {
+        match &self.source {
+            Source::Graph(token) => graph::folders::read(token, parent, next),
+            Source::Local => {
+                let nested = parent.is_some();
+                let entry = graph::folders::Entry {
+                    id: if nested { "fixture2" } else { "fixture1" }.into(),
+                    display_name: if nested { "2026" } else { "Studio" }.into(),
+                    child_folder_count: usize::from(!nested),
+                    unread_item_count: 0,
+                };
+                graph::folders::directory(parent, vec![entry], None)
+            }
+        }
+        .map_err(Failure::Read)
+    }
+    pub fn open_other(&self, entry: graph::folders::Entry) -> Result<Self, Failure> {
+        let mut selected = self.clone();
+        selected.other = Some(entry);
+        selected.load_list(Folder::Other, None)
+    }
     pub fn search_mail(&self, term: String) -> Result<Self, Failure> {
         let term = term.trim();
         self.load_list(self.folder, (!term.is_empty()).then(|| term.to_owned()))
@@ -177,7 +204,9 @@ impl Account {
         let (Source::Graph(token), Some(next)) = (&self.source, &self.next) else {
             return Err(Failure::Read(GraphError::InvalidData));
         };
-        let (rows, next) = graph::more_messages(token, next, self.folder, self.search.as_deref())
+        let key = graph::folder_key(self.folder, self.other.as_ref().map(|f| f.id.as_str()))
+            .map_err(Failure::Read)?;
+        let (rows, next) = graph::more_messages(token, next, key, self.search.as_deref())
             .map_err(Failure::Read)?;
         let mut result = self.clone();
         let data = Arc::make_mut(&mut result.data);
@@ -197,6 +226,13 @@ impl Account {
         Ok(result)
     }
     fn load_list(&self, folder: Folder, search: Option<String>) -> Result<Self, Failure> {
+        let other = if folder == Folder::Other {
+            self.other.clone()
+        } else {
+            None
+        };
+        let key = graph::folder_key(folder, other.as_ref().map(|f| f.id.as_str()))
+            .map_err(Failure::Read)?;
         match &self.source {
             Source::Local => {
                 let mut a = Self::fixture();
@@ -204,6 +240,7 @@ impl Account {
                     Arc::make_mut(&mut a.data).messages.clear();
                 }
                 a.folder = folder;
+                a.other = other;
                 Ok(a)
             }
             Source::Graph(token) => {
@@ -211,11 +248,12 @@ impl Account {
                     snapshot: data,
                     issue: calendar_issue,
                     next,
-                } = graph::fetch_folder(token, &self.data.address, folder, search.as_deref())
+                } = graph::fetch_folder(token, &self.data.address, key, search.as_deref())
                     .map_err(Failure::Read)?;
                 let updated = Self {
                     data: Arc::new(data),
                     folder,
+                    other,
                     calendar_issue,
                     next,
                     search,
@@ -375,6 +413,7 @@ impl Account {
         data.messages.push(fallback);
         Self {
             folder: Folder::Inbox,
+            other: None,
             source: Source::Local,
             next: None,
             search: None,
@@ -389,6 +428,21 @@ impl Account {
 mod tests {
     use super::*;
     use crate::language::Language;
+
+    #[test]
+    fn nested_folder_refresh_and_standard_navigation_keep_the_right_scope() {
+        let account = Account::fixture();
+        let root = account.browse(None, None).unwrap();
+        let children = account.browse(Some(root.entries[0].clone()), None).unwrap();
+        let folder = account.open_other(children.entries[0].clone()).unwrap();
+        let refreshed = folder.refresh().unwrap();
+        assert_eq!(refreshed.folder, Folder::Other);
+        assert_eq!(refreshed.other.as_ref().unwrap().display_name, "2026");
+        assert!(refreshed.data.messages.is_empty());
+        let inbox = refreshed.open_folder(Folder::Inbox).unwrap();
+        assert!(inbox.other.is_none());
+        assert!(!inbox.data.messages.is_empty());
+    }
 
     #[test]
     fn offline_test_never_needs_credentials() {

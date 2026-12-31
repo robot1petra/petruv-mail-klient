@@ -14,6 +14,7 @@ pub enum Folder {
     Archive,
     Junk,
     Deleted,
+    Other,
 }
 
 impl Folder {
@@ -33,6 +34,7 @@ impl Folder {
             Self::Archive => l.pick("Archiv", "Archive"),
             Self::Junk => l.pick("Nevyžádaná", "Junk"),
             Self::Deleted => l.pick("Odstraněná", "Deleted"),
+            Self::Other => l.pick("Další složka", "Other folder"),
         }
     }
 }
@@ -246,7 +248,7 @@ pub struct Mailbox {
     pub selected: Option<usize>,
     pub confirmation: Option<usize>,
     pub notice: Option<Notice>,
-    pub counts: [usize; 6],
+    pub counts: [usize; Folder::ALL.len() + 1],
     incoming: usize,
     pub read_only: bool,
 }
@@ -336,7 +338,7 @@ impl Mailbox {
             selected: None,
             confirmation: None,
             notice: None,
-            counts: [0; 6],
+            counts: [0; Folder::ALL.len() + 1],
         };
         state.refresh();
         state
@@ -348,7 +350,7 @@ impl Mailbox {
     fn refresh(&mut self) {
         let query = self.query.trim().to_lowercase();
         let mut rows = Vec::new();
-        self.counts = [0; 6];
+        self.counts.fill(0);
         for i in (self.incoming..self.items.len())
             .rev()
             .chain(0..self.incoming)

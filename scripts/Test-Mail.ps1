@@ -1715,6 +1715,33 @@ try {
     [void](Wait-PilotControl 'PilotRefreshed')
     [void](Wait-PilotControl $mailIds)
     Write-Host 'PASS  Inbox refresh.'
+    if ($owned -or ($DeliveryTag -and (Get-PilotElements 'AllFolders'))) {
+        $stage = 'checking the folder directory without opening any message'
+        Invoke-PilotButton 'AllFolders'
+        [void](Wait-PilotControl 'OpenDirectory0')
+        if ($owned) {
+            Invoke-PilotButton 'ChildDirectory0'
+            [void](Wait-PilotControl 'OpenDirectory0' -Absent 'ChildDirectory0')
+            if ((Get-PilotElements 'DirectoryTitle').Current.Name -ne 'Studio') { throw 'Wrong parent.' }
+            Invoke-PilotButton 'DirectoryBack'
+            [void](Wait-PilotControl 'ChildDirectory0')
+            Invoke-PilotButton 'ChildDirectory0'
+            [void](Wait-PilotControl 'OpenDirectory0' -Absent 'ChildDirectory0')
+            Write-Host 'PASS  Subfolder navigation and return to parent.'
+        }
+        Invoke-PilotButton 'OpenDirectory0'
+        [void](Wait-PilotControl 'PilotListOther' -Absent 'DirectoryList')
+        if ($owned -and (Get-PilotElements 'PilotListOther').Current.Name -ne '2026') { throw 'Wrong folder.' }
+        [void](Wait-PilotControl @('PilotMessage0','PilotEmpty'))
+        if (Get-PilotElements 'PilotBody') { throw 'A message opened automatically.' }
+        Invoke-PilotButton 'PilotRefresh'
+        [void](Wait-PilotControl 'PilotRefreshed')
+        [void](Wait-PilotControl 'PilotListOther')
+        Invoke-PilotButton 'PilotFolderInbox'
+        [void](Wait-PilotControl 'PilotListInbox')
+        [void](Wait-PilotControl $mailIds)
+        Write-Host 'PASS  Folder directory, read-only open, refresh and return to inbox.'
+    }
     if ($owned) {
         Restart-OfflinePilot
         Assert-Startup 'PilotLocal'

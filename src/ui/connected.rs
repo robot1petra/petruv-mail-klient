@@ -3,6 +3,8 @@ use super::*;
 use crate::auth::AuthError;
 use crate::connection::{Account, Failure};
 use crate::graph::GraphError;
+use crate::graph::folders::Directory;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Pictures {
@@ -14,6 +16,7 @@ pub(super) struct Pictures {
 
 #[derive(Default)]
 pub(super) struct Connection {
+    pub directories: Vec<Arc<Directory>>,
     pub event_request: u64,
     pub event_task: Option<ComponentTask>,
     pub event_notes: Option<Result<crate::graph::EventNotes, GraphError>>,
@@ -31,7 +34,19 @@ pub(super) struct Connection {
 }
 
 #[derive(Clone)]
+pub enum Browse {
+    Root,
+    Children(String),
+    Next,
+    Open(String),
+    Back,
+    Close,
+}
+
+#[derive(Clone)]
 pub enum Request {
+    BrowseFolders(u64, Browse),
+    Listed(u64, Result<Arc<Directory>, Failure>),
     Address(String),
     Connect(bool),
     Restored(Result<Option<Account>, Failure>),
@@ -159,6 +174,7 @@ impl Client {
                 link.task = None;
                 match result {
                     Ok(account) => {
+                        link.directories.clear();
                         let reload = if refreshed
                             && link
                                 .account
@@ -248,7 +264,64 @@ impl Client {
                     Err(error) => link.error = Some(Failure::Read(error)),
                 }
             }
+            Listed(epoch, result) if epoch == self.session.epoch && link.task.is_some() => {
+                link.task = None;
+                match result {
+                    Ok(page) => link.directories.push(page),
+                    Err(error @ Failure::Read(GraphError::Access | GraphError::WrongAccount)) => {
+                        self.disconnect(Some(error))
+                    }
+                    Err(error) => link.error = Some(error),
+                }
+            }
             _ if link.task.is_some() => {}
+            BrowseFolders(epoch, action) if epoch == self.session.epoch && !self.calendar => {
+                let Some(account) = link.account.clone() else {
+                    return;
+                };
+                link.error = None;
+                link.refreshed = false;
+                let current = link.directories.last();
+                let entry = |id: &str| current?.entries.iter().find(|f| f.id == id).cloned();
+                let (parent, next) = match action {
+                    Browse::Root if current.is_none() => (None, None),
+                    Browse::Children(id) => {
+                        let Some(child) = entry(&id).filter(|e| e.child_folder_count > 0) else {
+                            return;
+                        };
+                        (Some(child), None)
+                    }
+                    Browse::Next => {
+                        let Some(page) = current.filter(|p| p.next.is_some()) else {
+                            return;
+                        };
+                        (page.parent.clone(), page.next.clone())
+                    }
+                    Browse::Open(id) => {
+                        let Some(selected) = entry(&id) else { return };
+                        link.task = Some(cx.spawn_background(move |_| {
+                            Command::Network(Connected(account.open_other(selected), false))
+                        }));
+                        return;
+                    }
+                    Browse::Back => {
+                        link.directories.pop();
+                        return;
+                    }
+                    Browse::Close => {
+                        link.directories.clear();
+                        return;
+                    }
+                    _ => return,
+                };
+                link.task = Some(cx.spawn_background(move |_| {
+                    Command::Network(Listed(
+                        epoch,
+                        account.browse(parent, next.as_ref()).map(Arc::new),
+                    ))
+                }));
+            }
+            _ if !link.directories.is_empty() => {}
             ShowInline(epoch, request, index)
                 if epoch == self.session.epoch
                     && request == link.body_request
@@ -594,14 +667,127 @@ impl Client {
                 .icon(Icon::symbol(Symbol::Mail))
                 .title(l.pick("Pošta a kalendář", "Mail and Calendar"));
         }
-        if self.width > 840. && !self.calendar {
+        if self.width > 840. && !self.calendar && self.connection.directories.is_empty() {
             bar = bar.content(self.search(cx).width((self.width - 650.).clamp(124., 365.)));
         }
         bar.into()
     }
 
+    pub(super) fn browse(&self, cx: &Ctx, action: Browse) -> Callback<()> {
+        cx.message(Command::Network(Request::BrowseFolders(
+            self.session.epoch,
+            action,
+        )))
+    }
+
+    pub(super) fn folder_page(&self, cx: &Ctx, page: &Directory) -> View {
+        let l = self.lang;
+        let mut rows = Vec::<View>::new();
+        if page.entries.is_empty() {
+            rows.push(
+                text(l.pick("Žádné složky.", "No folders."))
+                    .automation_id("FoldersEmpty")
+                    .into(),
+            );
+        }
+        for (i, entry) in page.entries.iter().enumerate() {
+            let name = &entry.display_name;
+            let label = if entry.unread_item_count == 0 {
+                name.clone()
+            } else {
+                format!(
+                    "{name} · {} {}",
+                    l.pick("nepřečtené", "unread"),
+                    entry.unread_item_count
+                )
+            };
+            let mut cells = vec![
+                Button::new()
+                    .automation_id(format!("OpenDirectory{i}"))
+                    .automation_name(&label)
+                    .style(ButtonStyle::Subtle)
+                    .horizontal_alignment(HorizontalAlignment::Stretch)
+                    .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                    .content(
+                        Grid::new().columns([G::Pixel(32.), G::STAR]).children((
+                            icon(Symbol::Folder),
+                            TextBlock::new()
+                                .grid_column(1)
+                                .text(&label)
+                                .text_wrapping(TextWrapping::Wrap),
+                        )),
+                    )
+                    .on_click(self.browse(cx, Browse::Open(entry.id.clone())))
+                    .into(),
+            ];
+            if entry.child_folder_count > 0 {
+                let children = format!(
+                    "{} ({})",
+                    l.pick("Podsložky", "Subfolders"),
+                    entry.child_folder_count
+                );
+                cells.push(
+                    Button::new()
+                        .grid_column(1)
+                        .automation_id(format!("ChildDirectory{i}"))
+                        .automation_name(format!("{children} · {name}"))
+                        .content(children)
+                        .on_click(self.browse(cx, Browse::Children(entry.id.clone())))
+                        .into(),
+                );
+            }
+            rows.push(
+                Grid::new()
+                    .columns([G::STAR, G::Auto])
+                    .children(cells)
+                    .into(),
+            );
+        }
+        if page.next.is_some() {
+            rows.push(
+                Button::new()
+                    .automation_id("NextDirectories")
+                    .content(l.pick("Dalších 50 složek", "Next 50 folders"))
+                    .on_click(self.browse(cx, Browse::Next))
+                    .into(),
+            );
+        }
+        ScrollViewer::new()
+            .automation_id("DirectoryList")
+            .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+            .content(StackPanel::new().spacing(4.).margin(12.).children(rows))
+            .into()
+    }
+
     pub(super) fn read_commands(&self, cx: &Ctx) -> View {
         let l = self.lang;
+        if let Some(page) = self.connection.directories.last() {
+            let label = page
+                .parent
+                .as_ref()
+                .map_or(l.pick("Všechny složky", "All folders"), |f| {
+                    f.display_name.as_str()
+                });
+            return Grid::new()
+                .grid_row(1)
+                .min_height(46.)
+                .columns([G::Auto, G::STAR, G::Auto])
+                .children((
+                    tool(Symbol::Back, l.pick("Zpět", "Back"), false)
+                        .automation_id("DirectoryBack")
+                        .on_click(self.browse(cx, Browse::Back)),
+                    title(label).grid_column(1).automation_id("DirectoryTitle"),
+                    tool(
+                        Symbol::Cancel,
+                        l.pick("Zavřít složky", "Close folders"),
+                        false,
+                    )
+                    .grid_column(2)
+                    .automation_id("DirectoryClose")
+                    .on_click(self.browse(cx, Browse::Close)),
+                ))
+                .into();
+        }
         let refresh = l.pick("Obnovit", "Refresh");
         let leave = l.pick("Odpojit", "Disconnect");
         let labels = self.width >= 650.;
@@ -609,13 +795,23 @@ impl Client {
         let mut tabs = Vec::<View>::new();
         if !self.calendar {
             let label = l.pick("Složky", "Folders");
-            let menu = tool(Symbol::GlobalNavigationButton, label, false);
+            let menu =
+                tool(Symbol::GlobalNavigationButton, label, false).automation_id("FolderMenu");
             tabs.push(if self.width >= 780. {
                 menu.on_click(cx.message(Command::Fold)).tooltip(label)
             } else {
                 menu.menu(Menu::new(
-                    Folder::ALL.map(|f| MenuItem::item((f as usize).to_string(), f.label(l))),
+                    Folder::ALL
+                        .into_iter()
+                        .map(|f| MenuItem::item((f as usize).to_string(), f.label(l)))
+                        .chain([MenuItem::item(
+                            "all",
+                            l.pick("Všechny složky", "All folders"),
+                        )]),
                     cx.callback(move |key: Key| {
+                        if key.as_str() == Some("all") {
+                            return Command::Network(Request::BrowseFolders(epoch, Browse::Root));
+                        }
                         key.as_str()
                             .and_then(|s| s.parse::<usize>().ok())
                             .and_then(|i| Folder::ALL.get(i))
@@ -717,6 +913,13 @@ impl Client {
         };
         let label = if self.connection.error.is_some() {
             msg.to_string()
+        } else if let Some(page) = self.connection.directories.last() {
+            format!(
+                "{} · {} {}",
+                msg,
+                l.pick("Složky", "Folders"),
+                page.entries.len()
+            )
         } else if !self.calendar
             && self
                 .connection
@@ -760,7 +963,13 @@ impl Client {
             format!(
                 "{} · {} {} · {}",
                 msg,
-                self.session.active().folder.label(l),
+                self.connection
+                    .account
+                    .as_ref()
+                    .and_then(|a| a.other.as_ref())
+                    .map_or(self.session.active().folder.label(l), |f| f
+                        .display_name
+                        .as_str()),
                 count,
                 l.pick("Vzdálené obrázky blokovány", "Remote images blocked")
             )
