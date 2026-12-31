@@ -31,10 +31,12 @@ param(
     [Parameter(ParameterSetName = 'Live')][switch] $CheckAttachmentList,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletter,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckNewsletterRows,
+    [Parameter(ParameterSetName = 'Live')][switch] $MeasureNewsletter,
     [Parameter(ParameterSetName = 'Live')][switch] $CheckWhiteLinks
 )
 
 Set-StrictMode -Version Latest
+if ($MeasureNewsletter) { $CheckNewsletterRows = $true }
 if ($CheckNewsletterRows) { $CheckNewsletter = $true }
 if ($CheckWhiteLinks -and !$DeliveryTag) { throw 'CheckWhiteLinks requires DeliveryTag.' }
 $ErrorActionPreference = 'Stop'
@@ -228,6 +230,72 @@ function Assert-NewsletterRows {
 
 # The reference is the 15 November newsletter with mobile and storage sections.
 # Keep only geometry in the report. Never print labels, URLs or screen contents.
+# Reference line tops in the supplied printout, converted from points to DIP.
+# Key = second paragraph, numbered from 1. Exclude page and column transitions.
+function Measure-NewsletterSpacing {
+    $script:stage = 'initializing reference spacing check'
+    $expectedGap = @{
+        3=77.0; 4=75.9; 5=101.9; 6=62.2; 7=161.8; 8=410.0; 9=62.2
+        11=411.9; 12=62.2; 13=51.9; 14=411.9; 16=75.9; 17=111.9; 18=111.8
+        19=48.4; 20=164.9; 21=62.1; 23=48.4; 24=164.9; 25=62.1
+        26=213.2; 27=57.3; 28=14.0
+    }
+    if (!('PetrMailReferenceDpi' -as [type])) {
+        Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class PetrMailReferenceDpi { [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd); }'
+    }
+    $dpi = [PetrMailReferenceDpi]::GetDpiForWindow($app.MainWindowHandle)
+    $body = Get-PilotElements 'HtmlBody'
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $saved = $scroll.Current.VerticalScrollPercent
+    $width = $body.Current.BoundingRectangle.Width
+    if (!$dpi -or [Math]::Abs($width*96/$dpi - 702.4) -gt 3 -or $saved -lt 0) {
+        throw 'Reference viewport unavailable.'
+    }
+    Write-Host "Reference viewport $width px at $dpi DPI."
+    $measured = @{}
+    try {
+        $script:stage = 'sampling visible first lines in the reference newsletter'
+        foreach ($position in 0..20) {
+            $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,5*$position)
+            Start-Sleep -Milliseconds 500
+            $rect = $body.Current.BoundingRectangle
+            $items = @(Get-PilotElements 'HtmlParagraph')
+            if ($items.Count -ne 28) { throw 'Reference has changed.' }
+            $tops = @{}
+            for ($n = 1; $n -le 28; $n++) {
+                $item = $items[$n-1]
+                $box = $item.Current.BoundingRectangle
+                if ($item.Current.IsOffscreen -or $box.IsEmpty -or $box.Top -le $rect.Top -or
+                    $box.Bottom -ge $rect.Bottom -or !$rect.IntersectsWith($box)) { continue }
+                $pattern = $item.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+                $lines = @($pattern.DocumentRange.GetBoundingRectangles() | Where-Object Width -gt 0)
+                if (!$lines.Count) { continue }
+                $tops[$n] = $lines[0].Top
+                if ($expectedGap.ContainsKey($n) -and $tops.ContainsKey(($n-1))) {
+                    $measured[$n] = [Math]::Round(($tops[$n]-$tops[$n-1])*96/$dpi,1)
+                }
+            }
+        }
+        $script:stage = "checking $($measured.Count) of 23 direct reference distances"
+        if ($measured.Count -ne 23) { throw 'Missing direct observation.' }
+        $sum = 0.0
+        $worst = 0.0
+        foreach ($n in ($expectedGap.Keys | Sort-Object)) {
+            $err = [Math]::Abs($measured[$n]-$expectedGap[$n])
+            $sum += $err
+            $worst = [Math]::Max($worst,$err)
+            Write-Host "Paragraph $n distance $($measured[$n]) DIP, reference $($expectedGap[$n]) DIP."
+        }
+        $avg = [Math]::Round($sum/23,2)
+        $worst = [Math]::Round($worst,1)
+        $script:stage = "checking mean absolute error $avg DIP and maximum $worst DIP"
+        if ($sum/23 -gt 8 -or $worst -gt 32) { throw 'Spacing regression.' }
+        Write-Host "PASS  23 reference distances, mean absolute error $avg DIP, maximum $worst DIP."
+    } finally {
+        $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$saved)
+    }
+}
+
 function Assert-ReferenceLayout([string[]] $Labels) {
     $script:stage = 'checking newsletter paragraph order'
     $items = @(Get-PilotElements 'HtmlParagraph')
@@ -367,6 +435,7 @@ function Assert-Newsletter {
             if ($CheckNewsletterRows) {
                 Assert-NewsletterRows
                 Assert-ReferenceLayout $expected
+                if ($MeasureNewsletter) { Measure-NewsletterSpacing }
                 foreach ($label in 'Go to your OneDrive','Get more space','Upgrade now') {
                     Assert-BodyReview $label
                 }
