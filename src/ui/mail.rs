@@ -685,6 +685,7 @@ impl Client {
                     .spacing(8.)
                     .children((
                         Button::new()
+                            .automation_id("DraftReply")
                             .content(reply)
                             .on_click(self.act(cx, Action::Reply(i))),
                         Button::new()
@@ -692,6 +693,7 @@ impl Client {
                             .content(l.pick("Odpovědět všem", "Reply all"))
                             .on_click(self.act(cx, Action::ReplyAll(i))),
                         Button::new()
+                            .automation_id("DraftForward")
                             .content(l.pick("Přeposlat", "Forward"))
                             .on_click(self.act(cx, Action::Forward(i))),
                     ))
@@ -711,6 +713,13 @@ impl Client {
         let input = |field, label: &str, value: &str| {
             TextBox::new()
                 .text(value)
+                .automation_id(match field {
+                    Field::To => "DraftTo",
+                    Field::Cc => "DraftCc",
+                    Field::Bcc => "DraftBcc",
+                    Field::Subject => "DraftSubject",
+                    Field::Body => "DraftBody",
+                })
                 .automation_name(label)
                 .placeholder_text(label)
                 .on_text_changed(cx.callback(move |s: Rc<str>| {
@@ -810,7 +819,12 @@ impl Client {
             .into(),
         );
         if !item.quote.is_empty() {
-            fields.push(text(&item.quote).font_size(13.).into());
+            fields.push(
+                text(&item.quote)
+                    .automation_id("DraftCitation")
+                    .font_size(13.)
+                    .into(),
+            );
         }
         pane(
             bar.into(),
