@@ -5,7 +5,7 @@
   "4": ["Schůzka u mapy", "Místo", "1. Zkontrolovat přístup k nádraží.", "2. Vybrat místo pro společný oběd.", "2. Sbalit mapy.", "1. Vyrazit.", "Připojit se ke schůzce", "Na shledanou ve čtvrtek"],
   "5": ["Cvičná zpráva Kapradina", "START-CHECK", "VISIBLE-INK", "VISIBLE-LAYER", "END-CHECK", "Ověřovací pole", "Popis videa", "Alternativní text rámce", "Konec cvičné zprávy"],
   "6": ["Łódź a přátelé", "東京からこんにちは", "👨‍👩‍👧‍👦", "می‌روم", "po[U+200B]sta@example.test", "doklad[U+202E].pdf", "A[U+E0041][U+E0042][U+E007F]B", "Poslední řádek zápisu"],
-  "7": ["Noční čítárna", "Večerní program", "Tým noční čítárny"],
+  "7": ["Noční čítárna", "Večerní program", "https://knihovna.example/katalog/", "?poradi=autor&jazyk=cs", "Tým noční čítárny"],
   "8": ["Galerie na cestách","Otevřít galerii","Výběr snímků","Vybrat prostor","25 GB pro fotografie","390 Kč / rok","Vybrat Start","39 Kč měsíčně","2 TB pro fotografie","990 Kč / rok","Vybrat Studio","99 Kč měsíčně","Platí pro členy klubu.","Podmínky členství","Klub fotografie · Brno"],
   "9": ["Kontrola oznámení", "https://label.example", "END-NOTICE"],
   "10": ["Oddělení", "Počet", "Čítárna", "7", "END-EDGE"],

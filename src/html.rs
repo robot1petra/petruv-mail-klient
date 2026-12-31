@@ -765,11 +765,8 @@ impl Builder {
                         || scheme.eq_ignore_ascii_case("http")
                         || target.starts_with("mailto:")
                     {
-                        if self.runs.len() == 1 && self.runs[0].text == target {
-                            // The full URL already is the entire label. Show one explicit target.
-                            self.runs.clear();
-                            self.boundary = 0;
-                        }
+                        // Keep the author's visible text. Validation replaces the
+                        // destination with a host, so it cannot stand in for a label.
                         self.pending_links.push(Link {
                             target: target.to_owned(),
                             label,
@@ -1590,6 +1587,22 @@ pub fn images_without_text(blocks: &[Block]) -> bool {
 pub fn plain(blocks: &[Block]) -> String {
     blocks
         .iter()
+        .enumerate()
+        .filter_map(|(i, block)| {
+            // Only the plain projection prints destinations alongside body text.
+            if let Block::Link(link) = block
+                && link.label == link.target
+                && let Some(Block::Paragraph {
+                    sole_link: true,
+                    runs,
+                    ..
+                }) = i.checked_sub(1).and_then(|n| blocks.get(n))
+                && runs.iter().map(|r| r.text.as_str()).collect::<String>() == link.label
+            {
+                return None;
+            }
+            Some(block)
+        })
         .map(|b| match b {
             Block::Paragraph { runs, .. } => runs.iter().map(|r| r.text.as_str()).collect(),
             Block::Table { cells, .. } => cells
@@ -2467,6 +2480,41 @@ mod tests {
         assert!(body.contains("stránce překladatelů.\nhttps://slova.example/vystava"));
         let long = plain(&convert(FIXTURES[6].1, Cs));
         assert_eq!(long.matches("https://knihovna.example/katalog/").count(), 1);
+    }
+    #[test]
+    fn visible_url_survives_validation_without_promoting_a_hidden_destination() {
+        for lang in [Cs, En] {
+            let doc = document(6, lang);
+            let url = doc
+                .iter()
+                .find_map(|block| match block {
+                    Block::Paragraph {
+                        action: Some(review),
+                        runs,
+                        ..
+                    } if review
+                        .address
+                        .starts_with("https://knihovna.example/katalog/") =>
+                    {
+                        assert_eq!(review.label, review.address);
+                        assert!(review.label.ends_with("?poradi=autor&jazyk=cs"));
+                        assert_eq!(
+                            runs.iter().map(|r| r.text.as_str()).collect::<String>(),
+                            review.label
+                        );
+                        Some(review.label.as_str())
+                    }
+                    _ => None,
+                })
+                .expect("visible catalog address in the reader");
+            assert_eq!(plain(&doc).matches(url).count(), 1);
+            let mut sample = convert(
+                r#"<p><a href="https://docs.example/page">https://docs.example/page</a></p><p><a href="https://docs.example/private"></a></p>"#,
+                lang,
+            );
+            assert!(validate(&mut sample));
+            assert_eq!(citation(&sample), "https://docs.example/page");
+        }
     }
     #[test]
     fn invalid_tables_and_depth_have_bounded_fallbacks() {

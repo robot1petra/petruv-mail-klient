@@ -989,7 +989,7 @@ fn link_caption(choice: &crate::html::Review, lang: Language) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if label.is_empty() || label == choice.address {
+    if label.is_empty() {
         return lang.pick("Odkaz bez popisku", "Unlabelled link").to_owned();
     }
     if label.chars().count() > 90 {
