@@ -160,6 +160,7 @@ struct Joins {
 struct Builder {
     marker_only: bool,
     link_label: Option<String>,
+    link_image_label: Option<String>,
     joins: std::rc::Rc<Joins>,
     pending_joins: Vec<(usize, usize)>,
     boundary: usize,
@@ -287,6 +288,7 @@ impl Builder {
             blocks: vec![],
             pending_links: vec![],
             link_label: None,
+            link_image_label: None,
             runs: vec![],
             quote: 0,
             heading: false,
@@ -721,43 +723,53 @@ impl Builder {
             "img" => {
                 let src = el.attr("src").unwrap_or("").trim();
                 let logo = src == "cid:logo";
+                let inline = src.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("cid:"));
+                let remote = src.starts_with("//")
+                    || ["https://", "http://"].iter().any(|prefix| {
+                        src.get(..prefix.len())
+                            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+                    });
                 let label = if logo {
                     l.pick("Vložený obrázek", "Inline image")
-                } else if src.starts_with("cid:") {
+                } else if inline {
                     l.pick("Vložený obrázek není dostupný", "Inline image unavailable")
-                } else if src.starts_with("https://")
-                    || src.starts_with("http://")
-                    || src.starts_with("//")
-                {
+                } else if remote {
                     l.pick("Externí obrázek zablokován", "External image blocked")
                 } else {
                     l.pick("Obrázek nelze bezpečně zobrazit", "Image unavailable")
                 };
+                // Use only the description actually shown in a visible placeholder.
+                // Never derive a label from the image URL or a suppressed child.
+                if self.link_label.is_some()
+                    && self.link_image_label.is_none()
+                    && !alt.trim().is_empty()
+                {
+                    self.link_image_label = Some(alt.trim().to_owned());
+                }
                 self.note(label, &alt, Some(logo));
-                if let Some(raw) = src
-                    .get(..4)
-                    .filter(|s| s.eq_ignore_ascii_case("cid:"))
-                    .and_then(|_| src.get(4..))
-                    && let Some(id) = parse_cid(raw)
+                if inline
+                    && let Some(id) = parse_cid(&src[4..])
                     && let Some(Block::Placeholder { cid, .. }) = self.blocks.last_mut()
                 {
                     *cid = Some(id);
                 }
-                if (src.starts_with("https://")
-                    || src.starts_with("http://")
-                    || src.starts_with("//"))
-                    && let Some(Block::Placeholder { space, .. }) = self.blocks.last_mut()
-                {
+                if remote && let Some(Block::Placeholder { space, .. }) = self.blocks.last_mut() {
                     *space = image_space::hint(el);
                 }
             }
             "a" => {
                 self.finish_joins();
                 let previous = self.link_label.replace(String::new());
+                let previous_image = self.link_image_label.take();
                 self.children(el, s);
                 self.finish_joins();
                 let label = std::mem::replace(&mut self.link_label, previous).unwrap_or_default();
-                let label = visible_text(label.trim());
+                let image_label = std::mem::replace(&mut self.link_image_label, previous_image);
+                let label = if label.trim().is_empty() {
+                    image_label.unwrap_or_default()
+                } else {
+                    visible_text(label.trim())
+                };
                 if let Some(href) = el.attr("href") {
                     let target = href.trim();
                     let scheme = target.split_once("://").map(|(s, _)| s).unwrap_or_default();
@@ -2294,6 +2306,60 @@ mod tests {
             doc.iter().filter(|b| matches!(b, Block::Link(_))).count(),
             1
         );
+    }
+    #[test]
+    fn image_link_reviews_use_visible_descriptions_only_when_text_is_absent() {
+        for lang in [Cs, En] {
+            let doc = document(11, lang);
+            let reviews = |blocks: &[Block]| {
+                blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        Block::Link(link) => Some(
+                            link.reviews
+                                .iter()
+                                .map(|r| (r.label.clone(), r.address.clone())),
+                        ),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                reviews(&doc),
+                [
+                    (
+                        "Plakáty na výstavu".into(),
+                        "https://galerie.example/poster".into()
+                    ),
+                    ("Mapa areálu".into(), "https://galerie.example/map".into()),
+                ]
+            );
+            assert!(images_without_text(&doc));
+            assert!(citation(&doc).is_empty());
+            let mut mixed = convert(
+                r#"<a href="https://a.example/"><img src="CID:x" alt="Logo">Visit</a>
+                <a href="https://b.example/"><img hidden alt="PRIVATE"></a>
+                <a href="https://c.example/"><img src="HTTP://cdn.example/secret"></a>"#,
+                lang,
+            );
+            assert!(validate(&mut mixed));
+            let labels = reviews(&mixed)
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect::<Vec<_>>();
+            assert_eq!(labels, ["Visit", "", ""]);
+            assert!(
+                plain(&mixed)
+                    .contains(lang.pick("Externí obrázek zablokován", "External image blocked"))
+            );
+            assert!(
+                plain(&mixed).contains(
+                    lang.pick("Vložený obrázek není dostupný", "Inline image unavailable")
+                )
+            );
+            assert_eq!(citation(&mixed), "Visit");
+        }
     }
     #[test]
     fn image_only_warning_uses_visible_paragraphs_not_hidden_text_or_alt() {
