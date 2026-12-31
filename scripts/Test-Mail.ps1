@@ -563,8 +563,8 @@ function Assert-BodyReview([string] $Label, [string] $ExpectedAddress = '') {
     [void](Wait-PilotControl 'HtmlParagraph' -Absent 'ReviewAddress')
 }
 
-# The virtual list only creates rows near the viewport. A single-pane
-# reader also replaces the list, so never reuse a row after returning.
+# The virtual list only creates rows near the viewport. Reacquire them
+# after returning because virtualization can recycle a row.
 function Find-ReferenceRow([string] $Title, [hashtable] $Visited) {
     $list = Wait-PilotControl 'Messages'
     $view = $list.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
@@ -688,19 +688,8 @@ function Assert-Newsletter {
             Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
             return
         }
-        if ($NewsletterFitOnly -and !(Get-PilotElements 'PilotMessage0')) {
-            $root = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-            $backName = 'Zp' + [char]0x11b + 't na seznam'
-            $back = $null
-            foreach ($name in $backName,'Back to list') {
-                $filter = [System.Windows.Automation.PropertyCondition]::new(
-                    [System.Windows.Automation.AutomationElement]::NameProperty,$name)
-                $back = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$filter)
-                if ($back) { break }
-            }
-            if (!$back -or $back.Current.ProcessId -ne $app.Id -or $back.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { throw 'Missing return control.' }
-            $back.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            [void](Wait-PilotControl 'Messages' -Absent 'HtmlReady')
+        if ($NewsletterFitOnly -and !(Find-PilotControl ([Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)) 'Messages')) {
+            Return-ToTestList
         }
     }
     throw 'Newsletter incomplete or unavailable.'
@@ -1240,6 +1229,66 @@ function Assert-ReadingStability([string] $Width) {
     Write-Host "PASS  Stable list, search and toolbar across three selections, HTML reused at width $Width."
 }
 
+function Return-ToTestList {
+    $script:stage = 'returning from the single-pane reader'
+    $root = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    $filter = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+    $names = @("Zp$([char]0x11b)t na seznam",'Back to list')
+    $back = @($root.FindAll([Windows.Automation.TreeScope]::Descendants,$filter) | Where-Object {
+        $_.Current.ProcessId -eq $app.Id -and !$_.Current.IsOffscreen -and $_.Current.IsEnabled -and
+        $_.Current.Name -cin $names
+    })
+    if ($back.Count -ne 1) { throw 'Back not found or ambiguous.' }
+    $back[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void](Wait-PilotControl 'Messages' -Absent 'HtmlReady')
+    Start-Sleep -Milliseconds 650
+}
+
+function Assert-NarrowReturn {
+    if ($Live -or !$owned) { throw 'Offline test required.' }
+    $script:stage = 'starting narrow demo'
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Close failed.' }
+    $app.Dispose()
+    $script:app = $null
+    $script:app = Start-CheckedPilot @('--fixture','4','--width','465','--lang',$Lang)
+    [void](Wait-PilotControl 'HtmlReady')
+    Return-ToTestList
+    $value = [Windows.Automation.ValuePattern]::Pattern
+    (Wait-PilotControl 'Search').GetCurrentPattern($value).SetValue('studio')
+    Start-Sleep -Milliseconds 850
+    $list = Wait-PilotControl 'Messages'
+    $identity = $list.GetRuntimeId() -join ','
+    $scroll = $list.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+    $scroll.SetScrollPercent(-1,46)
+    Start-Sleep -Milliseconds 1500
+    $script:stage = 'selecting a visible result deep in the virtual list'
+    $filter = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+    $area = $list.Current.BoundingRectangle
+    $visible = @($list.FindAll([Windows.Automation.TreeScope]::Descendants,$filter) | Where-Object {
+        $_.Current.AutomationId -like 'PilotMessage*' -and !$_.Current.IsOffscreen -and
+        $_.Current.BoundingRectangle.Top -ge $area.Top -and $_.Current.BoundingRectangle.Bottom -le $area.Bottom
+    })
+    if ($visible.Count -lt 2 -or $scroll.Current.VerticalScrollPercent -lt 30) { throw 'Not scrolled.' }
+    $id = $visible[1].Current.AutomationId
+    $before = $visible[1].Current.BoundingRectangle.Top
+    Invoke-PilotButton $id
+    [void](Wait-PilotControl 'HtmlReady' -Absent 'Messages')
+    $script:stage = 'checking inactive list behind reader'
+    if (@(Get-PilotElements $id | Where-Object { $_.Current.IsEnabled }).Count) { throw 'Row still enabled.' }
+    Return-ToTestList
+    $script:stage = 'checking result position and query after Back'
+    $row = Get-PilotElements $id
+    if (!$row -or $row.Current.IsOffscreen -or !$row.Current.IsEnabled -or
+        [Math]::Abs($before-$row.Current.BoundingRectangle.Top) -gt 2 -or
+        ((Get-PilotElements 'Messages').GetRuntimeId() -join ',') -ne $identity -or
+        (Get-PilotElements 'Search').GetCurrentPattern($value).Current.Value -cne 'studio') {
+        throw 'Search, list identity or row position changed.'
+    }
+    Write-Host 'PASS  Back restores filtered list and row within two pixels at width 465.'
+}
+
 function Restart-OfflinePilot {
     if (!$owned -or $Live) { throw 'Not an offline process.' }
     $script:stage = 'closing the offline window normally'
@@ -1474,6 +1523,7 @@ try {
         Write-Host 'PASS  One-time sign-in did not persist.'
         Assert-ReadingStability '780'
         Assert-ReadingStability '1280'
+        Assert-NarrowReturn
         # Only the synthetic --fixture process exposes these in-memory draft actions.
         foreach ($actionId in @('DraftReply','ReplyAll','DraftForward')) {
             $stage = 'closing the previous offline test'

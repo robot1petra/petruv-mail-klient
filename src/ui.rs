@@ -421,6 +421,9 @@ impl Component for Client {
                     .content(self.search(cx))
                     .into(),
             );
+        } else if !self.calendar && layout.nav == 0. {
+            // Keep the following work grid at the same child index.
+            rows.push(Border::new().grid_row(2).into());
         }
         let work: View = if self.calendar {
             if let Some(account) = &self.connection.account {
@@ -429,11 +432,23 @@ impl Component for Client {
                 self.calendar_view(cx)
             }
         } else if layout.nav == 0. {
-            if a.selected.is_some() {
-                self.detail(cx, layout.reader)
-            } else {
-                self.list(cx, layout.list)
+            // Keep the native virtualized list and its scroll anchor alive.
+            // Only the detail is disposable when navigating back.
+            let reading = a.selected.is_some();
+            let mut list = Border::new().content(self.list(cx, layout.list));
+            let mut detail = Border::new().grid_row(1);
+            if reading {
+                list = list.max_height(0.).is_hit_test_visible(false).opacity(0.);
+                detail = detail.content(self.detail(cx, layout.reader));
             }
+            Grid::new()
+                .rows(if reading {
+                    [G::Pixel(0.), G::STAR]
+                } else {
+                    [G::STAR, G::Pixel(0.)]
+                })
+                .children((list, detail))
+                .into()
         } else {
             let panel = Grid::new()
                 .columns([G::Pixel(layout.list), G::Pixel(1.), G::STAR])
