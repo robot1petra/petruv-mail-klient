@@ -709,10 +709,12 @@ impl Client {
                 640.
             };
             let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
+            // Reclaim horizontal space for amounts and short labels in narrow panes.
+            let inset = if available < 440. { 8. } else { 18. };
             let content = document::render(
                 blocks,
                 l,
-                (available - 40.).clamp(100., column_limit),
+                (available - 2. * inset - 4.).clamp(100., column_limit),
                 self.logo,
                 self.compact_images,
                 cx.message(Command::Logo(self.session.epoch, i)),
@@ -729,7 +731,7 @@ impl Client {
                     .automation_id("FormattedDocument")
                     .max_width(if column_limit == 600. { 638. } else { 680. })
                     .corner_radius(8.)
-                    .padding(Thickness::xy(18., 18.))
+                    .padding(Thickness::xy(inset, 18.))
                     .border_thickness(1.)
                     .border_brush(ThemeBrush::CardStroke)
                     .background(ThemeBrush::CardBackground)
