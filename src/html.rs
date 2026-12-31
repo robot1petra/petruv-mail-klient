@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 #[cfg(any(windows, test))]
 pub(crate) mod domains;
+pub(crate) mod image_space;
 #[cfg(any(windows, test))]
 pub(crate) mod safety;
 use crate::language::Language;
@@ -115,6 +116,7 @@ pub enum Block {
     Placeholder {
         label: String,
         image: bool,
+        space: Option<(u16, u16)>,
         logo: bool,
     },
     Rule,
@@ -370,6 +372,7 @@ impl Builder {
         self.push(Block::Placeholder {
             label,
             image: logo.is_some(),
+            space: None,
             logo: logo.unwrap_or(false),
         });
     }
@@ -560,6 +563,13 @@ impl Builder {
                     l.pick("Obrázek nelze bezpečně zobrazit", "Image unavailable")
                 };
                 self.note(label, &alt, Some(logo));
+                if (src.starts_with("https://")
+                    || src.starts_with("http://")
+                    || src.starts_with("//"))
+                    && let Some(Block::Placeholder { space, .. }) = self.blocks.last_mut()
+                {
+                    *space = image_space::hint(el);
+                }
             }
             "a" => {
                 self.finish_joins();
@@ -812,6 +822,7 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
             return false;
         }
         *remaining -= blocks.len();
+        let mut large_images = 0;
         for b in blocks {
             match b {
                 Block::Paragraph { runs, quote, .. } => {
@@ -857,7 +868,24 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                         }
                     }
                 }
-                Block::Placeholder { label, logo, .. } => {
+                Block::Placeholder {
+                    label,
+                    logo,
+                    image,
+                    space,
+                } => {
+                    if let Some(size) = *space {
+                        if !*image
+                            || *logo
+                            || depth != 0
+                            || !image_space::allowed(size)
+                            || large_images >= 5
+                        {
+                            *space = None;
+                        } else {
+                            large_images += 1;
+                        }
+                    }
                     if label.len() > 2048 {
                         return false;
                     }
@@ -1007,10 +1035,12 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                 label,
                 logo: false,
                 image: true,
+                space: None,
             } if label.starts_with(image) => {
                 if let Some(Block::Placeholder {
                     label: last,
                     image: true,
+                    space: None,
                     logo: false,
                 }) = result.last_mut()
                     && last.starts_with(image)
@@ -1026,6 +1056,7 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                         label,
                         logo: false,
                         image: true,
+                        space: None,
                     });
                 }
             }

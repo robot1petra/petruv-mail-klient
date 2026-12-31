@@ -606,6 +606,35 @@ impl Client {
                     }
                 }
             }
+            if blocks.iter().any(|b| {
+                matches!(
+                    b,
+                    crate::html::Block::Placeholder {
+                        space: Some(_),
+                        image: true,
+                        ..
+                    }
+                )
+            }) {
+                let label = if self.compact_images {
+                    l.pick("Zachovat místo pro obrázky", "Reserve image space")
+                } else {
+                    l.pick("Zmenšit místa pro obrázky", "Compact image spaces")
+                };
+                pieces.push(
+                    Button::new()
+                        .automation_id("ImageLayout")
+                        .automation_name(label)
+                        .horizontal_alignment(HorizontalAlignment::Left)
+                        .content(text(label).is_text_selection_enabled(false))
+                        .on_click(cx.message(Command::ImageLayout(
+                            self.session.epoch,
+                            i,
+                            !self.compact_images,
+                        )))
+                        .into(),
+                );
+            }
             let framed = read_only || i == crate::html::PLAN_FIXTURE + 3;
             let available = width - 2. * (width * 0.05).clamp(14., 26.) - 16.;
             let content = document::render(
@@ -617,6 +646,7 @@ impl Client {
                     available
                 },
                 self.logo,
+                self.compact_images,
                 cx.message(Command::Logo(self.session.epoch, i)),
             );
             if framed {

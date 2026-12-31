@@ -6,6 +6,7 @@ pub(super) fn render(
     lang: Language,
     available: f64,
     logo: bool,
+    compact_images: bool,
     reveal: Callback<()>,
 ) -> View {
     let mut result = Vec::new();
@@ -194,7 +195,14 @@ pub(super) fn render(
                 let pair = *rows == 1 && *cols == 2 && cells.iter().all(|c| !c.header);
                 if pair && available < 390. {
                     for cell in cells {
-                        result.push(render(&cell.content, lang, available, logo, reveal.clone()));
+                        result.push(render(
+                            &cell.content,
+                            lang,
+                            available,
+                            logo,
+                            true,
+                            reveal.clone(),
+                        ));
                     }
                     continue;
                 }
@@ -273,6 +281,7 @@ pub(super) fn render(
                                         lang,
                                         available / 2. - 16.,
                                         logo,
+                                        true,
                                         reveal.clone(),
                                     ))
                                     .into(),
@@ -311,6 +320,7 @@ pub(super) fn render(
                                 lang,
                                 table_width * c.across as f64 / *cols as f64 - 16.,
                                 logo,
+                                true,
                                 reveal.clone(),
                             ));
                         if c.header {
@@ -361,6 +371,39 @@ pub(super) fn render(
                         .text(format!("{} · {label}", lang.pick("Zobrazit", "Show"))),
                 )
                 .into(),
+            Block::Placeholder {
+                label,
+                space: Some(size),
+                image: true,
+                ..
+            } if !compact_images && available >= 200. => {
+                // Only numeric geometry crosses from the message into this
+                // native card. Let long alternative text extend it vertically.
+                let height = crate::html::image_space::height(*size, available);
+                Border::new()
+                    .min_height(height)
+                    .border_thickness(1.)
+                    .border_brush(ThemeBrush::CardStroke)
+                    .background(ThemeBrush::CardBackground)
+                    .corner_radius(8.)
+                    .padding(14.)
+                    .content(
+                        StackPanel::new()
+                            .spacing(10.)
+                            .vertical_alignment(VerticalAlignment::Center)
+                            .children((
+                                FontIcon::new()
+                                    .glyph("\u{e8b9}")
+                                    .font_size(28.)
+                                    .horizontal_alignment(HorizontalAlignment::Center),
+                                text(label)
+                                    .automation_id("HtmlNotice")
+                                    .font_size(14.)
+                                    .text_alignment(TextAlignment::Center),
+                            )),
+                    )
+                    .into()
+            }
             Block::Placeholder { label, .. } if is_hidden && after_note => Border::new()
                 .horizontal_alignment(HorizontalAlignment::Left)
                 .border_brush(ThemeBrush::CardStroke)
