@@ -103,7 +103,29 @@ V připojené schránce spouští čtení obrázků až tlačítko nad tělem zp
 
 Převod JPEG a PNG běží ve stejném omezeném procesu jako HTML s limitem 2 s a 128 MiB. Vstup má nejvýše 5 MiB. Povolený rozměr je nejvýše 16 384 na osu a 12 milionů pixelů celkem. Čtečka předává nejvýše deset výskytů identifikátorů před odstraněním duplicit a povolí 64 MiB pro dekódované snímky při čtyřech bajtech na pixel. Nejde o limit celkové paměti okna. Rodič znovu ověří délku, rozměry a počet kanálů, poté z pixelů vytvoří PNG bez původních metadat. Nepodporují se animované PNG.
 
-Sonda --probe-reader kontroluje také izolovaný převod vygenerovaného PNG (kód chyby 33). Test-Mail.ps1 v obou jazycích ověřuje vyžádání, událost otevření obrázku, rozměry a zrušení volby po změně zprávy. Lokální režim nepoužívá Microsoft Graph. Pro integrační kontrolu je potřeba zpráva s jednoznačnou vloženou přílohou. Samostatně měřit síťový provoz podle T05.
+Sonda `--probe-reader` spouští skutečný izolovaný převod vygenerovaného PNG
+144 × 48 a testovacího JPEG 4 × 3. Kontroluje rozměry a počet započítaných
+bajtů. PNG vydávané za JPEG a obrázek s rozpočtem o jeden bajt nižším,
+než vyžaduje, musí výslovně odmítnout dekodér. Selhání spuštění nebo
+vypršení času je chyba testu. Následují tři kontroly převodu HTML.
+Test-Mail.ps1 v obou jazycích ověřuje vyžádání, událost otevření obrázku, rozměry a zrušení volby po změně zprávy. Lokální režim nepoužívá Microsoft Graph. Pro integrační kontrolu je potřeba zpráva s jednoznačnou vloženou přílohou. Samostatně měřit síťový provoz podle T05.
+
+Nula znamená úspěch. Test-Mail.ps1 rozepíše číselnou chybu bez obsahu
+zprávy či systémových cest. Stovky označují vzorek (0 HTML, 1 PNG, 2 JPEG,
+3 nesoulad formátu, 4 nedostatek bajtů). Poslední dvě číslice určují fázi.
+
+| Fáze | Význam |
+|---|---|
+| 10–16 | Příprava procesu, profilu AppContainer, omezení, popisovačů a komunikace |
+| 17–19 | Chyba pracovníka, přenosu nebo kontroly dokumentu |
+| 20–22 | Selhání spuštění, dvousekundový limit nebo nedostupný stav procesu |
+| 23–24 | Odmítnutí dekodérem nebo neočekávaný konec procesu |
+| 25–27 | Chyba rámce, nesouhlas rozměrů či velikosti nebo přijetí neplatného vzorku |
+| 30–32 | Nesplněná kontrola jednoho ze tří vzorů HTML |
+
+Starší sestavení hlásila pro celou kontrolu PNG pouze kód 33. Pro hledání
+nahodilých chyb opakujte sondu postupně a pak ve dvojicích. Zaznamenejte
+i neúspěšné pokusy. Sonda nepoužívá účet ani síť.
 
 ## Odkazy přímo v těle
 

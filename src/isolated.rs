@@ -11,7 +11,7 @@ use std::os::windows::{
 };
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
-    Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
+    Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Security::{
         FreeSid, GetTokenInformation,
         Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName},
@@ -78,9 +78,12 @@ fn sandboxed() -> bool {
     }
 }
 
-pub fn worker() -> bool {
+const DECODE_REJECTED: u8 = 2;
+const REJECTED_STAGE: i32 = 23;
+
+pub fn worker() -> u8 {
     if !sandboxed() {
-        return false;
+        return 1;
     }
     std::panic::set_hook(Box::new(|_| {}));
     // Windows GUI applications may not have Rust console streams. Use only the inherited pipes.
@@ -93,7 +96,7 @@ pub fn worker() -> bool {
                 .iter()
                 .any(|h| h.is_null() || *h == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE)
         {
-            return false;
+            return 1;
         }
         (File::from_raw_handle(r), File::from_raw_handle(w))
     };
@@ -104,21 +107,23 @@ pub fn worker() -> bool {
         .is_err()
         || data.len() > LIMIT + 5
     {
-        return false;
+        return 1;
     }
     let Some((&lang, bytes)) = data.split_first() else {
-        return false;
+        return 1;
     };
     if matches!(lang, crate::inline::PNG | crate::inline::JPEG) && bytes.len() >= 4 {
         let remaining = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-        return crate::inline::decode(lang, &bytes[4..], remaining)
-            .is_some_and(|frame| writer.write_all(&frame).is_ok());
+        let Some(frame) = crate::inline::decode(lang, &bytes[4..], remaining) else {
+            return DECODE_REJECTED;
+        };
+        return u8::from(writer.write_all(&frame).is_err());
     }
     if lang > 1 || bytes.len() > LIMIT {
-        return false;
+        return 1;
     }
     let Ok(input) = std::str::from_utf8(bytes) else {
-        return false;
+        return 1;
     };
     let blocks = html::convert(
         input,
@@ -129,24 +134,37 @@ pub fn worker() -> bool {
         },
     );
     let Ok(output) = serde_json::to_vec(&blocks) else {
-        return false;
+        return 1;
     };
-    output.len() <= LIMIT && writer.write_all(&output).is_ok()
+    u8::from(output.len() > LIMIT || writer.write_all(&output).is_err())
 }
 
 pub fn read(input: String, lang: Language) -> Option<Vec<Block>> {
     project(input, lang, &mut 0)
 }
 pub fn probe() -> i32 {
+    use crate::inline::{JPEG, PNG, TOTAL, jpeg_sample, sample};
     let mut stage = 10;
-    if picture(
-        crate::inline::PNG,
-        crate::inline::sample(),
-        crate::inline::TOTAL,
-    )
-    .is_none()
-    {
-        return 33;
+    for (base, kind, input, w, h) in [
+        (100, PNG, sample(), 144, 48),
+        (200, JPEG, jpeg_sample(), 4, 3),
+    ] {
+        let Some(frame) = checked_picture(kind, input, TOTAL, &mut stage) else {
+            return base + stage;
+        };
+        if (frame.width, frame.height) != (w, h) || frame.cost != (w * h * 4) as usize {
+            return base + 26;
+        }
+    }
+    // A timeout, failed launch, or parent-side rejection does not establish
+    // that the isolated decoder itself enforced its type or byte budget.
+    for (base, kind, budget) in [(300, JPEG, TOTAL), (400, PNG, 144 * 48 * 4 - 1)] {
+        if checked_picture(kind, sample(), budget, &mut stage).is_some() {
+            return base + 27;
+        }
+        if stage != REJECTED_STAGE {
+            return base + stage;
+        }
     }
     for (index, input) in html::safety::SAMPLES.iter().enumerate() {
         let Some(blocks) = project((*input).to_owned(), Language::En, &mut stage) else {
@@ -169,14 +187,25 @@ pub(crate) fn picture(
     bytes: Vec<u8>,
     remaining: usize,
 ) -> Option<crate::inline::Picture> {
+    checked_picture(kind, bytes, remaining, &mut 0)
+}
+fn checked_picture(
+    kind: u8,
+    bytes: Vec<u8>,
+    remaining: usize,
+    stage: &mut i32,
+) -> Option<crate::inline::Picture> {
+    *stage = 10;
     if !matches!(kind, crate::inline::PNG | crate::inline::JPEG) || remaining > crate::inline::TOTAL
     {
         return None;
     }
-    let raw = exchange(bytes, kind, remaining, &mut 0)?;
+    let raw = exchange(bytes, kind, remaining, stage)?;
+    *stage = 25;
     crate::inline::checked(&raw, remaining)
 }
 fn exchange(input: Vec<u8>, kind: u8, remaining: usize, stage: &mut i32) -> Option<Vec<u8>> {
+    *stage = 10;
     let output_limit = if kind < 2 {
         LIMIT
     } else {
@@ -269,7 +298,6 @@ fn exchange(input: Vec<u8>, kind: u8, remaining: usize, stage: &mut i32) -> Opti
             status = DeriveAppContainerSidFromAppContainerName(name, &mut sid);
         }
         if status < 0 || sid.is_null() {
-            *stage = status.min(-1);
             return None;
         }
         let sid = Sid(sid);
@@ -338,7 +366,7 @@ fn exchange(input: Vec<u8>, kind: u8, remaining: usize, stage: &mut i32) -> Opti
             &mut info,
         ) == 0
         {
-            *stage = 1000 + std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            *stage = 20;
             return None;
         }
         drop(OwnedHandle::from_raw_handle(info.hThread));
@@ -362,18 +390,39 @@ fn exchange(input: Vec<u8>, kind: u8, remaining: usize, stage: &mut i32) -> Opti
             (data.len() <= output_limit).then_some(data)
         })
         .ok()?;
-    let mut code = 1;
-    // SAFETY: the process handle is owned until this function returns.
-    let ok = unsafe {
-        WaitForSingleObject(process.as_raw_handle(), 2000) == WAIT_OBJECT_0
-            && GetExitCodeProcess(process.as_raw_handle(), &mut code) != 0
-            && code == 0
-    };
+    // SAFETY: the process handle remains owned through the exit-code query.
+    let wait = unsafe { WaitForSingleObject(process.as_raw_handle(), 2000) };
+    let mut code = 0;
+    // SAFETY: code points to a writable DWORD and process is still open.
+    let known = wait == WAIT_OBJECT_0
+        && unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } != 0;
     drop(job);
-    if !ok {
-        *stage = if code == 1 { 17 } else { code as i32 };
+    if let Some(failure) = failure_stage(wait, known.then_some(code)) {
+        *stage = failure;
         return None;
     }
     *stage = 18;
     io.join().ok()?
+}
+
+fn failure_stage(wait: u32, code: Option<u32>) -> Option<i32> {
+    match (wait, code) {
+        (WAIT_TIMEOUT, _) => Some(21),
+        (WAIT_OBJECT_0, Some(0)) => None,
+        (WAIT_OBJECT_0, Some(1)) => Some(17),
+        (WAIT_OBJECT_0, Some(value)) if value == u32::from(DECODE_REJECTED) => Some(REJECTED_STAGE),
+        (WAIT_OBJECT_0, Some(_)) => Some(24),
+        _ => Some(22),
+    }
+}
+
+#[test]
+fn only_explicit_decoder_rejection_passes_negative_probe() {
+    assert_eq!(failure_stage(WAIT_OBJECT_0, Some(0)), None);
+    assert_eq!(failure_stage(WAIT_OBJECT_0, Some(2)), Some(REJECTED_STAGE));
+    assert_eq!(failure_stage(WAIT_OBJECT_0, Some(1)), Some(17));
+    assert_eq!(failure_stage(WAIT_OBJECT_0, Some(u32::MAX)), Some(24));
+    assert_eq!(failure_stage(WAIT_OBJECT_0, None), Some(22));
+    assert_eq!(failure_stage(WAIT_TIMEOUT, Some(2)), Some(21));
+    assert_eq!(failure_stage(u32::MAX, Some(0)), Some(22));
 }
