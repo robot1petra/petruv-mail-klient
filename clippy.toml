@@ -1,0 +1,9 @@
+# open 5.3.2 on Windows. The ShellExecuteExW feature applies to the detached API.
+disallowed-methods = [
+    { path = "open::that", reason = "Use open::that_detached with shellexecute-on-windows for reviewed URLs." },
+    { path = "open::that_in_background", reason = "Use open::that_detached with shellexecute-on-windows for reviewed URLs." },
+    { path = "open::with", reason = "Do not pass reviewed URLs to a command shell." },
+    { path = "open::with_in_background", reason = "Do not pass reviewed URLs to a command shell." },
+    { path = "open::commands", reason = "Do not build shell commands from reviewed URLs." },
+    { path = "open::with_command", reason = "Do not build shell commands from reviewed URLs." },
+]
