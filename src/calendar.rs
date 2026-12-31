@@ -117,7 +117,7 @@ pub(crate) mod layout {
 }
 
 #[cfg(windows)]
-pub use ui::view;
+pub use ui::{detail, view};
 
 #[cfg(windows)]
 mod ui {
@@ -160,13 +160,9 @@ mod ui {
         lang: Language,
         week: bool,
         width: f32,
-        selected: Option<&str>,
         select: SelectEvent<'_>,
         choose: ChooseDay<'_>,
     ) -> View {
-        if let Some(event) = events.iter().find(|e| Some(e.id.as_str()) == selected) {
-            return detail(event, lang, select(None));
-        }
         let first = Local::now().date_naive();
         let days: Vec<_> = (0..7)
             .map(|offset| {
@@ -288,7 +284,7 @@ mod ui {
         format!("{}, {}", title(event, lang), description(event, lang))
     }
 
-    fn detail(event: &Event, lang: Language, back: Callback<()>) -> View {
+    pub fn detail(event: &Event, lang: Language, back: Callback<()>, notes: View) -> View {
         let text = description(event, lang);
         let name = title(event, lang);
         let body = StackPanel::new().margin(16.).spacing(10.).children((
@@ -305,6 +301,7 @@ mod ui {
                 .text(&text)
                 .text_wrapping(TextWrapping::Wrap)
                 .is_text_selection_enabled(true),
+            notes,
         ));
         ScrollViewer::new().content(body).into()
     }

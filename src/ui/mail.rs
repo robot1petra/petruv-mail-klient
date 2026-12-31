@@ -531,102 +531,7 @@ impl Client {
             && (!read_only
                 || (self.connection.body_task.is_none() && self.connection.error.is_none()))
         {
-            if crate::html::images_without_text(blocks) {
-                pieces.push(Border::new().background(ThemeBrush::CardBackground).padding(12.).corner_radius(6.)
-                    .content(text(l.pick("Zpráva obsahuje obrázky bez běžného textu. Část sdělení může chybět.","This message contains images without body text. Some information may be missing.")).automation_id("ImageOnlyWarning")).into());
-            }
-            for block in blocks.iter() {
-                if let crate::html::Block::Inspection {
-                    entries,
-                    incomplete,
-                } = block
-                {
-                    if *incomplete {
-                        pieces.push(incomplete_warning(l));
-                    }
-                    let mut reasons = Vec::new();
-                    for entry in entries.iter().filter(|e| !e.preview) {
-                        if !reasons.contains(&entry.reason.as_str()) {
-                            reasons.push(entry.reason.as_str());
-                        }
-                    }
-                    if !reasons.is_empty() {
-                        let summary = if reasons.len() <= 2 {
-                            reasons.join(" · ")
-                        } else {
-                            format!(
-                                "{} · {} (+{})",
-                                reasons[0],
-                                reasons[reasons.len() - 1],
-                                reasons.len() - 2
-                            )
-                        };
-                        pieces.push(warning(format!(
-                            "{} · {summary}",
-                            l.pick("Skrytý obsah", "Hidden content")
-                        )));
-                    }
-                    if !entries.is_empty() {
-                        if entries.iter().all(|e| e.preview) {
-                            pieces.push(
-                                text(l.pick(
-                                    "Zpráva může obsahovat skrytý náhled.",
-                                    "This message may include hidden preview text.",
-                                ))
-                                .automation_id("InspectionPreview")
-                                .font_size(14.)
-                                .into(),
-                            );
-                        }
-                        let label = format!(
-                            "{} ({})",
-                            l.pick("Zobrazit skrytý obsah", "Show hidden content"),
-                            entries.len()
-                        );
-                        let details = entries
-                            .iter()
-                            .map(|e| {
-                                let kind = if e.preview {
-                                    l.pick("Informace · možný náhled", "Info · possible preview")
-                                } else {
-                                    l.pick("Upozornění", "Warning")
-                                };
-                                let description = format!(
-                                    "{kind} · {} {} · {}",
-                                    l.pick("Prvek", "Element"),
-                                    e.position,
-                                    e.reason,
-                                );
-                                // Keep trusted metadata outside the selectable value.
-                                // TextBox supports keyboard navigation and plain copy.
-                                TextBox::new()
-                                    .automation_id("InspectionFinding")
-                                    .automation_name(&description)
-                                    .header(
-                                        text(&description)
-                                            .font_size(14.)
-                                            .is_text_selection_enabled(false),
-                                    )
-                                    .text(&e.text)
-                                    .is_read_only(true)
-                                    .accepts_return(true)
-                                    .text_wrapping(TextWrapping::Wrap)
-                                    .max_height(240.)
-                                    .into()
-                            })
-                            .collect::<Vec<View>>();
-                        pieces.push(
-                            Expander::new()
-                                .automation_id("InspectionPanel")
-                                .automation_name(&label)
-                                .header(text(&label).is_text_selection_enabled(false))
-                                .horizontal_content_alignment(HorizontalAlignment::Stretch)
-                                .content(StackPanel::new().spacing(12.).children(details))
-                                .into(),
-                        );
-                    }
-                }
-            }
+            reader_notices(blocks, l, &mut pieces);
             if blocks.iter().any(|b| {
                 matches!(
                     b,
@@ -714,13 +619,13 @@ impl Client {
                 self.logo,
                 self.compact_images,
                 cx.message(Command::Logo(self.session.epoch, i)),
-                &document::Images {
+                Some(&document::Images {
                     state: pictures,
                     cx,
                     epoch: self.session.epoch,
                     request: self.connection.body_request,
                     index: i,
-                },
+                }),
             );
             if framed {
                 pieces.push(
@@ -1072,4 +977,185 @@ fn warning(value: String) -> View {
         .corner_radius(6.)
         .content(text(value))
         .into()
+}
+
+fn reader_notices(blocks: &[crate::html::Block], l: Language, pieces: &mut Vec<View>) {
+    if crate::html::images_without_text(blocks) {
+        pieces.push(Border::new().background(ThemeBrush::CardBackground).padding(12.).corner_radius(6.)
+                    .content(text(l.pick("Zpráva obsahuje obrázky bez běžného textu. Část sdělení může chybět.","This message contains images without body text. Some information may be missing.")).automation_id("ImageOnlyWarning")).into());
+    }
+    for block in blocks.iter() {
+        if let crate::html::Block::Inspection {
+            entries,
+            incomplete,
+        } = block
+        {
+            if *incomplete {
+                pieces.push(incomplete_warning(l));
+            }
+            let mut reasons = Vec::new();
+            for entry in entries.iter().filter(|e| !e.preview) {
+                if !reasons.contains(&entry.reason.as_str()) {
+                    reasons.push(entry.reason.as_str());
+                }
+            }
+            if !reasons.is_empty() {
+                let summary = if reasons.len() <= 2 {
+                    reasons.join(" · ")
+                } else {
+                    format!(
+                        "{} · {} (+{})",
+                        reasons[0],
+                        reasons[reasons.len() - 1],
+                        reasons.len() - 2
+                    )
+                };
+                pieces.push(warning(format!(
+                    "{} · {summary}",
+                    l.pick("Skrytý obsah", "Hidden content")
+                )));
+            }
+            if !entries.is_empty() {
+                if entries.iter().all(|e| e.preview) {
+                    pieces.push(
+                        text(l.pick(
+                            "Zpráva může obsahovat skrytý náhled.",
+                            "This message may include hidden preview text.",
+                        ))
+                        .automation_id("InspectionPreview")
+                        .font_size(14.)
+                        .into(),
+                    );
+                }
+                let label = format!(
+                    "{} ({})",
+                    l.pick("Zobrazit skrytý obsah", "Show hidden content"),
+                    entries.len()
+                );
+                let details = entries
+                    .iter()
+                    .map(|e| {
+                        let kind = if e.preview {
+                            l.pick("Informace · možný náhled", "Info · possible preview")
+                        } else {
+                            l.pick("Upozornění", "Warning")
+                        };
+                        let description = format!(
+                            "{kind} · {} {} · {}",
+                            l.pick("Prvek", "Element"),
+                            e.position,
+                            e.reason,
+                        );
+                        // Keep trusted metadata outside the selectable value.
+                        // TextBox supports keyboard navigation and plain copy.
+                        TextBox::new()
+                            .automation_id("InspectionFinding")
+                            .automation_name(&description)
+                            .header(
+                                text(&description)
+                                    .font_size(14.)
+                                    .is_text_selection_enabled(false),
+                            )
+                            .text(&e.text)
+                            .is_read_only(true)
+                            .accepts_return(true)
+                            .text_wrapping(TextWrapping::Wrap)
+                            .max_height(240.)
+                            .into()
+                    })
+                    .collect::<Vec<View>>();
+                pieces.push(
+                    Expander::new()
+                        .automation_id("InspectionPanel")
+                        .automation_name(&label)
+                        .header(text(&label).is_text_selection_enabled(false))
+                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                        .content(StackPanel::new().spacing(12.).children(details))
+                        .into(),
+                );
+            }
+        }
+    }
+}
+
+impl Client {
+    pub(super) fn event_description(&self, cx: &Ctx) -> View {
+        use crate::graph::{EventNotes, Reading};
+        let l = self.lang;
+        let mut pieces: Vec<View> = Vec::new();
+        if self.connection.account.is_none() {
+            return Border::new().into();
+        }
+        let status = match self.connection.event_notes.as_ref() {
+            None => {
+                return text(l.pick("Načítám popis…", "Loading description…"))
+                    .automation_id("EventNotesLoading")
+                    .into();
+            }
+            Some(Err(e)) => {
+                return text(format!(
+                    "{} · {}",
+                    l.pick("Popis není dostupný", "Description unavailable"),
+                    connected::explain(crate::connection::Failure::Read(*e), l)
+                ))
+                .automation_id("EventNotesError")
+                .into();
+            }
+            Some(Ok(EventNotes::Cancelled)) => {
+                return text(l.pick("Událost byla zrušena.", "This event was cancelled."))
+                    .automation_id("EventCancelled")
+                    .into();
+            }
+            Some(Ok(EventNotes::Empty)) => {
+                return text(l.pick("Bez popisu", "No description"))
+                    .automation_id("EventNotesEmpty")
+                    .into();
+            }
+            Some(Ok(EventNotes::Body(value))) => value,
+        };
+        pieces.push(
+            title(l.pick("Popis události", "Event description"))
+                .automation_id("EventNotesReady")
+                .into(),
+        );
+        match status {
+            Reading::UnverifiedText(value) => {
+                pieces.push(incomplete_warning(l));
+                pieces.push(text(value).automation_id("EventPlainText").into());
+            }
+            Reading::Document(blocks) => {
+                reader_notices(blocks, l, &mut pieces);
+                let width = (self.width - 90.).clamp(100., 600.);
+                pieces.push(
+                    Border::new()
+                        .max_width(638.)
+                        .padding(18.)
+                        .background(ThemeBrush::CardBackground)
+                        .corner_radius(8.)
+                        .content(document::render(
+                            blocks,
+                            l,
+                            width,
+                            false,
+                            true,
+                            cx.message(Command::Ignore),
+                            None,
+                        ))
+                        .into(),
+                );
+                for target in crate::html::domains::collect(blocks) {
+                    pieces.push(
+                        text(format!(
+                            "{} · {}",
+                            l.pick("Neaktivní odkaz", "Inactive link"),
+                            target.ascii
+                        ))
+                        .automation_id("EventLinkHost")
+                        .into(),
+                    );
+                }
+            }
+        }
+        StackPanel::new().spacing(10.).children(pieces).into()
+    }
 }

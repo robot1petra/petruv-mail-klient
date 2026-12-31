@@ -231,6 +231,23 @@ impl Account {
     }
 
     #[cfg(windows)]
+    pub(crate) fn event_notes(
+        &self,
+        id: &str,
+        lang: crate::language::Language,
+    ) -> Result<graph::EventNotes, GraphError> {
+        if !self.data.events.iter().any(|e| e.id == id) {
+            return Err(GraphError::InvalidData);
+        }
+        match &self.source {
+            Source::Graph(token) => graph::event_notes(token,id,lang),
+            Source::Local => crate::isolated::read(
+                "<h2>Program</h2><p>AGENDA-START <b>10:15</b></p><p style='color:white;background-color:white'>PRIVATE-EVENT</p><p><a href='https://example.org/details'>Agenda</a></p><img src='https://example.org/banner.png' alt='Banner'><p>AGENDA-END</p>".into(),lang)
+                .map(graph::Reading::Document).map(graph::EventNotes::Body).ok_or(GraphError::InvalidData),
+        }
+    }
+
+    #[cfg(windows)]
     pub(crate) fn reading(
         &self,
         index: usize,

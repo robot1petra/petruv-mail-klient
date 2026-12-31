@@ -269,7 +269,7 @@ impl Component for Client {
                     self.session.dispatch(self.session.epoch, Action::Close);
                     self.connection.error = None;
                 }
-                self.selected_event = None;
+                self.select_event(None, cx);
                 self.calendar = value;
                 if !value {
                     self.spiral = false;
@@ -279,7 +279,7 @@ impl Component for Client {
             Command::Day(day) => {
                 self.spiral = true;
                 self.day = day.min(6);
-                self.selected_event = None;
+                self.select_event(None, cx);
                 self.schedule_clock(cx);
             }
             Command::Clock => {
@@ -291,13 +291,13 @@ impl Component for Client {
                 self.spiral = false;
                 self.clock = None;
                 self.week = value;
-                self.selected_event = None;
+                self.select_event(None, cx);
             }
-            Command::SelectEvent(id) => self.selected_event = id,
+            Command::SelectEvent(id) => self.select_event(id, cx),
             Command::Account(i) => {
                 self.connection.pictures = Default::default();
                 self.logo = false;
-                self.selected_event = None;
+                self.select_event(None, cx);
                 self.session.switch(i);
             }
             Command::Fold => self.folded = !self.folded,

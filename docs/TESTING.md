@@ -164,3 +164,11 @@ Tento režim vždy posouvá čtečku až na konec a kontroluje texty i geometrii
 Test-Mail.ps1 v místním režimu otevře ukázkovou schránku s 10 000 zprávami v okně širokém 465 DIP. Po návratu ze vzoru 4 vyhledá „studio“, posune seznam na 46 % a otevře druhý celý viditelný řádek. Při čtení nesmí být seznam viditelný ani otevřený řádek aktivní. Po návratu musí zůstat hledaný výraz, identita seznamu a poloha řádku s tolerancí dvou fyzických pixelů. Ovládací prvek Zpět se vybírá podle názvu i typu, protože stejný název má nápověda.
 
 Zkouška neověřuje přesun po změně velikosti okna ani obnovu dat ze serveru. Pro ruční ověření vyzkoušejte klávesu Tab v detailu a ověřte, že se zaměření nepřesune do skrytého seznamu.
+
+## Bezpečný popis události
+
+Seznam kalendáře neobsahuje těla událostí. Po otevření konkrétního termínu klient načte jeho popis přes Microsoft Graph se stávajícím oprávněním Calendars.Read. Ověří identifikátor v odpovědi a stav zrušení. Po návratu do kalendáře zahodí popis a opožděná odpověď nesmí změnit jiný detail. Při chybě převodu HTML požádá o text a označí neúplnou kontrolu. U chybějících dat hlásí nedostupnost, prázdný popis odlišuje od chyby.
+
+V režimu --self-test otevře Test-Mail.ps1 místní ukázku z agendy a ze spirály. V obou případech musí čtečka zobrazit začátek a konec programu, samostatný cíl neaktivního odkazu a popisek blokovaného obrázku. Bílý text na bílém podkladu má být pouze v rozbalitelném přehledu. Po návratu do agendy nesmí zůstat panel ani jeho nálezy. Akce pro otevírání odkazů a obrázků z pošty se v popisu nepoužívají.
+
+V živém režimu s -DeliveryTag se kontroluje výsledek načtení existující události bez výpisu těla. Původní zkušební událost nemá popis. Ověření jejího načtení proto samo nedokládá vykreslení neprázdného popisu ze serveru.
