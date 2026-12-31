@@ -140,7 +140,12 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
             ) {
                 let value = if matches!(
                     k.as_str(),
-                    "clip" | "clip-path" | "color" | "background-color" | "background"
+                    "clip"
+                        | "clip-path"
+                        | "color"
+                        | "background-color"
+                        | "background"
+                        | "font-size"
                 ) {
                     value.trim().to_ascii_lowercase()
                 } else {
@@ -335,30 +340,38 @@ fn empty_rect(value: &str) -> Option<bool> {
 fn transparent(fg: &str) -> bool {
     matches!(colour(fg), Some((_, 0.)))
 }
+fn zero(s: &str) -> bool {
+    let v = ["px", "%", "rem", "em", "pt"]
+        .into_iter()
+        .find_map(|unit| s.strip_suffix(unit))
+        .unwrap_or(s);
+    v.parse::<f32>() == Ok(0.)
+}
+fn tiny_font(font: &str, inherited: bool, incomplete: &mut bool) -> bool {
+    if zero(font) {
+        return true;
+    }
+    for (unit, limit) in [("px", 1.0), ("pt", 0.75)] {
+        if let Some(size) = font.strip_suffix(unit).and_then(|v| v.parse::<f32>().ok())
+            && size.is_finite()
+            && size >= 0.0
+        {
+            return size <= limit;
+        }
+    }
+    if inherited && !matches!(font, "" | "inherit" | "unset") {
+        // A relative or unresolved value cannot prove a readable override.
+        *incomplete = true;
+    }
+    inherited
+}
 fn subtree_reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
     let v = |k: &str| p.get(k).map(String::as_str).unwrap_or_default();
-    let zero = |s: &str| {
-        let v = ["px", "%", "rem", "em", "pt"]
-            .into_iter()
-            .find_map(|unit| s.strip_suffix(unit))
-            .unwrap_or(s);
-        v.parse::<f32>() == Ok(0.)
-    };
     let far = |s: &str| {
         s.trim_end_matches("px")
             .parse::<f32>()
             .is_ok_and(|x| x <= -500.)
     };
-    let font = v("font-size");
-    let small = font
-        .strip_suffix("px")
-        .and_then(|s| s.parse::<f32>().ok())
-        .is_some_and(|x| x <= 1.)
-        || font
-            .strip_suffix("pt")
-            .and_then(|v| v.parse::<f32>().ok())
-            .is_some_and(|x| (0.0..=0.75).contains(&x))
-        || zero(font);
     Some(if el.attr("hidden").is_some() {
         lang.pick("Prvek má nastavené skrytí", "Element marked as hidden")
     } else if v("display") == "none" {
@@ -372,8 +385,6 @@ fn subtree_reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static
         lang.pick("Skryto pro Outlook", "Hidden in Outlook")
     } else if zero(v("opacity")) {
         lang.pick("Nulová neprůhlednost", "Zero opacity")
-    } else if small {
-        lang.pick("Písmo do 1 px", "Font size up to 1 px")
     } else if (v("overflow") == "hidden"
         && ["width", "height", "max-width", "max-height"]
             .iter()
@@ -504,6 +515,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
     }
     let mut visible_body = false;
     let mut hidden_ink = HashMap::new();
+    let mut tiny = HashSet::new();
     let mut colours = HashMap::<usize, (String, String)>::new();
     for (pos, el) in html.root_element().descendent_elements().enumerate() {
         if pos > 40000 {
@@ -581,11 +593,26 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             report.incomplete = true;
             ink = Some(why);
         }
+        let small = tiny_font(
+            props.get("font-size").map_or("", String::as_str),
+            parent.is_some_and(|id| tiny.contains(&id)),
+            &mut report.incomplete,
+        );
+        let hidden_text = if small {
+            Some(lang.pick("Písmo do 1 px", "Font size up to 1 px"))
+        } else {
+            ink
+        };
         if subtree.is_none()
-            && let Some(why) = ink
+            && let Some(why) = hidden_text
             && text_container(el)
         {
-            hidden_ink.insert(key(el), why);
+            if small {
+                tiny.insert(key(el));
+            }
+            if let Some(reason) = ink {
+                hidden_ink.insert(key(el), reason);
+            }
             // Suppress only the direct text. Each descendant inherits these
             // colours before applying its own cascade. Skip the Unicode join
             // path for hidden nodes, as a finding already contains marked text.
@@ -604,7 +631,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             );
             continue;
         }
-        if let Some(why) = subtree.or(ink) {
+        if let Some(why) = subtree.or(hidden_text) {
             report.suppressed.insert(key(el));
             let text = el.text().collect::<String>();
             if !text.trim().is_empty() {
@@ -910,6 +937,64 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn newsletter_spacer_keeps_explicitly_sized_text_only() {
+        let input = r#"<style>.copy{font-size:12pt}</style>
+            <p>First</p><div style="font-size:0">PRIVATE-A
+            <a href="https://hidden.example/">PRIVATE-LINK</a>
+            <span><strong class="copy">Readable</strong></span>
+            <b style="font-size:1px">PRIVATE-B</b></div><p>Last</p>"#;
+        for lang in [Language::En, Language::Cs] {
+            let blocks = crate::html::convert(input, lang);
+            assert_eq!(
+                crate::html::citation(&blocks)
+                    .split_whitespace()
+                    .collect::<Vec<_>>(),
+                ["First", "Readable", "Last"]
+            );
+            assert!(!crate::html::plain(&blocks).contains("PRIVATE"));
+            assert!(
+                !blocks
+                    .iter()
+                    .any(|b| matches!(b, crate::html::Block::Link(_)))
+            );
+            let report = inspect(&Html::parse_document(input), lang);
+            assert!(!report.incomplete);
+            assert_eq!(
+                report
+                    .entries
+                    .iter()
+                    .map(|f| f.text.trim())
+                    .collect::<Vec<_>>(),
+                ["PRIVATE-A", "PRIVATE-LINK", "PRIVATE-B"]
+            );
+        }
+    }
+
+    #[test]
+    fn readable_size_cannot_cancel_other_hiding_rules() {
+        for style in [
+            "display:none",
+            "opacity:0",
+            "color:white;background:white",
+            "visibility:hidden",
+        ] {
+            let input = format!(
+                "<p>First</p><div style='font-size:0;{style}'><span style='font-size:16px'>PRIVATE</span></div><p>Last</p>"
+            );
+            let blocks = crate::html::convert(&input, Language::En);
+            assert_eq!(crate::html::citation(&blocks), "First\nLast");
+            assert!(!crate::html::plain(&blocks).contains("PRIVATE"));
+        }
+        for size in ["2em", "1 6px", "16 px", "var(--size)"] {
+            let input =
+                format!("<div style='font-size:0'><b style='font-size:{size}'>PRIVATE</b></div>");
+            let report = inspect(&Html::parse_document(&input), Language::En);
+            assert!(report.incomplete);
+            assert_eq!(report.entries[0].text, "PRIVATE");
+        }
+    }
+
     #[test]
     fn child_colour_cannot_restore_an_entirely_hidden_subtree() {
         for style in [
