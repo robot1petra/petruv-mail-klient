@@ -22,10 +22,15 @@ Registrace je navržená pro osobní a organizační účty. Tento první test v
 
 | Delegované oprávnění | Co může aplikace číst |
 | --- | --- |
-| `offline_access` | Obnova relace při dalším spuštění, pouze při volbě zapamatovat. |
+| `offline_access` | Obnova relace při dalším spuštění i během čtení, pouze při volbě zapamatovat. |
 | `User.Read` | Profil přihlášeného uživatele |
 | `Mail.Read` | Poštu v jeho schránce včetně obsahu zpráv a příloh |
 | `Calendars.Read` | Události v jeho kalendářích |
+
+Pokud Microsoft Graph při čtení vrátí HTTP 401, klient se u zapamatovaného účtu jednou pokusí obnovit přístup bez prohlížeče. Před zopakováním čtení ověří adresu a ID účtu. Souběžná čtení sdílejí úspěšnou obnovu. Záznam ve Správci pověření před uložením znovu porovná s původním záznamem. Odpojení v téže aplikaci tak pozdější odpověď nezruší.
+
+Při HTTP 403, jednorázovém přihlášení nebo v režimu testu odeslání se tato obnova nespustí. Zápisy se neopakují. Při zamítnutí obnovy Microsoftem může být nutné nové přihlášení.
+
 
 **Pracovní účty.** Výchozí zásady Microsoft Entra mohou pro čtení pošty a kalendáře vyžadovat souhlas správce. Pokud se zobrazí žádost o schválení, postupujte podle pravidel příslušné organizace. Správce zkontroluje ID, vydavatele a přesný seznam oprávnění. Volba **Grant admin consent** uděluje souhlas pro celý tenant. Pro omezený pilot je vhodné omezit přístup k podnikové aplikaci na přiřazené testovací uživatele. Zachovejte pravidla Conditional Access.
 

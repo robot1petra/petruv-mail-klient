@@ -24,6 +24,7 @@ pub use crate::model::{Event, Message, Snapshot};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GraphError {
     WrongAccount,
+    Unauthorized,
     Access,
     Network,
     Throttled,
@@ -56,6 +57,21 @@ pub(crate) struct FolderData {
     pub snapshot: Snapshot,
     pub issue: Option<GraphError>,
     pub next: Option<Url>,
+}
+#[cfg(windows)]
+pub(crate) fn verify_renewed(token: &str, address: &str, id: &str) -> Result<(), GraphError> {
+    let profile: Profile = get(
+        &client()?,
+        token,
+        endpoint(&[], "id,mail,userPrincipalName")?,
+        None,
+        64 * 1024,
+    )?;
+    profile.verify(address)?;
+    if profile.id != id {
+        return Err(GraphError::WrongAccount);
+    }
+    Ok(())
 }
 pub(crate) fn fetch_folder(
     token: &str,
@@ -94,7 +110,7 @@ pub(crate) fn fetch_folder(
         get(&client, token, url, Some(UTC_EVENTS), 4 * MIB)
     }) {
         Ok(events) => (events, None),
-        Err(GraphError::Access) => return Err(GraphError::Access),
+        Err(e @ (GraphError::Access | GraphError::Unauthorized)) => return Err(e),
         Err(error) => (Vec::new(), Some(error)),
     };
     let snapshot = Snapshot {
@@ -465,7 +481,8 @@ fn get<T: DeserializeOwned>(
 fn check_status(status: StatusCode) -> Result<(), GraphError> {
     match status {
         StatusCode::OK => Ok(()),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(GraphError::Access),
+        StatusCode::UNAUTHORIZED => Err(GraphError::Unauthorized),
+        StatusCode::FORBIDDEN => Err(GraphError::Access),
         StatusCode::TOO_MANY_REQUESTS => Err(GraphError::Throttled),
         _ => Err(GraphError::Service),
     }
@@ -861,7 +878,7 @@ mod tests {
         assert_eq!(read_json::<u32>(&b"xx"[..], 3), Err(InvalidData));
         assert_eq!(
             check_status(StatusCode::UNAUTHORIZED),
-            Err(GraphError::Access)
+            Err(GraphError::Unauthorized)
         );
         assert_eq!(check_status(StatusCode::FORBIDDEN), Err(GraphError::Access));
         assert_eq!(

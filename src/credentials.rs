@@ -6,6 +6,10 @@ use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
 use windows_sys::Win32::Security::Credentials::*;
 use zeroize::{Zeroize, Zeroizing};
 
+// Keep compare-and-replace atomic with respect to sign-out in this process.
+// Never hold this lock while contacting Microsoft.
+static CHANGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn target(options: Options) -> Result<Vec<u16>, Failure> {
     let name = match (options.offline_test, options.session_test, options.fixture) {
         (true, Some(id), None) => format!("PetrMail.Test/{id:032x}\0"),
@@ -77,6 +81,42 @@ fn read_record<T>(
 }
 
 pub fn save(options: Options, address: &str, refresh: &str) -> Result<(), Failure> {
+    let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
+    write_record(options, address, refresh)
+}
+pub fn rotate(
+    options: Options,
+    address: &str,
+    previous: &str,
+    next: Option<&str>,
+) -> Result<(), Failure> {
+    let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
+    check_rotation(load(options)?, address, previous)?;
+    if let Some(value) = next {
+        write_record(options, address, value)?;
+    }
+    Ok(())
+}
+fn check_rotation(
+    record: Option<(String, Zeroizing<String>)>,
+    address: &str,
+    previous: &str,
+) -> Result<(), Failure> {
+    let (owner, saved) = record.ok_or(Failure::Storage)?;
+    if !owner.eq_ignore_ascii_case(address) || saved.as_str() != previous {
+        return Err(Failure::Storage);
+    }
+    Ok(())
+}
+#[test]
+fn rotation_cannot_recreate_forgotten_or_replaced_record() {
+    let record = || Some(("test@outlook.com".into(), Zeroizing::new("old".into())));
+    assert!(check_rotation(None, "test@outlook.com", "old").is_err());
+    assert!(check_rotation(record(), "other@outlook.com", "old").is_err());
+    assert!(check_rotation(record(), "test@outlook.com", "different").is_err());
+    assert!(check_rotation(record(), "Test@outlook.com", "old").is_ok());
+}
+fn write_record(options: Options, address: &str, refresh: &str) -> Result<(), Failure> {
     let mut key = target(options)?;
     let mut bytes = Zeroizing::new(format!("{address}\n{refresh}").into_bytes());
     if bytes.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
@@ -98,6 +138,7 @@ pub fn save(options: Options, address: &str, refresh: &str) -> Result<(), Failur
 }
 
 pub fn forget(options: Options) -> Result<(), Failure> {
+    let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
     let key = target(options)?;
     // SAFETY: key lives until CredDeleteW returns and contains a final NUL.
     unsafe {
