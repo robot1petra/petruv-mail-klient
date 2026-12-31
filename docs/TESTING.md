@@ -43,7 +43,7 @@ Dvanáct souborů v `fixtures/html` a `fixtures/safety` se kompiluje do pracovn�
 | 11 | Rozměry | Obě pololetí a konec zprávy. |
 | 12 | Pouze obrázky | Viditelné upozornění na možný chybějící text a čtyři popisy obrázků bez načítání z webu. Ostatní vzorky nesmějí mít toto upozornění. |
 
-Volba `-AllVariants` spouští češtinu i angličtinu v obou motivech. V CI jde o 96 kombinací včetně dvou šířek. Každý případ ověřuje jazyk hlavičky a jas těla (`bodyLuma`). U galerie se kontroluje i poloha nadpisů (`planXs`). Ve širokém okně měříme také svislý rozdíl horních okrajů dvojic cenových odstavců, hlavních akcí a měsíčních odkazů (`rowOffsets`). Povolená odchylka je 2 DIP i při zalomení jednoho nadpisu. Motiv v režimu `--fixture` je ve výchozím stavu světlý. Běžný účet dál sleduje systém.
+Volba `-AllVariants` spouští češtinu i angličtinu v obou motivech. V CI jde o 96 kombinací včetně dvou šířek. Každý případ ověřuje jazyk hlavičky a jas těla (`bodyLuma`). U galerie se kontroluje i poloha nadpisů (`planXs`). Ve širokém okně měříme také svislý rozdíl horních okrajů dvojic cenových odstavců, hlavních akcí a měsíčních odkazů (`rowOffsets`). Povolená odchylka je 2 DIP i při zalomení jednoho nadpisu. V obou šířkách se porovnávají také levé okraje nadpisu sekce a tří řádků zápatí (`footerXs`). Motiv v režimu `--fixture` je ve výchozím stavu světlý. Běžný účet dál sleduje systém.
 
 Virtuální plocha hostovaného runneru omezila původní pokus o 1280 DIP na 1028 DIP. V CI proto kontrolujeme dvě výslovné šířky 1024 a 465 DIP. Měření skutečné plochy zůstává zapnuté. Na samostatném Windows 11 je výchozí sada 1280 a 465 DIP.
 
@@ -68,3 +68,7 @@ Volba `Test-Mail.ps1 -Live -ProcessId 1234 -CheckAttachmentList` otevře první 
 ### Neověřený prostý text
 
 Místní Test-Mail.ps1 otevře po zprávě HTML druhou zprávu se simulovaným výsledkem převodu do textu. V obou jazycích kontroluje viditelné upozornění na neúplnou kontrolu a kód U+200B. Po změně zprávy nesmí zůstat původní příloha, zjištění, dokument ani pole pro výběr. Při návratu k ověřenému HTML musí upozornění zmizet. Test v Rustu kontroluje, že se neověřený text nepřebírá do místního indexu, náhledu ani automatické citace.
+
+### Živá kontrola rozložení newsletteru
+
+Volba `Test-Mail.ps1 -Live -ProcessId 1234 -CheckNewsletterRows` vyžaduje široké okno (1280 DIP) a referenční zprávu z 15. listopadu s oddílem o mobilní aplikaci. Skript prochází čtečku posuvníkem, zkontroluje 28 odstavců a pořadí identifikačních textů. Ze souřadnic řádků kontroluje vystředění úvodu a nadpisů (nejvýše 1 % šířky čtečky, minimální tolerance 5 px), levý okraj sekcí a zápatí (3 px), odsazení akcí, hierarchii písma a pozice obou nabídek. Po každé fázi vrátí posuvník do původní polohy. Do protokolu nevypisuje tělo zprávy. Měření nepokrývá barevnost, obrysy, podtržení ani celkovou vizuální podobnost.

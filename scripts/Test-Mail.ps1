@@ -226,6 +226,87 @@ function Assert-NewsletterRows {
     }
 }
 
+# The reference is the 15 November newsletter with mobile and storage sections.
+# Keep only geometry in the report. Never print labels, URLs or screen contents.
+function Assert-ReferenceLayout([string[]] $Labels) {
+    $script:stage = 'checking newsletter paragraph order'
+    $items = @(Get-PilotElements 'HtmlParagraph')
+    if ($items.Count -ne 28) { throw 'Unexpected paragraph count.' }
+    $indices = @(2,3,4,5,7,8,11,14,17,18,22,20,24,27)
+    for ($i=0; $i -lt $indices.Count; $i++) {
+        if (!$items[$indices[$i]-1].Current.Name.Contains($Labels[$i])) { throw 'Unexpected section order.' }
+    }
+    $body = Get-PilotElements 'HtmlBody'
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $saved = $scroll.Current.VerticalScrollPercent
+    $seen = @{}
+    try {
+        $script:stage = 'measuring visible newsletter lines'
+        foreach ($position in 0,10,20,30,40,50,60,70,80,90,100) {
+            if ($saved -ge 0) {
+                $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $position)
+                Start-Sleep -Milliseconds 500
+            }
+            $rect = $body.Current.BoundingRectangle
+            $middle = $rect.Left + $rect.Width / 2
+            $index = 0
+            foreach ($item in Get-PilotElements 'HtmlParagraph') {
+                $index++
+                if ($seen.ContainsKey($index)) { continue }
+                $meta = $item.Current
+                $box = $meta.BoundingRectangle
+                if ($meta.IsOffscreen -or $box.IsEmpty -or $box.Width -le 0 -or $box.Height -le 0 -or
+                    $box.Top -le $rect.Top -or $box.Bottom -ge $rect.Bottom -or !$rect.IntersectsWith($box)) { continue }
+                $pattern = $item.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+                $size = [double]$pattern.DocumentRange.GetAttributeValue([System.Windows.Automation.TextPattern]::FontSizeAttribute)
+                $lines = @($pattern.DocumentRange.GetBoundingRectangles() | Where-Object { $_.Width -gt 0 })
+                if (!$lines.Count) { continue }
+                $starts = @()
+                $centres = @()
+                foreach ($line in $lines) {
+                    if ($line.Left -lt $rect.Left-1 -or $line.Right -gt $rect.Right+1) { throw 'Line outside reading pane.' }
+                    $centres += [Math]::Abs($line.Left + $line.Width/2 - $middle)
+                    $starts += $line.Left - $rect.Left
+                }
+                $seen[$index] = @{ font=$size; starts=$starts; centres=$centres }
+            }
+            if ($seen.Count -eq 28) { break }
+        }
+        $script:stage = "checking visible reference paragraphs ($($seen.Count) of 28)"
+        if ($seen.Count -ne 28) { throw 'Not every paragraph became visible.' }
+        $limit = [Math]::Max(5,$rect.Width * 0.01)
+        $maxCentre = 0
+        foreach ($n in 2,3,4,5,6,7,17) {
+            foreach ($dx in $seen[$n].centres) { $maxCentre = [Math]::Max([double]$maxCentre, [double]$dx) }
+        }
+        $script:stage = "checking centered text, maximum deviation $maxCentre px"
+        if ($maxCentre -gt $limit) { throw 'Off-center heading or introduction.' }
+        $origin = $seen[8].starts[0]
+        foreach ($n in 8,9,11,12,14,15,26,27,28) {
+            foreach ($x in $seen[$n].starts) {
+                $delta = [Math]::Round([Math]::Abs($x-$origin),1)
+                $script:stage = "checking left alignment of paragraph $n, deviation $delta px"
+                if ($delta -gt 3) { throw 'Unexpected indentation.' }
+            }
+        }
+        $script:stage = 'comparing feature actions'
+        $inset = $seen[10].starts[0]-$origin
+        foreach ($n in 10,13,16) {
+            if ($inset -le 0 -or [Math]::Abs($seen[$n].starts[0]-$origin-$inset) -gt 3) { throw 'Misaligned feature actions.' }
+        }
+        $script:stage = 'checking relative font sizes in the reference'
+        if ($seen[2].font -le $seen[5].font -or $seen[5].font -le $seen[18].font -or
+            $seen[4].font -le $seen[3].font -or $seen[3].font -le $seen[26].font -or
+            $seen[26].font -le $seen[27].font -or $seen[27].font -ne $seen[28].font) { throw 'Missing type hierarchy.' }
+        foreach ($n in 7,8,11,14,17) {
+            if ($seen[$n].font -ne $seen[5].font) { throw 'Inconsistent feature heading.' }
+        }
+        Write-Host "PASS  28 visible paragraphs in reference order, centered lines within $maxCentre px, matching feature and footer margins."
+    } finally {
+        if ($saved -ge 0) { $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $saved) }
+    }
+}
+
 function Assert-Newsletter {
     $script:stage = 'checking newsletter in native reader'
     $title = 'Welcome to your Microsoft OneDrive'
@@ -250,7 +331,7 @@ function Assert-Newsletter {
         $missing = @($expected | Where-Object { !$combined.Contains($_) })
         if ($missing.Count -eq 0 -and !$combined.Contains('https://')) {
             Assert-NewsletterTypography
-            if ($CheckNewsletterRows) { Assert-NewsletterRows }
+            if ($CheckNewsletterRows) { Assert-NewsletterRows; Assert-ReferenceLayout $expected }
             Write-Host "PASS  Native newsletter with $($parts.Count) paragraphs and all reference sections."
             return
         }

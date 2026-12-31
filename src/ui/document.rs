@@ -30,17 +30,20 @@ pub(super) fn render(
                 emphasis,
                 secondary,
                 small,
+                footer_note,
                 compact_heading,
             } => {
                 let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
                 let size = if *large {
-                    (available * 0.07).clamp(26., 42.)
+                    (available * 0.071).clamp(26., 42.)
                 } else if *heading && *compact_heading {
                     21.
                 } else if *heading {
-                    (available * 0.052).clamp(21., 32.)
+                    (available * 0.054).clamp(21., 32.)
                 } else if *small {
                     13.
+                } else if *footer_note {
+                    14.
                 } else if *secondary {
                     16.
                 } else if *emphasis {
