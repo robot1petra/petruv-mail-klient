@@ -24,7 +24,7 @@ Větev je určena pro vývojové ověření. Zelený běh sestavení nezastupuje
 | T10–T12 | Zatím bez úplné šifrované offline synchronizace, limitů jednotlivých účtů a obnovy. |
 | T13 | Zbývá průchod klávesnicí a čtečkou obrazovky. |
 | T14 | Ověřeno x64. Prověřit závislosti a dokumentační kontrolu ARM64. |
-| T15 | Ověřeny nativní odstavce, tabulka a výběr textu v samostatném poli. Zbývá souvislý výběr v samotném formátovaném těle, potvrzení cíle a vložené obrázky. |
+| T15 | Ověřeny nativní odstavce, tabulka a výběr textu v samostatném poli. Ověřeno zrušení kontroly cíle a zobrazení syntetického PNG na vyžádání. Zbývá souvislý výběr v samotném formátovaném těle, všechny způsoby aktivace a živé načtení CID z Graphu. |
 | T16 | Modelový test s 10 000 položkami ověřuje identitu výběru a odstranění. Zbývá měření posunu v GUI a souběh přepnutí účtů. |
 | T17 | Ověřit Předčítání a NVDA ve třech měřítkách a vysokém kontrastu. |
 | T18 | Balíček je nepodepsaný. Zbývá podepsané nasazení a trasování na čistém spravovaném systému. |

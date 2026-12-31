@@ -54,6 +54,8 @@ pub(super) fn render(
                 small,
                 footer_note,
                 compact_heading,
+                action,
+                ..
             } => {
                 let accessible = runs.iter().map(|r| r.text.as_str()).collect::<String>();
                 let size = if *large {
@@ -95,6 +97,7 @@ pub(super) fn render(
                     .text_wrapping(TextWrapping::Wrap)
                     .font_size(size)
                     .is_text_selection_enabled(true);
+                let control = action.as_ref().filter(|_| uniform && !*footer_note);
                 if *footer_note && uniform && *quote == 0 {
                     text(accessible)
                         .automation_id("HtmlParagraph")
@@ -103,7 +106,13 @@ pub(super) fn render(
                         .font_size(size)
                         .line_height(19.)
                         .into()
-                } else if *quote == 0 && (*centered || outlined || *secondary || *heading || *small)
+                } else if *quote == 0
+                    && (*centered
+                        || outlined
+                        || *secondary
+                        || *heading
+                        || *small
+                        || control.is_some())
                 {
                     let mut box_view = Border::new()
                         .horizontal_alignment(if *centered {
@@ -111,38 +120,46 @@ pub(super) fn render(
                         } else {
                             HorizontalAlignment::Left
                         })
-                        .margin(if fine_print {
-                            Thickness::xy(0., 0.)
-                        } else if outlined {
-                            // 24 DIP line, 8 DIP padding on each side and a 1 DIP stroke.
-                            if *centered {
-                                // Keep the main action next to its introductory copy.
-                                Thickness::new(0., 5., 0., 18.)
+                        .margin(
+                            if fine_print
+                                || (control.is_some()
+                                    && !*centered
+                                    && !outlined
+                                    && !*secondary
+                                    && !*small)
+                            {
+                                Thickness::xy(0., 0.)
+                            } else if outlined {
+                                // 24 DIP line, 8 DIP padding on each side and a 1 DIP stroke.
+                                if *centered {
+                                    // Keep the main action next to its introductory copy.
+                                    Thickness::new(0., 5., 0., 18.)
+                                } else {
+                                    Thickness::new(0., 10., 0., 13.)
+                                }
                             } else {
-                                Thickness::new(0., 10., 0., 13.)
-                            }
-                        } else {
-                            Thickness::new(
-                                0.,
-                                if *compact_heading {
-                                    3.
-                                } else if *heading {
-                                    16.
-                                } else if *centered && !*small && !*secondary {
-                                    2.
-                                } else {
-                                    3.
-                                },
-                                0.,
-                                if *heading && *centered {
-                                    7.
-                                } else if *heading {
-                                    8.
-                                } else {
-                                    5.
-                                },
-                            )
-                        });
+                                Thickness::new(
+                                    0.,
+                                    if *compact_heading {
+                                        3.
+                                    } else if *heading {
+                                        16.
+                                    } else if *centered && !*small && !*secondary {
+                                        2.
+                                    } else {
+                                        3.
+                                    },
+                                    0.,
+                                    if *heading && *centered {
+                                        7.
+                                    } else if *heading {
+                                        8.
+                                    } else {
+                                        5.
+                                    },
+                                )
+                            },
+                        );
                     if *secondary {
                         box_view = box_view
                             .border_brush(ThemeBrush::Accent)
@@ -152,12 +169,16 @@ pub(super) fn render(
                             .border_brush(ThemeBrush::Accent)
                             .border_thickness(1.)
                             .corner_radius(4.)
-                            .padding(Thickness::xy(20., 8.));
+                            .padding(if control.is_some() {
+                                Thickness::xy(0., 0.)
+                            } else {
+                                Thickness::xy(20., 8.)
+                            });
                     }
                     if uniform {
                         let label = text(accessible)
                             .automation_id("HtmlParagraph")
-                            .is_text_selection_enabled(true)
+                            .is_text_selection_enabled(control.is_none())
                             .text_alignment(if *centered {
                                 TextAlignment::Center
                             } else {
@@ -172,13 +193,48 @@ pub(super) fn render(
                                 (size * 1.35).max(if *small { 18. } else { 24. })
                             })
                             .font_weight(weight);
-                        box_view
-                            .content(if outlined || *secondary {
-                                label.foreground(ThemeBrush::AccentText)
-                            } else {
-                                label
-                            })
-                            .into()
+                        if let Some(choice) = control {
+                            let name = format!(
+                                "{} · {}",
+                                lang.pick("Zkontrolovat odkaz", "Review link"),
+                                link_caption(choice, lang)
+                            );
+                            // Native button handles keyboard, touch and UI Automation.
+                            // The text remains a separate paragraph for the reader.
+                            let button = Button::new()
+                                .automation_id("BodyReview")
+                                .automation_name(name)
+                                .style(ButtonStyle::Subtle)
+                                .min_width(0.)
+                                .min_height(0.)
+                                .padding(0.)
+                                .horizontal_alignment(HorizontalAlignment::Stretch)
+                                .vertical_alignment(VerticalAlignment::Stretch)
+                                .on_click(images.cx.message(Command::CheckLink(
+                                    images.epoch,
+                                    images.index,
+                                    choice.clone(),
+                                )));
+                            let label = Border::new()
+                                .is_hit_test_visible(false)
+                                .padding(if outlined {
+                                    Thickness::xy(20., 8.)
+                                } else {
+                                    Thickness::xy(0., 0.)
+                                })
+                                .content(label.foreground(ThemeBrush::AccentText));
+                            box_view
+                                .content(Grid::new().children((button, label)))
+                                .into()
+                        } else {
+                            box_view
+                                .content(if outlined || *secondary {
+                                    label.foreground(ThemeBrush::AccentText)
+                                } else {
+                                    label
+                                })
+                                .into()
+                        }
                     } else {
                         box_view.content(rich).into()
                     }

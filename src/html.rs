@@ -106,6 +106,9 @@ pub enum Block {
         footer_note: bool,
         secondary: bool,
         compact_heading: bool,
+        sole_link: bool,
+        #[serde(skip)]
+        action: Option<Review>,
     },
     Table {
         rows: usize,
@@ -333,6 +336,8 @@ impl Builder {
                 footer_note: false,
                 secondary: self.secondary,
                 compact_heading: self.compact_heading,
+                sole_link: self.pending_links.len() == 1,
+                action: None,
             });
         }
         // Preserve the rest of the sentence, including punctuation after an anchor.
@@ -859,7 +864,7 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
         }
         *remaining -= blocks.len();
         let mut large_images = 0;
-        for b in blocks {
+        for b in blocks.iter_mut() {
             match b {
                 Block::Paragraph { runs, quote, .. } => {
                     if *quote > 48 || runs.len() > *remaining || runs.is_empty() {
@@ -971,6 +976,41 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                 }
                 Block::Rule => {}
             }
+        }
+        // Bind before grouping hosts or moving offer cards. Never guess from a
+        // repeated caption or let the worker supply a reviewable address.
+        let mut next: Option<&Review> = None;
+        for block in blocks.iter_mut().rev() {
+            if let Block::Paragraph {
+                action,
+                sole_link,
+                runs,
+                quote,
+                heading,
+                ..
+            } = block
+            {
+                *action = None;
+                if *sole_link
+                    && *quote == 0
+                    && !*heading
+                    && let Some(choice) = next.take()
+                    && !choice.label.is_empty()
+                    && choice.label.len() <= 512
+                    && runs
+                        .iter()
+                        .map(|r| r.text.as_str())
+                        .collect::<String>()
+                        .trim()
+                        == choice.label
+                {
+                    *action = Some(choice.clone());
+                }
+            }
+            next = match block {
+                Block::Link(link) => link.reviews.first(),
+                _ => None,
+            };
         }
         true
     }
@@ -1332,6 +1372,36 @@ pub fn plain(blocks: &[Block]) -> String {
 mod tests {
     use super::*;
     use Language::{Cs, En};
+
+    #[test]
+    fn standalone_actions_keep_their_own_address_after_grouping() {
+        let mut blocks = convert(
+            r#"<h1>First</h1><p><a href="https://docs.example/one">Open</a></p>
+            <h2>Second</h2><p><a href="https://docs.example/two">Open</a></p>
+            <p>Before <a href="https://docs.example/three">Open</a></p>
+            <p><a href="https://docs.example/a">A</a><a href="https://docs.example/b">B</a></p>
+            <p><a href="http://docs.example/no">No</a></p>
+            <p hidden><a href="https://docs.example/hidden">Hidden</a></p>"#,
+            En,
+        );
+        assert!(validate(&mut blocks));
+        let doc = newsletter(blocks, En);
+        let actions = doc
+            .iter()
+            .filter_map(|b| match b {
+                Block::Paragraph {
+                    action: Some(review),
+                    ..
+                } => Some(review.address.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actions,
+            ["https://docs.example/one", "https://docs.example/two"]
+        );
+        assert!(!citation(&doc).contains("docs.example"));
+    }
     #[test]
     fn each_message_has_a_start_middle_and_end_in_both_languages() {
         let checkpoints = [
