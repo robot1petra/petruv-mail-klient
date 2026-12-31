@@ -711,6 +711,7 @@ public static class PilotTextPointer {
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr hwnd, System.IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
     public static bool Move(int x, int y) {
         int w=GetSystemMetrics(0), h=GetSystemMetrics(1);
@@ -725,6 +726,19 @@ public static class PilotTextPointer {
     }
     # Establish the desktop can actually deliver injected pointer events to
     # XAML. Test the existing expander with a reversible click, then close it.
+    $script:stage = 'fitting the synthetic pilot inside the primary desktop'
+    $sw = [PilotTextPointer]::GetSystemMetrics(0)
+    $sh = [PilotTextPointer]::GetSystemMetrics(1)
+    Write-Host "Synthetic desktop $sw x $sh."
+    if (![PilotTextPointer]::SetWindowPos($app.MainWindowHandle,[IntPtr]::Zero,4,4,[Math]::Min(1240,$sw-8),[Math]::Min(780,$sh-70),4)) { throw 'Resize failed.' }
+    Start-Sleep -Milliseconds 900
+    $body = Get-PilotElements 'HtmlBody'
+    $scroll = $body.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $element = @(Get-PilotElements 'HtmlParagraph' | Where-Object { $_.Current.Name.Contains('END-PASSAGE') })[0]
+    $pattern = $element.GetCurrentPattern($tp::Pattern)
+    $start = $pattern.DocumentRange.Clone()
+    [void]$start.MoveEndpointByUnit($ep::Start,$unit,$offset)
+    if ($raw.EndsWith("`r`n")) { [void]$start.MoveEndpointByUnit($ep::End,$unit,-1) }
     Show-ReaderControl 'CopyPanel'
     $script:stage = 'checking mouse delivery to the synthetic copy expander'
     $panel = Get-PilotElements 'CopyPanel'
@@ -732,10 +746,14 @@ public static class PilotTextPointer {
     $panelRect = $panel.Current.BoundingRectangle
     $mid = [System.Windows.Point]::new([int]($panelRect.Left+$panelRect.Width/2),[int]($panelRect.Top+$panelRect.Height/2))
     $uia = [System.Windows.Automation.AutomationElement]
-    if ($expander.Current.ExpandCollapseState -ne 'Collapsed' -or
-        $uia::FromPoint($mid).Current.ProcessId -ne $app.Id -or
-        [PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
-        ![PilotTextPointer]::Move($mid.X,$mid.Y)) {throw 'Unexpected expander.'}
+    $script:stage = "checking expander state $($expander.Current.ExpandCollapseState) at $mid"
+    if ($expander.Current.ExpandCollapseState -ne 'Collapsed') {throw 'Unexpected expander.'}
+    $script:stage = "checking synthetic expander location $mid"
+    if ($uia::FromPoint($mid).Current.ProcessId -ne $app.Id) {throw 'Wrong target.'}
+    $script:stage = 'checking foreground before expander click'
+    if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle) {throw 'Wrong window.'}
+    $script:stage = "moving to the synthetic expander at $mid"
+    if (![PilotTextPointer]::Move($mid.X,$mid.Y)) {throw 'Outside screen.'}
     Start-Sleep -Milliseconds 200
     if ([PilotTextPointer]::GetForegroundWindow() -ne $app.MainWindowHandle -or
         !$panel.Current.BoundingRectangle.Contains($mid)) {throw 'Lost foreground.'}
