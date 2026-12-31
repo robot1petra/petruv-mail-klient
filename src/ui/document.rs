@@ -214,7 +214,7 @@ pub(super) fn render(
                 .border_brush(ThemeBrush::CardStroke)
                 .corner_radius(5.)
                 .padding(8.)
-                .content(text(label).font_size(12.))
+                .content(text(label).automation_id("HtmlNotice").font_size(12.))
                 .into(),
             Block::Rule => Border::new()
                 .height(1.)

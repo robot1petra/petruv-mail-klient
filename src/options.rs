@@ -102,7 +102,7 @@ mod tests {
         };
         assert!(parse("").unwrap().fixture.is_none());
         for width in [1280, 465] {
-            for n in 1..=7 {
+            for n in 1..=FIXTURES.len() {
                 let opts = parse(&format!("--lang cs --fixture {n} --width {width}")).unwrap();
                 assert_eq!(
                     (opts.fixture, opts.width, opts.lang),
@@ -116,7 +116,7 @@ mod tests {
             "--self-test --fixture 2",
             "--fixture 2 --self-test",
             "--fixture 0",
-            "--fixture 8",
+            "--fixture 12",
             "--fixture test.html",
             "--fixture https://example.com",
             "--width 0",

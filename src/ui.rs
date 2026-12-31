@@ -168,6 +168,8 @@ impl Component for Client {
             initials: true,
             theme: if options.dark {
                 WindowTheme::Dark
+            } else if options.fixture.is_some() {
+                WindowTheme::Light
             } else {
                 WindowTheme::System
             },
