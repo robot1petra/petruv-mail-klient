@@ -281,6 +281,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                     }
                 }
             }
+            $tops = @{}
             foreach ($paragraph in $paragraphs) {
                 $meta = $paragraph.Current
                 $box = $meta.BoundingRectangle
@@ -289,8 +290,20 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 if ($Number -eq 8 -and $meta.Name -match '^(25 GB|2 TB) ') {
                     $Case.planXs[$Matches[1]] = [Math]::Round(($box.Left-$rect.Left)/$scale,1)
                 }
+                if ($Number -eq 8 -and $Size -ge 1024 -and $box.Top -gt $rect.Top -and $box.Bottom -lt $rect.Bottom) {
+                    if ($meta.Name -match '^(Klub Start|Klub Studio|Vybrat Start|Vybrat Studio|39 K|99 K)') {
+                        $tops[$Matches[1]] = ($box.Top - $rect.Top) / $scale
+                    }
+                }
                 foreach ($marker in $markers) {
                     if ($meta.Name.Contains($marker)) { $seen[$marker] = $true }
+                }
+            }
+            foreach ($row in @('Klub Start','Klub Studio'),@('Vybrat Start','Vybrat Studio'),@('39 K','99 K')) {
+                if ($tops.ContainsKey($row[0]) -and $tops.ContainsKey($row[1])) {
+                    $delta = [Math]::Abs($tops[$row[0]] - $tops[$row[1]])
+                    $Case.rowOffsets[$row[0]] = [Math]::Round($delta,1)
+                    if ($delta -gt 2) { throw "Offers misaligned at $($row[0]) by $delta DIP." }
                 }
             }
             $Case.observed = @($seen.Keys | Sort-Object)
@@ -340,6 +353,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             throw 'Missing link target or disabled control notices.'
         }
         if ($FullScroll -and $Number -eq 8) {
+            if ($Size -ge 1024 -and $Case.rowOffsets.Count -ne 3) { throw 'Missing aligned price, action or monthly link.' }
             $dx = $Case.planXs['2 TB'] - $Case.planXs['25 GB']
             if ($Case.planXs.Count -ne 2 -or ($Size -eq 465 -and [Math]::Abs($dx) -gt 30) -or ($Size -ge 1024 -and $dx -lt 140)) {
                 throw 'Incorrect plan arrangement.'
@@ -374,7 +388,7 @@ try {
         if ($palette -eq 'auto') { $mode = if ($number -eq 7) { 'dark' } else { 'light' } }
         foreach ($size in $Width) {
             $case = [ordered]@{
-                language = $locale; theme = $mode; planXs = @{}
+                language = $locale; theme = $mode; planXs = @{}; rowOffsets = @{}
                 target = $false; form = $false; button = $false
                 fixture = $number; width = $size; height = 800; dpi = $null; ok = $false
                 subjectMatched = $false; htmlReady = $false; htmlBody = $false
