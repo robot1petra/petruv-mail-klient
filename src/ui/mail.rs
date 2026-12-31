@@ -330,14 +330,12 @@ impl Client {
                 .into();
         };
         let item = &a.items[i];
-        let content = if !a.read_only && item.folder == Folder::Drafts {
-            self.editor(cx, i, item)
-        } else {
-            self.reader(cx, i, item, width)
-        };
-        Grid::new()
-            .keyed_children([keyed(item.mail.id.clone(), content)])
-            .into()
+        if !a.read_only && item.folder == Folder::Drafts {
+            return Grid::new()
+                .keyed_children([keyed(item.mail.id.clone(), self.editor(cx, i, item))])
+                .into();
+        }
+        self.reader(cx, i, item, width)
     }
 
     fn reader(&self, cx: &Ctx, i: usize, item: &Item, width: f64) -> View {
@@ -361,12 +359,14 @@ impl Client {
         } else {
             l.pick("Zavřít zprávu", "Close message")
         };
-        let back = labeled(
+        let back = tool(
             if single { Symbol::Back } else { Symbol::Cancel },
             close,
             false,
-            self.act(cx, Action::Close),
-        );
+        )
+        .automation_id("ReaderBack")
+        .on_click(self.act(cx, Action::Close))
+        .tooltip(close);
         let read_only = self.session.active().read_only;
         let bar = if read_only {
             hbox(8.)
@@ -768,7 +768,7 @@ impl Client {
             .spacing(16.)
             .margin(Thickness::xy((width * 0.05).clamp(14., 26.), 21.))
             .children(pieces);
-        pane(bar, content)
+        pane(bar, content, &m.id)
     }
 
     fn editor(&self, cx: &Ctx, id: usize, item: &Item) -> View {
@@ -921,23 +921,32 @@ impl Client {
         pane(
             bar.into(),
             StackPanel::new().spacing(12.).margin(16.).children(fields),
+            &item.mail.id,
         )
     }
 }
-fn pane(bar: View, content: StackPanel) -> View {
+fn pane(bar: View, content: StackPanel, id: &str) -> View {
+    // Keep the command strip mounted. Only the scroll surface owns the
+    // message-specific selection, expanded panels and scroll offset.
     Grid::new()
         .rows([G::Auto, G::STAR])
-        .children((
-            Border::new()
-                .min_height(50.)
-                .margin(Thickness::xy(8., 0.))
-                .content(bar),
-            ScrollViewer::new()
-                .automation_id("HtmlBody")
-                .grid_row(1)
-                .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
-                .content(content),
-        ))
+        .keyed_children([
+            keyed(
+                "commands",
+                Border::new()
+                    .min_height(50.)
+                    .margin(Thickness::xy(8., 0.))
+                    .content(bar),
+            ),
+            keyed(
+                format!("message-{id}"),
+                ScrollViewer::new()
+                    .automation_id("HtmlBody")
+                    .grid_row(1)
+                    .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+                    .content(content),
+            ),
+        ])
         .into()
 }
 fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::List, l: Language) {

@@ -1473,10 +1473,18 @@ function Assert-ReadingStability([string] $Width) {
     [void](Wait-PilotControl 'PilotMessage1')
     Start-Sleep -Milliseconds 500
     $initial = Get-ListLayout
+    $backId = $null
+    $bodyId = $null
     foreach ($i in 0,1) {
         Invoke-PilotButton "PilotMessage$i"
         [void](Wait-PilotControl 'PilotBodyLoading')
         Assert-ListLayout $initial "loading at width $Width"
+        $back = (Wait-PilotControl 'ReaderBack').GetRuntimeId() -join '.'
+        $body = (Wait-PilotControl 'HtmlBody').GetRuntimeId() -join '.'
+        if ($backId -and $back -ne $backId) { throw 'Reader toolbar was replaced.' }
+        if ($bodyId -eq $body) { throw 'Old scroll surface retained.' }
+        $backId = $back
+        $bodyId = $body
         [void](Wait-PilotControl @('PilotBody','ReaderMode') -Absent 'PilotBodyLoading')
         Assert-ListLayout $initial "reading at width $Width"
     }
@@ -1485,6 +1493,9 @@ function Assert-ReadingStability([string] $Width) {
     if ($returned.Current.AutomationId -ne 'HtmlParagraph') { throw 'Returning to HTML started a second load.' }
     [void](Wait-PilotControl 'PilotBody' -Absent 'PilotBodyLoading')
     Assert-ListLayout $initial "return to HTML at width $Width"
+    if (((Wait-PilotControl 'ReaderBack').GetRuntimeId() -join '.') -ne $backId) { throw 'Reader toolbar replaced on return.' }
+    if (((Wait-PilotControl 'HtmlBody').GetRuntimeId() -join '.') -eq $bodyId) { throw 'Previous body retained on return.' }
+    Write-Host "PASS  Same reader close button and fresh message scroll surface at width $Width."
     Write-Host "PASS  Stable list, search and toolbar across three selections, HTML reused at width $Width."
 }
 
