@@ -680,6 +680,11 @@ impl Builder {
                 | "ol"
                 | "dt"
                 | "dd"
+                | "option"
+                | "select"
+                | "button"
+                | "textarea"
+                | "form"
                 | "td"
                 | "th"
                 | "tr"
@@ -792,20 +797,44 @@ impl Builder {
                 }
             }
             "form" | "button" | "select" | "textarea" | "input" => {
-                if el.attr("type") == Some("hidden") {
+                let kind = if tag == "input" {
+                    el.attr("type").unwrap_or_default()
+                } else {
+                    ""
+                };
+                if kind.eq_ignore_ascii_case("hidden") {
                     return;
                 }
+                // Only these input types display their value as a caption.
+                // Never read values from credentials, ordinary fields or hidden inputs.
+                let captioned = ["submit", "reset", "button"]
+                    .iter()
+                    .any(|t| kind.eq_ignore_ascii_case(t));
+                let caption = if captioned {
+                    el.attr("value")
+                        .filter(|v| !v.trim().is_empty())
+                        .map(visible_text)
+                        .unwrap_or(alt)
+                } else {
+                    alt
+                };
                 let label = if tag == "form" {
                     l.pick(
                         "Formulář je neaktivní, aby nemohl odeslat vaše údaje.",
                         "Form disabled to prevent sending your data.",
                     )
-                } else if tag == "button" {
-                    l.pick("Neaktivní tlačítko", "Disabled button")
+                } else if tag == "button" || captioned || kind.eq_ignore_ascii_case("image") {
+                    l.pick(
+                        "Neaktivní tlačítko, akce ve zprávách jsou blokované",
+                        "Disabled button, message actions are blocked",
+                    )
                 } else {
-                    l.pick("Neaktivní pole", "Disabled field")
+                    l.pick(
+                        "Neaktivní pole, zadávání údajů ve zprávách je blokované",
+                        "Disabled field, data entry in messages is blocked",
+                    )
                 };
-                self.note(label, &alt, None);
+                self.note(label, &caption, None);
                 self.children(el, s);
             }
             "iframe" | "object" | "embed" | "svg" | "audio" | "video" | "canvas" | "math" => {
@@ -2317,6 +2346,28 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn inert_controls_keep_only_visible_button_values_and_separate_choices() {
+        let input = r#"<form type="hidden"><select><option>First</option><option>Last</option></select>
+            <input type="SUBMIT" name="internal" value="Send&#x202e; now">
+            <input type="button" value="Preview"><input type="reset" value="Clear">
+            <input type="image" alt="Logo" value="PRIVATE">
+            <input type="HIDDEN" name="PRIVATE" value="PRIVATE">
+            <input type="password" value="PRIVATE"><input value="PRIVATE">
+            <input type="submit" hidden value="PRIVATE"></form>After"#;
+        for lang in [Cs, En] {
+            let blocks = convert(input, lang);
+            let body = plain(&blocks);
+            for label in ["Send[U+202E] now", "Preview", "Clear", "Logo"] {
+                assert!(body.contains(label));
+                assert!(!citation(&blocks).contains(label));
+            }
+            assert!(!body.contains("PRIVATE") && !body.contains("internal"));
+            assert!(citation(&blocks).contains("First\nLast"));
+            assert!(body.ends_with("After"));
+        }
+    }
+
     #[test]
     fn disabled_content_keeps_labels_and_alternatives_with_reasons() {
         let body = plain(&document(4, Cs));

@@ -372,7 +372,12 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                             $form = if ($Case.language -eq 'cs') { 'Formul' } else { 'Form disabled' }
                             $button = if ($Case.language -eq 'cs') { 'Neaktivn' } else { 'Disabled button' }
                             if ($item.Name.StartsWith($form)) { $Case.form = $true }
-                            if ($item.Name.StartsWith($button)) { $Case.button = $true }
+                            if ($item.Name.StartsWith($button) -and $item.Name.EndsWith('POTVRDIT-TEST')) {
+                                if ($item.ControlType -ne [System.Windows.Automation.ControlType]::Text) {
+                                    throw 'Expected an inert button caption.'
+                                }
+                                $Case.button = $true
+                            }
                         }
                     }
                 }
