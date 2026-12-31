@@ -369,9 +369,30 @@ impl Client {
         .tooltip(close);
         let read_only = self.session.active().read_only;
         let bar = if read_only {
+            let epoch = self.session.epoch;
+            let report: View = if self.live_links
+                && item.folder != Folder::Drafts
+                && self
+                    .connection
+                    .account
+                    .as_ref()
+                    .is_some_and(|a| a.is_live() && a.report.is_none())
+            {
+                let label = l.pick("Nahlásit spam nebo phishing", "Report spam or phishing");
+                tool(Symbol::ReportHacked, label, false)
+                    .automation_id("ReportMessage")
+                    .is_enabled(self.connection.task.is_none())
+                    .on_click(cx.callback(move |_| {
+                        Command::Network(connected::Request::AskReport(epoch, i))
+                    }))
+                    .tooltip(label)
+            } else {
+                StackPanel::new().into()
+            };
             hbox(8.)
                 .children((
                     back,
+                    report,
                     inline(if self.connection.body_task.is_some() {
                         l.pick("Načítám…", "Loading…")
                     } else if item.html.is_some() {
