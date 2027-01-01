@@ -17,9 +17,14 @@ fn clip(text: &str, limit: usize, truncated: &mut bool) -> String {
         return text.into();
     }
     *truncated = true;
-    let split = text.floor_char_boundary(limit / 2);
-    let end = text.ceil_char_boundary(text.len() - limit / 2);
-    format!("{}\n[…]\n{}", &text[..split], &text[end..])
+    const GAP: &str = "\n[…]\n";
+    if limit < GAP.len() {
+        return text[..text.floor_char_boundary(limit)].into();
+    }
+    let available = limit - GAP.len();
+    let split = text.floor_char_boundary(available / 2);
+    let end = text.ceil_char_boundary(text.len() - (available - split));
+    format!("{}{GAP}{}", &text[..split], &text[end..])
 }
 fn field(value: &str, flag: &mut bool) -> Option<String> {
     (!value.trim().is_empty()).then(|| clip(value, 2048, flag))
@@ -59,7 +64,7 @@ impl AnalysisInput {
             Body::Document(doc) => {
                 input.disabled_form = Some(false);
                 input.hidden = Some(false);
-                input.walk(doc);
+                input.walk(doc, &mut false);
                 if input.incomplete && input.disabled_form != Some(true) {
                     input.disabled_form = None;
                 }
@@ -69,24 +74,28 @@ impl AnalysisInput {
             }
             Body::Plain(s) | Body::Fallback(s) => {
                 input.incomplete = matches!(body, Body::Fallback(_));
-                let mut history = false;
-                for line in s.lines() {
-                    let trimmed = line.trim_start();
-                    if matches!(
-                        trimmed,
-                        "-----Original Message-----"
-                            | "-----Původní zpráva-----"
-                            | "-----Pôvodná správa-----"
-                    ) {
-                        history = true;
-                    }
-                    input.push(line, history || trimmed.starts_with('>'));
-                }
+                input.lines(s, false, &mut false);
             }
         }
         input.visible = clip(&input.visible, MAX_TEXT, &mut input.truncated);
         input.history = clip(&input.history, MAX_TEXT / 2, &mut input.truncated);
         input
+    }
+    fn lines(&mut self, text: &str, quoted: bool, history: &mut bool) {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if !quoted
+                && matches!(
+                    trimmed,
+                    "-----Original Message-----"
+                        | "-----Původní zpráva-----"
+                        | "-----Pôvodná správa-----"
+                )
+            {
+                *history = true;
+            }
+            self.push(line, quoted || *history || trimmed.starts_with('>'));
+        }
     }
     fn push(&mut self, s: &str, quoted: bool) {
         let dest = if quoted {
@@ -99,7 +108,7 @@ impl AnalysisInput {
         }
         dest.push_str(s);
     }
-    fn walk(&mut self, doc: &[Block]) {
+    fn walk(&mut self, doc: &[Block], history: &mut bool) {
         for b in doc {
             match b {
                 Block::Inspection {
@@ -115,11 +124,13 @@ impl AnalysisInput {
                 }
                 Block::Paragraph { runs, quote, .. } => {
                     let value = runs.iter().map(|r| r.text.as_str()).collect::<String>();
-                    self.push(&value, *quote > 0);
+                    self.lines(&value, *quote > 0, history);
                 }
                 Block::Table { cells, .. } => {
                     for cell in cells {
-                        self.walk(&cell.content);
+                        // A separator inside a cell only applies to that cell.
+                        let mut local = *history;
+                        self.walk(&cell.content, &mut local);
                     }
                 }
                 Block::Link(link) => {
@@ -180,6 +191,47 @@ mod tests {
         assert_eq!(input.links[0].domain.as_deref(), Some("example.test"));
         assert_eq!(input.links[0].label, "Prehľad");
         assert!(input.attachments.is_none() && input.authentication.is_none());
+    }
+    #[test]
+    fn clipping_includes_marker_in_utf8_budget() {
+        for text in ["a".repeat(513), "Ž🚦".repeat(100)] {
+            let mut cut = false;
+            let value = clip(&text, 512, &mut cut);
+            assert!(cut && value.len() <= 512 && value.contains("[…]"));
+            assert_eq!(value.chars().next(), text.chars().next());
+            assert_eq!(value.chars().last(), text.chars().last());
+        }
+    }
+    #[test]
+    fn original_message_boundary_is_consistent_across_formats() {
+        let mail = &demo::accounts()[0].messages[0];
+        for marker in [
+            "-----Original Message-----",
+            "-----Původní zpráva-----",
+            "-----Pôvodná správa-----",
+        ] {
+            let doc = html::convert(
+                &format!("<p>Now</p><p>{marker}</p><p>Earlier</p>"),
+                Language::En,
+            );
+            let plain = format!("Now\n{marker}\nEarlier");
+            for body in [Body::Document(&doc), Body::Plain(&plain)] {
+                let input = AnalysisInput::prepare(mail, body, None);
+                assert_eq!(input.visible, "Now");
+                assert_eq!(input.history, format!("{marker}\nEarlier"));
+            }
+        }
+    }
+    #[test]
+    fn nested_separator_keeps_following_reply_visible() {
+        let mail = &demo::accounts()[0].messages[0];
+        let doc = html::convert(
+            "<blockquote>-----Original Message-----</blockquote><p>Current</p>",
+            Language::En,
+        );
+        let input = AnalysisInput::prepare(mail, Body::Document(&doc), None);
+        assert_eq!(input.visible, "Current");
+        assert_eq!(input.history, "-----Original Message-----");
     }
     #[test]
     fn multilingual_plain_and_damaged_fallback_keep_unknowns_and_tail() {
