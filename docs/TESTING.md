@@ -2,6 +2,8 @@
 
 ## Proton Mail Bridge · #97
 
+Automatizované přepnutí spouštějte jen s již zapamatovaným testovacím účtem Microsoft a bez uloženého Protonu. Ve Windows PowerShellu 5.1 použijte `scripts\Test-BridgeUI.ps1 -Exe .\petr-mail.exe -Lang cs -Live` a zopakujte s `-Lang en`. Skript obnoví relaci Microsoftu, vyzkouší chybné nastavení, připojí simulovaný Bridge, otevře syntetickou zprávu a ověří návrat k odpovědi po přepnutí účtu. Nic neodesílá. Vyžaduje PowerShell 7 pro místní simulátor.
+
 - Na Windows s PowerShellem 7 spusťte `cargo test --locked --test bridge`. Simulátor na 127.0.0.1 používá náhodné porty a dočasný certifikát v paměti. Ověřte STARTTLS, implicitní TLS, čtení bez změny příznaků, SMTP, odmítnutí hesla a výměnu certifikátu. Simulátor zprávy nedoručuje.
 - V češtině i angličtině ověřte jednorázovou a uloženou relaci na testovacím Bridge. Po restartu zkontrolujte samostatné obnovení účtů. Vyzkoušejte změnu portu, restart Bridge a chybný certifikát. Ověřte, že odpojení Protonu neodhlásí Microsoft a jeho kalendář.
 - V obou režimech adres a s vlastní doménou zkontrolujte stránku 51 zpráv, vlastní složky, nezměněný příznak přečtení, práci s HTML i prostým textem, rychlé přepnutí účtu a oddělené výsledky hledání. Ověřte, zda se správně zachová odesílatel a citace při odpovědi. Odeslání ověřujte pouze do výslovně povolené testovací schránky. Zkontrolujte právě jednu kopii v odeslané poště. Nezaznamenávejte obsah, adresy ani přihlašovací údaje.

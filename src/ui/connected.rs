@@ -32,6 +32,7 @@ pub(super) struct WorkingDraft {
 #[derive(Default)]
 pub(super) struct Connection {
     bridge: Option<proton::Form>,
+    pub checks: Arc<minilm::Cache>,
     pub writer: Option<Arc<crate::graph::drafts::Writer>>,
     watch: Option<alerts::Watch>,
     pub writing: Option<WorkingDraft>,
@@ -426,6 +427,7 @@ impl Client {
                         }) {
                             link.writing = None;
                             link.writer = None;
+                            link.checks = Default::default();
                             link.watch = None;
                         }
                         link.body_task = None;

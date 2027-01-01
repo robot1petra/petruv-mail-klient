@@ -4,7 +4,7 @@ using namespace System.Security.Cryptography.X509Certificates
 using namespace System.Net
 using namespace System.Net.Sockets
 using namespace System.Net.Security
-param([switch]$Reject)
+param([switch]$Reject,[switch]$ReaderOnly)
 $ErrorActionPreference='Stop'
 $rsa=[RSA]::Create(2048)
 $request=[CertificateRequest]::new('CN=localhost',$rsa,[HashAlgorithmName]::SHA256,[RSASignaturePadding]::Pkcs1)
@@ -58,6 +58,7 @@ try{
     [Console]::WriteLine("$($imap.LocalEndpoint.Port) $($smtp.LocalEndpoint.Port) $([Convert]::ToBase64String($public))")
     $header="From: Sample <sample@example.org>`r`nSubject: Bridge test`r`nContent-Type: text/html; charset=utf-8`r`n`r`n"
     foreach($step in 'verify','smtp','page','body','send','wrong'){
+        if($ReaderOnly -and $step -eq 'send'){break}
         $isMail=$step -in 'send','smtp'
         if($isMail){Start-Session $smtp}else{Start-Session $imap}
         try{
