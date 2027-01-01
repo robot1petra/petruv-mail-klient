@@ -86,11 +86,12 @@ pub(crate) fn fetch_folder(
     let profile: Profile = get(
         &client,
         token,
-        endpoint(&[], "id,mail,userPrincipalName")?,
+        endpoint(&[], "id,mail,userPrincipalName,proxyAddresses")?,
         None,
-        64 * 1024,
+        256 * 1024,
     )?;
     let address = profile.verify(expected)?;
+    let reply_aliases = profile.reply_aliases(&address);
 
     let today = Local::now().date_naive();
     let inbox: Page<MailRow> = get(
@@ -119,6 +120,7 @@ pub(crate) fn fetch_folder(
     let snapshot = Snapshot {
         id: profile.id,
         address,
+        reply_aliases,
         messages,
         events,
     };
@@ -556,9 +558,31 @@ struct Profile {
     id: String,
     mail: Option<String>,
     user_principal_name: Option<String>,
+    proxy_addresses: Option<Vec<String>>,
 }
 
 impl Profile {
+    // Only for excluding self from Reply All. Never use aliases for authentication.
+    fn reply_aliases(&self, primary: &str) -> Vec<String> {
+        let login = self
+            .user_principal_name
+            .as_deref()
+            .filter(|s| crate::connection::valid_address(s));
+        self.proxy_addresses
+            .iter()
+            .flatten()
+            .filter_map(|entry| {
+                let (kind, address) = entry.split_once(':')?;
+                kind.eq_ignore_ascii_case("smtp").then(|| address.trim())
+            })
+            .chain(login)
+            .filter(|a| crate::mailbox::address_ok(a) && !a.eq_ignore_ascii_case(primary))
+            .map(str::to_ascii_lowercase)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
     fn verify(&self, expected: Identity<'_>) -> Result<String, GraphError> {
         validate_id(&self.id)?;
         let address = self.address()?;
@@ -949,6 +973,30 @@ mod tests {
             Err(GraphError::Throttled)
         );
         assert_eq!(check_status(StatusCode::FOUND), Err(GraphError::Service));
+    }
+
+    #[test]
+    fn only_valid_login_and_smtp_aliases_are_used_for_reply_all() {
+        let mut profile: Profile = serde_json::from_value(json!({
+            "id":"123", "mail":"box@example.test", "userPrincipalName":"Login@example.test",
+            "proxyAddresses":["SMTP:BOX@example.test","smtp:alias@example.test","SmTp:ALIAS@example.test",
+                "sip:chat@example.test","X500:old@example.test","smtp:bad;two@example.test","smtp:", "broken"],
+            "otherMails":["external@example.test"]
+        })).unwrap();
+        let primary = profile
+            .verify(Identity::Login("login@example.test"))
+            .unwrap();
+        assert_eq!(
+            profile.reply_aliases(&primary),
+            ["alias@example.test", "login@example.test"]
+        );
+        assert_eq!(
+            profile.verify(Identity::Login("alias@example.test")),
+            Err(GraphError::WrongAccount)
+        );
+        profile.proxy_addresses = None;
+        profile.user_principal_name = Some("guest#EXT#@example.test".into());
+        assert!(profile.reply_aliases(&primary).is_empty());
     }
 
     #[test]

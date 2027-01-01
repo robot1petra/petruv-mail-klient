@@ -517,6 +517,7 @@ impl Account {
         let mut data = Snapshot {
             id: "local".into(),
             address: address.clone(),
+            reply_aliases: vec!["alias@example.test".into(), "login@example.test".into()],
             messages: vec![Message {
                 id: "A".into(),
                 subject: "Pilot · 123".into(),
@@ -568,6 +569,17 @@ impl Account {
         let mut fallback = data.messages[0].clone();
         fallback.id = "B".into();
         fallback.subject = "Pilot · 456".into();
+        fallback.from = "writer@outside.test".into();
+        fallback.to_recipients = vec![
+            data.address.clone(),
+            "ALIAS@example.test".into(),
+            "guest@outside.test".into(),
+        ];
+        fallback.cc_recipients = vec![
+            "Login@example.test".into(),
+            "GUEST@outside.test".into(),
+            "team@outside.test".into(),
+        ];
         fallback.preview.clear();
         fallback.attachment = false;
         data.messages.push(fallback);

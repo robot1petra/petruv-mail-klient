@@ -151,7 +151,7 @@ enum Mode {
     Forward,
 }
 
-fn address_ok(raw: &str) -> bool {
+pub(crate) fn address_ok(raw: &str) -> bool {
     let Some((user, domain)) = raw.split_once('@') else {
         return false;
     };
@@ -194,7 +194,7 @@ fn recipients(item: &Item) -> Option<[Vec<String>; 3]> {
     (!seen.is_empty() && seen.len() <= 500).then_some(lists)
 }
 
-fn reply_targets(item: &Item, me: &str, all: bool) -> (String, String, bool) {
+fn reply_targets(item: &Item, me: &str, aliases: &[String], all: bool) -> (String, String, bool) {
     let m = &item.mail;
     let own = m.from.eq_ignore_ascii_case(me);
     let primary = if !m.reply_to.is_empty() {
@@ -213,6 +213,7 @@ fn reply_targets(item: &Item, me: &str, all: bool) -> (String, String, bool) {
     let mut seen = std::collections::HashSet::new();
     if all {
         seen.insert(me.to_ascii_lowercase());
+        seen.extend(aliases.iter().map(|a| a.to_ascii_lowercase()));
     }
     let mut collect = |list: &[String]| {
         list.iter()
@@ -287,6 +288,7 @@ fn preview(text: &str) -> String {
 
 pub struct Mailbox {
     pub address: String,
+    reply_aliases: Vec<String>,
     pub events: Vec<Event>,
     // Slot numbers never change. Removing a message only changes its folder.
     pub items: Rc<Vec<Rc<Item>>>,
@@ -380,6 +382,7 @@ impl Mailbox {
         }
         let mut state = Self {
             address: snapshot.address,
+            reply_aliases: snapshot.reply_aliases,
             events: snapshot.events,
             incoming: items.len(),
             read_only,
@@ -459,7 +462,12 @@ impl Mailbox {
             let original = &self.items[i];
             let m = &original.mail;
             if !forward {
-                (to, cc, review) = reply_targets(original, &self.address, mode == Mode::All);
+                (to, cc, review) = reply_targets(
+                    original,
+                    &self.address,
+                    &self.reply_aliases,
+                    mode == Mode::All,
+                );
             }
             subject = format!("{} {}", if forward { "Fwd:" } else { "Re:" }, m.subject);
             quote = safe_quote(original);
@@ -1013,6 +1021,48 @@ mod tests {
         s.move_focused(s.epoch, s.revision, 0, Folder::Deleted);
         assert_eq!(s.active().items[0].folder, Folder::Inbox);
     }
+    #[test]
+    fn reply_all_uses_current_aliases_only_and_preserves_original_addresses() {
+        let mut session = Session::default();
+        let mut snapshot = demo::accounts().remove(0);
+        snapshot.messages.truncate(1);
+        snapshot.reply_aliases = vec!["alias@example.test".into(), "login@example.test".into()];
+        let m = &mut snapshot.messages[0];
+        m.from = "writer@outside.test".into();
+        m.reply_to = vec!["Alias@example.test".into(), "contact@outside.test".into()];
+        m.to_recipients = vec![
+            snapshot.address.clone(),
+            "ALIAS@example.test".into(),
+            "alias+tag@example.test".into(),
+        ];
+        m.cc_recipients = vec![
+            "LOGIN@example.test".into(),
+            "CONTACT@outside.test".into(),
+            "team@outside.test".into(),
+        ];
+        session.replace_inbox(snapshot.clone(), Language::En);
+        session.dispatch(session.epoch, Open(0));
+        let a = session.active();
+        let draft = a.prepare(&Action::ReplyAll(0)).unwrap();
+        assert_eq!(draft.mail.from, snapshot.address);
+        assert_eq!(draft.to, "contact@outside.test; alias+tag@example.test");
+        assert_eq!(draft.cc, "team@outside.test");
+        assert!(draft.review && draft.bcc.is_empty());
+        assert_eq!(
+            a.prepare(&Reply(0)).unwrap().to,
+            "Alias@example.test; contact@outside.test"
+        );
+        snapshot.reply_aliases.clear();
+        session.replace_inbox(snapshot, Language::En);
+        session.dispatch(session.epoch, Open(0));
+        let refreshed = session.active().prepare(&Action::ReplyAll(0)).unwrap();
+        assert_eq!(
+            refreshed.to,
+            "Alias@example.test; contact@outside.test; alias+tag@example.test"
+        );
+        assert_eq!(refreshed.cc, "LOGIN@example.test; team@outside.test");
+    }
+
     #[test]
     fn connected_preparation_keeps_drafts_out_of_server_rows() {
         use Action::{Forward, ReplyAll, Write};

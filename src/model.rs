@@ -4,6 +4,7 @@ use chrono::{DateTime, Local};
 pub struct Snapshot {
     pub id: String,
     pub address: String,
+    pub reply_aliases: Vec<String>,
     pub messages: Vec<Message>,
     pub events: Vec<Event>,
 }

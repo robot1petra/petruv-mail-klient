@@ -255,6 +255,7 @@ pub fn accounts() -> Vec<Snapshot> {
     .map(|(id, address, count)| Snapshot {
         id: id.into(),
         address: address.into(),
+        reply_aliases: Vec::new(),
         messages: inbox(id, count, today),
         events: events(id, today),
     })
