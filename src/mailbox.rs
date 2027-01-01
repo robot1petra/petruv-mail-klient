@@ -103,6 +103,25 @@ pub struct Item {
     search: String,
 }
 impl Item {
+    pub(crate) fn edit(&mut self, field: Field, text: String) {
+        match field {
+            Field::To | Field::Cc | Field::Bcc => {
+                self.approved = false;
+                let target = match field {
+                    Field::To => &mut self.to,
+                    Field::Cc => &mut self.cc,
+                    _ => &mut self.bcc,
+                };
+                *target = text;
+            }
+            Field::Subject => self.mail.subject = text,
+            Field::Body => {
+                self.mail.preview = text.chars().take(100).collect();
+                self.body = text;
+            }
+        }
+    }
+
     fn index(&mut self) {
         self.search = format!(
             "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
@@ -408,7 +427,27 @@ impl Mailbox {
         }
         self.visible = Rc::new(rows);
     }
-    fn compose(&mut self, source: Option<usize>, mode: Mode) {
+    // Prepare a separate item without inserting it among server messages.
+    // Only the currently open inspected message may supply a quotation.
+    #[cfg(any(windows, test))]
+    pub(crate) fn prepare(&self, action: &Action) -> Option<Item> {
+        if !self.read_only {
+            return None;
+        }
+        let (i, mode) = match *action {
+            Action::Write => return Some(self.make_draft(None, Mode::New)),
+            Action::Reply(i) => (i, Mode::Reply),
+            Action::ReplyAll(i) => (i, Mode::All),
+            Action::Forward(i) => (i, Mode::Forward),
+            _ => return None,
+        };
+        let original = self.items.get(i)?;
+        if self.selected != Some(i) || original.folder == Folder::Drafts {
+            return None;
+        }
+        Some(self.make_draft(Some(i), mode))
+    }
+    fn make_draft(&self, source: Option<usize>, mode: Mode) -> Item {
         let forward = mode == Mode::Forward;
         let mut cc = String::new();
         let mut review = false;
@@ -440,7 +479,7 @@ impl Mailbox {
             read_receipt_requested: Some(false),
             attachment: false,
         };
-        let mut item = Item {
+        Item {
             origin: origin::Origin::Unknown,
             mail,
             folder: Folder::Drafts,
@@ -458,7 +497,11 @@ impl Mailbox {
             source,
             reply_all: mode == Mode::All,
             search: String::new(),
-        };
+        }
+    }
+    fn compose(&mut self, source: Option<usize>, mode: Mode) {
+        let id = self.items.len();
+        let mut item = self.make_draft(source, mode);
         item.index();
         Rc::make_mut(&mut self.items).push(Rc::new(item));
         self.selected = Some(id);
@@ -527,25 +570,7 @@ impl Mailbox {
             Forward(i) if active(i) && !draft(i) => self.compose(Some(i), Mode::Forward),
             Edit(i, field, text) if draft(i) => {
                 let item = self.item_mut(i);
-                match field {
-                    Field::To => {
-                        item.to = text;
-                        item.approved = false;
-                    }
-                    Field::Cc => {
-                        item.cc = text;
-                        item.approved = false;
-                    }
-                    Field::Bcc => {
-                        item.bcc = text;
-                        item.approved = false;
-                    }
-                    Field::Subject => item.mail.subject = text,
-                    Field::Body => {
-                        item.mail.preview = text.chars().take(100).collect();
-                        item.body = text;
-                    }
-                }
+                item.edit(field, text);
                 item.index();
                 if self.folder != F::Drafts && self.query.is_empty() {
                     return;
@@ -988,6 +1013,57 @@ mod tests {
         s.move_focused(s.epoch, s.revision, 0, Folder::Deleted);
         assert_eq!(s.active().items[0].folder, Folder::Inbox);
     }
+    #[test]
+    fn connected_preparation_keeps_drafts_out_of_server_rows() {
+        use Action::{Forward, ReplyAll, Write};
+        let mut session = Session::default();
+        let mut snapshot = demo::accounts().remove(0);
+        snapshot.messages.truncate(2);
+        let me = snapshot.address.clone();
+        let m = &mut snapshot.messages[0];
+        m.from = "from@example.test".into();
+        m.reply_to = vec!["reply@elsewhere.test".into()];
+        m.to_recipients = vec![me.clone(), "other@example.test".into()];
+        m.cc_recipients = vec!["OTHER@example.test".into(), "third@example.test".into()];
+        session.replace_inbox(snapshot, Language::En);
+        assert!(session.active().prepare(&Reply(0)).is_none());
+        session.dispatch(session.epoch, Open(0));
+        session.set_document(
+            0,
+            crate::html::convert(
+                "<p>VISIBLE</p><p hidden>PRIVATE</p><img src='cid:test'>",
+                Language::En,
+            ),
+        );
+        let a = session.active();
+        let mut draft = a.prepare(&ReplyAll(0)).unwrap();
+        assert_eq!(draft.mail.from, me);
+        assert_eq!(draft.to, "reply@elsewhere.test; other@example.test");
+        assert_eq!(draft.cc, "third@example.test");
+        assert!(draft.review && draft.bcc.is_empty() && !draft.mail.attachment);
+        assert!(draft.quote.contains("VISIBLE") && !draft.quote.contains("PRIVATE"));
+        draft.approved = true;
+        draft.edit(Field::To, "changed@example.test".into());
+        assert!(!draft.approved);
+        let f = a.prepare(&Forward(0)).unwrap();
+        assert!(f.to.is_empty() && f.cc.is_empty() && f.bcc.is_empty() && f.attachments.is_none());
+        assert_eq!(f.quote, draft.quote);
+        assert_eq!(a.prepare(&Reply(0)).unwrap().to, "reply@elsewhere.test");
+        assert!(a.prepare(&Reply(1)).is_none() && a.prepare(&Send(0)).is_none());
+        assert!(a.prepare(&Write).unwrap().quote.is_empty());
+        assert_eq!(a.items.len(), 2);
+        assert_eq!(a.selected, Some(0));
+        session.set_body(0, "UNVERIFIED".into());
+        assert!(
+            session
+                .active()
+                .prepare(&Forward(0))
+                .unwrap()
+                .quote
+                .is_empty()
+        );
+    }
+
     #[test]
     fn unverified_text_cannot_leak_into_previews_search_or_quotes() {
         let mut session = Session::default();

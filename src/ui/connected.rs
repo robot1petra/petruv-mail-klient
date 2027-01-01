@@ -15,8 +15,18 @@ pub(super) struct Pictures {
     pub failed: bool,
 }
 
+pub(super) struct WorkingDraft {
+    pub item: Item,
+    // Keep the original headers bound to this draft across list refreshes.
+    pub original: Option<Rc<Item>>,
+    pub visible: bool,
+    pub confirming: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Connection {
+    pub writing: Option<WorkingDraft>,
+    pub edit_version: u64,
     pub period_task: Option<ComponentTask>,
     period_request: u64,
     pub directories: Vec<Arc<Directory>>,
@@ -215,6 +225,15 @@ impl Client {
                 link.task = None;
                 match result {
                     Ok(account) => {
+                        if !link.account.as_ref().is_some_and(|prior| {
+                            prior.data.id == account.data.id
+                                && prior
+                                    .data
+                                    .address
+                                    .eq_ignore_ascii_case(&account.data.address)
+                        }) {
+                            link.writing = None;
+                        }
                         link.body_task = None;
                         link.body_error = None;
                         link.attachment_task = None;
@@ -959,6 +978,29 @@ impl Client {
                     b.padding(Thickness::new(0., 0., 0., 3.))
                 }
                 .into(),
+            );
+        }
+        if !self.calendar && self.connection.directories.is_empty() {
+            let resume = self.connection.writing.is_some();
+            let label = if resume {
+                l.pick("Pokračovat v psaní", "Resume writing")
+            } else {
+                l.pick("Nová zpráva", "New message")
+            };
+            tabs.push(
+                tool(
+                    if resume { Symbol::Edit } else { Symbol::Add },
+                    label,
+                    self.width >= 1170.,
+                )
+                .automation_id(if resume {
+                    "ResumeLocalDraft"
+                } else {
+                    "NewLocalDraft"
+                })
+                .is_enabled(self.connection.task.is_none())
+                .on_click(cx.message(Command::Prepare(epoch, Action::Write)))
+                .tooltip(label),
             );
         }
         if !self.calendar

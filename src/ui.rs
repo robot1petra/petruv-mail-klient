@@ -30,6 +30,8 @@ pub enum Command {
     SpiralMark(u64, u64, Option<String>),
     Account(usize),
     Mail(u64, Action),
+    Prepare(u64, Action),
+    Working(u64, u64, Action),
     RowMove(u64, u64, usize, Folder),
     FocusRow(u64, u64, usize),
     Fold,
@@ -218,6 +220,69 @@ impl Component for Client {
                 }
             }
             _ if self.session.accounts.is_empty() || self.connection.task.is_some() => {}
+            Command::Working(epoch, version, action) => {
+                let link = &mut self.connection;
+                if epoch != self.session.epoch || version != link.edit_version {
+                    return;
+                }
+                let Some(draft) = link.writing.as_mut().filter(|d| d.visible) else {
+                    return;
+                };
+                match action {
+                    Action::Confirm(_, discard) if draft.confirming => {
+                        if discard {
+                            link.writing = None;
+                        } else {
+                            draft.confirming = false;
+                        }
+                    }
+                    Action::Cancel => draft.confirming = true,
+                    Action::Close => draft.visible = false,
+                    Action::Edit(_, field, value) if !draft.confirming => {
+                        draft.item.edit(field, value)
+                    }
+                    Action::ApproveRecipients(_) if draft.item.review => draft.item.approved = true,
+                    _ => {}
+                }
+            }
+            _ if self.connection.writing.as_ref().is_some_and(|d| d.visible) => {}
+            Command::Prepare(epoch, action) => {
+                let link = &mut self.connection;
+                if epoch != self.session.epoch
+                    || link.account.is_none()
+                    || self.calendar
+                    || !link.directories.is_empty()
+                {
+                    return;
+                }
+                if let Some(draft) = link.writing.as_mut() {
+                    if !matches!(action, Action::Write) {
+                        return;
+                    }
+                    draft.visible = true;
+                    draft.confirming = false;
+                } else {
+                    if !matches!(action, Action::Write)
+                        && (link.body_task.is_some() || link.body_error.is_some())
+                    {
+                        return;
+                    }
+                    let a = self.session.active();
+                    let Some(item) = a.prepare(&action) else {
+                        return;
+                    };
+                    let original = item.source.map(|i| a.items[i].clone());
+                    link.writing = Some(connected::WorkingDraft {
+                        item,
+                        original,
+                        visible: true,
+                        confirming: false,
+                    });
+                }
+                link.edit_version += 1;
+                link.pictures = Default::default();
+                self.logo = false;
+            }
             Command::CancelLink => {}
             Command::CheckLink(epoch, index, choice) => {
                 let a = self.session.active();
@@ -480,6 +545,18 @@ impl Component for Client {
             );
         }
         let a = self.session.active();
+        if let Some(draft) = self.connection.writing.as_ref().filter(|d| d.visible) {
+            let focus = if draft.item.to.is_empty() {
+                self.to.clone()
+            } else {
+                self.body.clone()
+            };
+            cx.use_effect("focus-working", self.connection.edit_version, move || {
+                let _ = focus.request_focus();
+                None
+            });
+            return self.working_editor(cx, draft);
+        }
         let layout = Layout::new(self.width, self.folded);
         let draft = a
             .selected
