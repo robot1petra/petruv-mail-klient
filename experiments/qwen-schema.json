@@ -1,0 +1,58 @@
+{
+  "type": "object",
+  "properties": {
+    "risk": {
+      "type": "string",
+      "enum": [
+        "Unknown",
+        "Low",
+        "Medium",
+        "High",
+        "Critical"
+      ]
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "pressure",
+          "fear",
+          "authority",
+          "secrecy",
+          "login",
+          "mfa",
+          "payment",
+          "account_change",
+          "invoice",
+          "voucher",
+          "delivery",
+          "document",
+          "prize",
+          "support",
+          "qr"
+        ]
+      },
+      "maxItems": 5
+    },
+    "requested_action": {
+      "type": "string",
+      "enum": [
+        "none",
+        "reply",
+        "open_link",
+        "open_attachment",
+        "sign_in",
+        "payment",
+        "share_data",
+        "unknown"
+      ]
+    }
+  },
+  "required": [
+    "risk",
+    "categories",
+    "requested_action"
+  ],
+  "additionalProperties": false
+}

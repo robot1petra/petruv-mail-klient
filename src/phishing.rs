@@ -16,6 +16,8 @@ pub const BUILD: &str = match (
 
 #[cfg(any(test, windows))]
 mod input;
+#[cfg(feature = "phishing-qwen")]
+pub mod qwen;
 #[cfg(any(test, windows))]
 pub mod rules;
 #[cfg(any(test, windows))]
@@ -54,6 +56,7 @@ pub struct Authentication {
     pub dmarc: Option<bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "phishing-qwen", derive(serde::Deserialize))]
 pub enum Risk {
     Unknown,
     Low,
@@ -62,6 +65,8 @@ pub enum Risk {
     Critical,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "phishing-qwen", derive(serde::Deserialize))]
+#[cfg_attr(feature = "phishing-qwen", serde(rename_all = "snake_case"))]
 pub enum Category {
     Pressure,
     Fear,
