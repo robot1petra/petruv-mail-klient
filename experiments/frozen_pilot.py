@@ -60,7 +60,54 @@ def negative_cutoff(y, scores):
     return float(np.nextafter(negatives[len(negatives) // 20], np.inf))
 
 
-def folds(x, y, family, a0):
+RULES = "80e6612db556701c32ad2a0d3fb3d9db1638b10c597368f8e8fc088e37ba3bfa"
+TREE = dict(objective="binary", deterministic=True, force_col_wise=True, seed=122,
+            num_threads=1, num_leaves=5, min_data_in_leaf=10, learning_rate=0.1,
+            lambda_l2=1.0, verbosity=-1)
+
+
+def trees(x, y, predict):
+    import lightgbm as lgb
+    if set(y) != {0, 1} or not np.isfinite(x).all():
+        raise ValueError("invalid training set")
+    weights = np.where(y, 0.5 / y.sum(), 0.5 / (len(y) - y.sum())) * len(y)
+    train = lgb.Dataset(x, label=y, weight=weights)
+    model = lgb.train(TREE, train, num_boost_round=30)
+    return model.predict(predict, raw_score=True, num_threads=1)
+
+
+def technical_features(raw, keys):
+    if digest(raw) != RULES:
+        raise ValueError("unapproved technical pilot")
+    data = parse(raw)
+    if set(keys) != set(data):
+        raise ValueError("wrong membership")
+    return np.array([[data[k]["risk"] != "Low", data[k]["truncated"],
+                      len(data[k]["reasons"])] for k in keys], dtype=float)
+
+
+def hard_examples(y, family, a0):
+    # Within this fit only, withhold each negative family before calibrating A0.
+    hard = np.zeros(len(y), dtype=bool)
+    for group in sorted(set(family[y == 0])):
+        selected = family == group
+        train = ~selected
+        if set(y[train]) != {0, 1}:
+            continue
+        point = cutoff(y[train], a0[train])
+        if point is not None:
+            hard |= selected & (y == 0) & (a0 >= point)
+    return hard
+
+
+def folds(x, y, family, a0, fit_model=logistic, upweight=False):
+    def score(fit, predict):
+        indexes = np.flatnonzero(fit)
+        if upweight:
+            hard = hard_examples(y[fit], family[fit], a0[fit])
+            indexes = np.repeat(indexes, 1 + 2 * hard)
+        return fit_model(x[indexes], y[indexes], x[predict])
+
     for group in sorted(set(family)):
         test = family == group
         train = ~test
@@ -68,8 +115,8 @@ def folds(x, y, family, a0):
         for inner in sorted(set(family[train])):
             valid = family == inner
             fit = train & ~valid
-            calibration[valid] = logistic(x[fit], y[fit], x[valid])
-        yield (group, np.flatnonzero(test), logistic(x[train], y[train], x[test]),
+            calibration[valid] = score(fit, valid)
+        yield (group, np.flatnonzero(test), score(train, test),
                cutoff(y[train], calibration[train]), cutoff(y[train], a0[train]),
                negative_cutoff(y[train], calibration[train]))
 
@@ -88,7 +135,7 @@ def summarize(rows, labels):
     return totals
 
 
-def run(dataset, models, baseline):
+def run(dataset, models, baseline, technical=None):
     texts = {}
     for line in pinned(dataset, "dev.jsonl").splitlines():
         item = parse(line)
@@ -122,20 +169,45 @@ def run(dataset, models, baseline):
                                        ("A1_negative_control", float(score), neg)):
                 rows[name][k] = dict(score=value, threshold=point,
                                      alert=point is not None and value >= point)
+    if technical is not None:
+        signals = technical_features(technical.read_bytes(), keys)
+        for name, matrix, model, upweight in (
+            ("A2", x, trees, False),
+            ("A2_rules", np.column_stack((x, signals)), trees, False),
+            ("A1_hard", x, logistic, True),
+            ("A2_hard", x, trees, True),
+        ):
+            rows[name] = {}
+            rows[name + "_negative_control"] = {}
+            for _, indexes, scores, cut, _, neg in folds(matrix, y, family, a0, model, upweight):
+                for i, score in zip(indexes, scores, strict=True):
+                    for suffix, point in (("", cut), ("_negative_control", neg)):
+                        rows[name + suffix][keys[i]] = dict(
+                            score=float(score), threshold=point,
+                            alert=point is not None and float(score) >= point)
     if any(set(data) != set(labels) for data in rows.values()):
         raise ValueError("incomplete predictions")
-    return dict(rehearsal_only=True, partition="dev", l2=L2, steps=STEPS, seed=None,
+    report = dict(rehearsal_only=True, partition="dev", l2=L2, steps=STEPS, seed=None,
                 input_sha256=TEXT, a0_sha256=A0, max_chunks=max(map(len, vectors)),
-                metrics={name: summarize(data, labels) for name, data in rows.items()}), rows
+                metrics={name: summarize(data, labels) for name, data in rows.items()})
+    if technical is not None:
+        report["outer_hard_counts"] = {
+            str(group): int(hard_examples(y[family != group], family[family != group],
+                                          a0[family != group]).sum())
+            for group in sorted(set(family))}
+    return report, rows
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for arg in ("dataset", "models", "baseline", "output"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument("--technical", type=Path, help="also fit A2 with and without rule output")
     args = parser.parse_args()
     args.output.mkdir()
-    report, predictions = run(args.dataset, args.models, args.baseline)
+    report, predictions = run(args.dataset, args.models, args.baseline, args.technical)
+    if args.technical:
+        report.update(tree=TREE, rounds=30, technical_sha256=RULES)
     for name, data in predictions.items():
         (args.output / (name + ".json")).write_bytes(encode(data))
     (args.output / "summary.json").write_bytes(encode(report))

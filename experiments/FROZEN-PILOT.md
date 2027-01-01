@@ -34,4 +34,27 @@ Each outer evaluation excludes one whole family. A0 uses the pinned INT8 categor
 
 An unavailable threshold never raises an alert. The post-hoc control sets the threshold just above the highest negative score that must be rejected to respect the validation budget, even if it detects no positive. It is a diagnostic only. The nominal FPR budget applies to calibration, with no guarantee on a held-out family.
 
-A0 at 5% detected 17/30 CS, 11/30 EN and 16/30 SK. All five false positives were English marketing cases. Only 6/30 classic and 10/30 impersonation examples were detected, compared with 28/30 without a link. The seven artificial families each represent a single class. This strongly confounds class and template. Do not select a model from these numbers. The 60% development and 90% user goals remain unmet. A2, hard-negative sampling, training on cleared data and independent evaluation remain open.
+A0 at 5% detected 17/30 CS, 11/30 EN and 16/30 SK. All five false positives were English marketing cases. Only 6/30 classic and 10/30 impersonation examples were detected, compared with 28/30 without a link. The seven artificial families each represent a single class. This strongly confounds class and template. Do not select a model from these numbers. The 60% development and 90% user goals remain unmet. Training on cleared data and independent evaluation remain open.
+
+## LightGBM and hard-negative controls
+
+Install the optional experiment-only wheels `lightgbm==4.6.0` and `scipy==1.15.3` alongside the existing CPU dependencies. Use the rule output from [DEV-PILOT.md](DEV-PILOT.md).
+
+```powershell
+python -B experiments/frozen_pilot.py .build/ph-rehearsal-v1 .build/ph-models .build/dev-int8 .build/frozen-a2 --technical .build/rules-dev.json
+```
+
+[Extended counts](frozen-a2-dev.json) cover 12 sets of decisions. Two CPU runs had identical hashes for all 12 score files and summary (SHA-256 ebffd43d65a005e137509834205907bf9718d9c2b90f78528fe92443cf82404d). A2 uses 30 boosting rounds, five leaves, a minimum of 10 examples per leaf, seed 122 and one thread. All variants use the same seven outer groups. The separate technical run adds the non-low risk indicator, truncation flag and number of reasons. Every case had low risk, full input and zero reasons. Individual authentication and link signals are unavailable in this fixture, so the incremental effect of metadata remains unknown.
+
+| Method | Detected / 90 | False alerts / 120 | No usable threshold / 210 |
+|---|---:|---:|---:|
+| A2 | 7 | 0 | 120 |
+| A2 plus rule outputs | 7 | 0 | 120 |
+| A1 hard negatives | 0 | 1 | 150 |
+| A2 hard negatives | 0 | 0 | 120 |
+
+The seven A2 detections were all English. A2 plus rules produced byte-identical predictions. A2 with negative-only calibration detected 7/90 with zero false alerts, including with hard-negative weighting.
+
+For each fit, withhold each legitimate family in turn and calibrate A0 on the remaining training families. Triple the representation of false positives only in that fit. The outer fits selected five cases each except the fit excluding marketing, which selected none. The artificial legitimate templates describe ordinary editing, a bus departure, a completed backup and an exhibition. There are no separate invoice families. No errors from the outer evaluation entered fitting. The hard-negative comparison is exploratory.
+
+No method meets the development targets. The next comparison needs more independent campaigns with authentic languages and diverse technical evidence. Do not treat uncalibrated cases as successful decisions or enable warnings.

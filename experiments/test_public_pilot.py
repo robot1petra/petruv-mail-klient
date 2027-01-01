@@ -35,6 +35,31 @@ class FrozenTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pool(bad)
 
+    def test_training_errors_only_and_rules_pin(self):
+        from frozen_pilot import hard_examples, technical_features
+        family = np.repeat(np.arange(4), 2)
+        y = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+        a0 = np.array([.95, .2, .1, .2, .9, .8, .7, .6])
+        np.testing.assert_array_equal(hard_examples(y, family, a0),
+                                      [True, False, False, False, False, False, False, False])
+        with self.assertRaises(ValueError):
+            technical_features(b"{}", ["unknown"])
+
+    def test_long_last_passage(self):
+        from frozen_pilot import pool
+        from segments import chunks
+
+        class Tokenizer:
+            def encode(self, part, add_special_tokens):
+                from types import SimpleNamespace
+                return SimpleNamespace(ids=[7] * len(part))
+
+        tokens = list(chunks(Tokenizer(), 0, 2, "a" * 1300 + "\nend"))
+        self.assertTrue(all(len(item) <= 128 for item in tokens))
+        self.assertEqual(tokens[-1], [0, 7, 7, 7, 2])
+        vectors = np.array([[len(item)] for item in tokens])
+        self.assertEqual(pool(vectors)[-1], 5)
+
     def test_ties_and_no_usable_threshold(self):
         from frozen_pilot import cutoff, negative_cutoff
         y = np.array([0]*20 + [1])
