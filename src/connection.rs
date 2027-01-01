@@ -295,6 +295,11 @@ impl Account {
     }
 
     pub fn open_folder(&self, folder: Folder) -> Result<Self, Failure> {
+        // The isolated --self-test mailbox has one deliberately unavailable
+        // folder so the UI can exercise a failed navigation without a server.
+        if matches!(self.source, Source::Local) && folder == Folder::Junk {
+            return Err(Failure::Read(GraphError::Network));
+        }
         self.load_list(folder, None)
     }
     pub fn browse(

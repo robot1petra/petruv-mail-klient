@@ -111,6 +111,16 @@ function Wait-PilotControl([string[]] $Ids, [string] $Absent = '') {
             $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
             if ($root.Current.ProcessId -ne $app.Id) { throw 'Window mismatch.' }
             if (Find-PilotControl $root 'PilotBusy') { continue }
+            if ($Ids -contains 'OpenDirectory0') {
+                # Only report fixed control IDs. Folder names and error text
+                # from a live mailbox must never enter the test log.
+                foreach ($outcome in 'PilotListNetworkError','PilotListThrottled','PilotListServiceError','PilotListInvalidData','PilotListError','PilotError','FoldersEmpty') {
+                    if (Find-PilotControl $root $outcome) {
+                        $script:stage = "folder directory returned $outcome"
+                        throw 'Directory not available.'
+                    }
+                }
+            }
             if ($Absent -and (Find-PilotControl $root $Absent)) { continue }
             foreach ($id in $Ids) {
                 $item = Find-PilotControl $root $id
@@ -1984,8 +1994,21 @@ try {
                 if ($beforeInline[$id] -ne $afterInline[$id]) { throw "Recreated $id during inline display." }
             }
             Write-Host 'PASS  Inline image retained paragraphs, copy panel, inspection, reader and list.'
+            if (!$owned -or $Live -or !(Get-PilotElements 'PilotLocal')) { throw 'Synthetic mailbox required.' }
+            Invoke-PilotButton 'PilotFolderJunk'
+            [void](Wait-PilotControl 'PilotListNetworkError')
+            $stage = 'checking that a failed folder request preserves the open reader'
+            $afterFailure = Get-InlineReaderIdentity
+            foreach ($id in $afterInline.Keys) {
+                if ($afterInline[$id] -ne $afterFailure[$id]) { throw "Recreated $id after folder failure." }
+            }
+            foreach ($id in 'PilotListInbox','PilotBody','InlineRendered','InlinePicture','AttachmentName') {
+                if (!(Get-PilotElements $id)) { throw "Lost $id after folder failure." }
+            }
+            Write-Host 'PASS  Failed folder navigation retained inbox, formatted text, attachment and inline image.'
             Invoke-PilotButton 'PilotMessage1'
             [void](Wait-PilotControl 'PilotBodyLoading')
+            if (Get-PilotElements 'PilotListNetworkError') { throw 'Stale folder error after new selection.' }
             $notice = Wait-PilotControl 'IncompleteInspection'
             $fallback = Wait-PilotControl 'PilotBody'
             $stage = 'checking fallback text and removal of previous HTML metadata'

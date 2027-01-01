@@ -538,7 +538,7 @@ impl Client {
                     .automation_id(
                         if item.html.is_some()
                             && self.connection.body_task.is_none()
-                            && self.connection.error.is_none()
+                            && self.connection.body_error.is_none()
                         {
                             "PilotBody"
                         } else {
@@ -762,7 +762,7 @@ impl Client {
         }
         if let Some(blocks) = &item.html
             && (!read_only
-                || (self.connection.body_task.is_none() && self.connection.error.is_none()))
+                || (self.connection.body_task.is_none() && self.connection.body_error.is_none()))
         {
             reader_notices(blocks, l, &mut pieces);
             if blocks.iter().any(|b| {
@@ -916,7 +916,7 @@ impl Client {
                         .automation_id("PilotBodyLoading")
                         .into(),
                 );
-            } else if let Some(error) = self.connection.error {
+            } else if let Some(error) = self.connection.body_error {
                 pieces.push(warning(connected::explain(error, l).to_owned()));
             } else {
                 plain_notices(&item.plain_locations, l, &mut pieces);
