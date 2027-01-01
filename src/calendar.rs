@@ -68,7 +68,7 @@ fn week_covers_monday_to_sunday_while_agenda_starts_on_selection() {
 
 #[cfg(any(windows, test))]
 pub(crate) mod layout {
-    use chrono::{DateTime, NaiveDate, TimeZone, Timelike};
+    use chrono::{DateTime, NaiveDate, NaiveTime, Offset, TimeZone, Timelike};
     use std::ops::Range;
 
     /// Two clockwise revolutions on a continuous, inward Archimedean spiral.
@@ -122,6 +122,45 @@ pub(crate) mod layout {
             to = (from + elapsed.div_ceil(60)).min(DAY);
         }
         Some(from..to)
+    }
+
+    // Use the true local endpoints, not the rounded minimum hit area on the dial.
+    // A midnight end belongs only to the day that just finished.
+    pub(crate) fn day_label<T: TimeZone>(
+        day: NaiveDate,
+        start: &DateTime<T>,
+        end: &DateTime<T>,
+        all_day: Option<&str>,
+    ) -> String {
+        let earlier = start.date_naive() < day;
+        let later = end.date_naive() > day;
+        let continues =
+            later && (day.succ_opt() != Some(end.date_naive()) || end.time() != NaiveTime::MIN);
+        let left = if earlier { "← " } else { "" };
+        let right = if continues { " →" } else { "" };
+        if let Some(label) = all_day {
+            return format!("{left}{label}{right}");
+        }
+        let offset_change = start.offset().fix() != end.offset().fix();
+        let clock = |t: &DateTime<T>| {
+            let mut label = format!("{:02}:{:02}", t.hour(), t.minute());
+            if offset_change
+                || matches!(
+                    t.timezone().from_local_datetime(&t.naive_local()),
+                    chrono::LocalResult::Ambiguous(..)
+                )
+            {
+                label.push_str(&format!(" UTC{}", t.offset().fix()));
+            }
+            label
+        };
+        let from = if earlier {
+            "00:00".into()
+        } else {
+            clock(start)
+        };
+        let until = if later { "24:00".into() } else { clock(end) };
+        format!("{left}{from}–{until}{right}")
     }
 
     #[derive(Debug, PartialEq)]
@@ -237,7 +276,7 @@ pub(crate) use ui::{detail, view};
 
 #[cfg(windows)]
 mod ui {
-    use super::layout::{lanes, on_day, ruler};
+    use super::layout::{day_label, lanes, on_day, ruler};
     use crate::{language::Language, model::Event};
     use chrono::{Datelike, Days, Local, NaiveDate};
     use std::ops::Range;
@@ -359,20 +398,13 @@ mod ui {
         }
     }
 
-    fn time_label(item: &Item<'_>, lang: Language) -> String {
-        if item.event.all_day {
-            return lang.pick("Celý den", "All day").into();
-        }
-        let clock = |m: usize| format!("{:02}:{:02}", m / 60, m % 60);
-        if item.event.start.date_naive() == item.event.end.date_naive() {
-            format!(
-                "{}–{}",
-                item.event.start.format("%H:%M"),
-                item.event.end.format("%H:%M")
-            )
-        } else {
-            format!("{}–{}", clock(item.period.start), clock(item.period.end))
-        }
+    fn time_label(day: NaiveDate, event: &Event, lang: Language) -> String {
+        day_label(
+            day,
+            &event.start,
+            &event.end,
+            event.all_day.then(|| lang.pick("Celý den", "All day")),
+        )
     }
 
     fn description(event: &Event, lang: Language) -> String {
@@ -402,9 +434,16 @@ mod ui {
         lines.join("\n")
     }
 
-    fn event_name(event: &Event, lang: Language) -> String {
+    fn event_name(event: &Event, lang: Language, slot: &str) -> String {
+        let context = if event.start.date_naive() != event.end.date_naive()
+            && (!event.all_day || slot.contains(['←', '→']))
+        {
+            format!("{slot} · ")
+        } else {
+            String::new()
+        };
         format!(
-            "{}, {}",
+            "{context}{}, {}",
             summary_title(event, lang),
             description(event, lang)
         )
@@ -520,9 +559,11 @@ mod ui {
             }
             for item in &day.items {
                 let event = item.event;
-                let name = event_name(item.event, lang);
+                let slot = time_label(day.date, event, lang);
+                let name = event_name(event, lang, &slot);
                 let time = TextBlock::new()
-                    .text(time_label(item, lang))
+                    .text(&slot)
+                    .text_wrapping(TextWrapping::Wrap)
                     .foreground(ThemeBrush::AccentText)
                     .font_weight(FontWeight::SEMI_BOLD);
                 let mut summary: Vec<View> = vec![
@@ -541,7 +582,7 @@ mod ui {
                     );
                 }
                 let summary = StackPanel::new().spacing(2.0).children(summary);
-                let content: View = if width < 540.0 {
+                let content: View = if width < 540.0 || slot.contains("UTC") {
                     StackPanel::new()
                         .spacing(4.0)
                         .children((time, summary))
@@ -644,7 +685,8 @@ mod ui {
             );
             if !all_day.is_empty() {
                 let buttons = all_day.iter().map(|item| {
-                    let name = event_name(item.event, lang);
+                    let slot = time_label(day.date, item.event, lang);
+                    let name = event_name(item.event, lang, &slot);
                     keyed(
                         item.event.id.as_str(),
                         Button::new()
@@ -652,7 +694,7 @@ mod ui {
                             .horizontal_alignment(HorizontalAlignment::Stretch)
                             .content(
                                 TextBlock::new()
-                                    .text(summary_title(item.event, lang))
+                                    .text(format!("{slot} · {}", summary_title(item.event, lang)))
                                     .text_wrapping(TextWrapping::Wrap),
                             )
                             .automation_id("PilotEvent")
@@ -679,15 +721,12 @@ mod ui {
                 tracks.push(keyed(hour as u32, line));
             }
             for (item, lane) in timed.iter().zip(positions) {
-                let name = event_name(item.event, lang);
+                let slot = time_label(day.date, item.event, lang);
+                let name = event_name(item.event, lang, &slot);
                 let w = day_width / lane.count as f64;
                 let h = top(item.period.end) - top(item.period.start);
                 let label = TextBlock::new()
-                    .text(format!(
-                        "{}\n{}",
-                        time_label(item, lang),
-                        summary_title(item.event, lang)
-                    ))
+                    .text(format!("{}\n{}", slot, summary_title(item.event, lang)))
                     .text_wrapping(TextWrapping::Wrap)
                     .text_trimming(TextTrimming::CharacterEllipsis)
                     .max_lines(((h - 6.0) / 18.0).floor() as i32)
@@ -805,10 +844,35 @@ mod tests {
     }
 
     #[test]
+    fn only_a_real_continuation_gets_an_arrow() {
+        let t = |s| DateTime::parse_from_rfc3339(s).unwrap();
+        let a = t("2026-12-31T23:30:00+01:00");
+        let d = a.date_naive();
+        let next = d.succ_opt().unwrap();
+        let b = t("2027-01-01T00:00:00+01:00");
+        assert_eq!(day_label(d, &a, &b, None), "23:30–24:00");
+        let c = t("2027-01-01T00:30:00+01:00");
+        assert_eq!(day_label(d, &a, &c, None), "23:30–24:00 →");
+        assert_eq!(day_label(next, &a, &c, None), "← 00:00–00:30");
+        let last = t("2027-01-03T00:00:00+01:00");
+        assert_eq!(day_label(next, &a, &last, None), "← 00:00–24:00 →");
+        assert_eq!(day_label(next, &b, &last, Some("All day")), "All day →");
+        assert_eq!(
+            day_label(next.succ_opt().unwrap(), &b, &last, Some("Celý den")),
+            "← Celý den"
+        );
+        assert_eq!(on_day(last.date_naive(), &b, &last), None);
+    }
+
+    #[test]
     fn repeated_hour_keeps_a_positive_duration() {
         let start = DateTime::parse_from_rfc3339("2026-10-25T02:55:00+02:00").unwrap();
         let end = DateTime::parse_from_rfc3339("2026-10-25T02:05:00+01:00").unwrap();
         assert_eq!(on_day(start.date_naive(), &start, &end), Some(175..185));
+        assert_eq!(
+            day_label(start.date_naive(), &start, &end, None),
+            "02:55 UTC+02:00–02:05 UTC+01:00"
+        );
         assert!(on_day(start.date_naive(), &end, &start).is_none());
     }
 }

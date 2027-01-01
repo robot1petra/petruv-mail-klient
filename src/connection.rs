@@ -532,6 +532,8 @@ impl Account {
                 (690, 60, "Demo · 11:30"),
                 (735, 30, "Demo · 12:15"),
                 (1260, 30, "Demo · 21"),
+                (1320, 120, "Demo · Midnight"),
+                (1410, 60, "Demo · Overnight"),
             ]
             .into_iter()
             .filter_map(|(minute, length, title)| {
@@ -705,7 +707,7 @@ mod tests {
         let refreshed = account.refresh().unwrap();
         assert!(refreshed.calendar_issue.is_none());
         let events = &refreshed.data.events;
-        assert_eq!(events.len(), 4);
+        assert_eq!(events.len(), 6);
         assert_eq!(events[0].start.format("%H:%M").to_string(), "09:00");
         assert_eq!(events[3].start.format("%H:%M").to_string(), "21:00");
         assert_eq!(events[1].end - events[2].start, Duration::minutes(15));

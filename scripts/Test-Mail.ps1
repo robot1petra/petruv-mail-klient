@@ -1549,6 +1549,30 @@ function Select-TestPeriod([string] $Mode, [datetime] $First, [datetime] $Target
     }
 }
 
+function Assert-DayBoundary([string]$View) {
+    if (!$owned -or $Live) {throw 'Synthetic events required.'}
+    $script:stage = "checking midnight boundary in $View"
+    $id = if ($View -like 'spiral*') { 'SpiralEvent' } else { 'PilotEvent' }
+    $names = @(Get-PilotElements $id | ForEach-Object { $_.Current.Name })
+    $left = [char]0x2190
+    $right = [char]0x2192
+    $dash = [char]0x2013
+    $night = @($names -clike '*Demo*Overnight*')
+    $midnight = @($names -clike '*Demo*Midnight*')
+    $tomorrow = $View -eq 'spiral-next'
+    $both = $View -eq 'agenda' -or ($View -eq 'week' -and $calendarToday.DayOfWeek -ne 'Sunday')
+    if ($tomorrow) {
+        if ($midnight.Count -or (Get-PilotElements 'SpiralNow')) {throw 'Midnight end or clock leaked into tomorrow.'}
+    } else {
+        if ($midnight.Count -ne 1 -or !$midnight[0].Contains("22:00${dash}24:00") -or $midnight[0].Contains("$right")) {throw 'Midnight is an exclusive end.'}
+        if (!($night -clike "*23:30${dash}24:00 $right*")) {throw 'Missing forward continuation.'}
+        if ($View -eq 'spiral' -and !(Get-PilotElements 'SpiralNow')) {throw 'Missing clock today.'}
+    }
+    if (($tomorrow -or $both) -and !($night -clike "*$left 00:00${dash}00:30*")) {throw 'Missing backward continuation.'}
+    if ($night.Count -ne (1+[int]$both)) {throw 'Wrong number of overnight segments.'}
+    Write-Host "PASS  Exclusive midnight and overnight segments in $View."
+}
+
 function Assert-CalendarAttendance([string] $Id, [string] $View) {
     $script:stage = "checking attendance in $View"
     $names = @(Get-PilotElements $Id | ForEach-Object { $_.Current.Name })
@@ -2076,7 +2100,7 @@ try {
         Invoke-PilotButton 'PeriodToday'
         Assert-DateRange 'Week' $monday
     }
-    if ($owned) { Assert-CalendarAttendance 'PilotEvent' 'week' }
+    if ($owned) { Assert-CalendarAttendance 'PilotEvent' 'week'; Assert-DayBoundary 'week' }
     Invoke-PilotButton 'PilotAgenda'
     Assert-DateRange 'Agenda' $calendarToday
     if ($DeliveryTag) {
@@ -2087,6 +2111,7 @@ try {
     }
     if ($owned) {
         Assert-CalendarAttendance 'PilotEvent' 'agenda'
+        Assert-DayBoundary 'agenda'
         Invoke-PilotButton 'PilotEvent'
         Assert-EventNotes
         Invoke-PilotButton 'PilotEventBack'
@@ -2100,6 +2125,7 @@ try {
         Invoke-PilotButton 'PilotSpiral'
         [void](Wait-PilotControl 'DayDate')
         Assert-CalendarAttendance 'SpiralEvent' 'spiral'
+        Assert-DayBoundary 'spiral'
         Invoke-PilotButton 'SpiralEvent'
         [void](Wait-PilotControl 'PilotEventBack')
         Assert-EventNotes
@@ -2107,6 +2133,7 @@ try {
         $today = (Wait-PilotControl 'DayDate').Current.Name
         Invoke-PilotButton 'DayNext'
         if ((Wait-PilotControl 'DayDate').Current.Name -eq $today) { throw 'Date unchanged.' }
+        Assert-DayBoundary 'spiral-next'
         Invoke-PilotButton 'DayToday'
         if ((Wait-PilotControl 'DayDate').Current.Name -ne $today) { throw 'Date mismatch.' }
         Invoke-PilotButton 'PilotAgenda'
