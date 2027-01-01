@@ -1,6 +1,7 @@
 """Validate and freeze offline experiment splits. Python 3.11+. No download or mail API."""
 from collections import Counter
 import hashlib
+import html
 import json
 from pathlib import Path
 import re
@@ -22,6 +23,7 @@ def validate(splits):
         raise ValueError("Unexpected partitions")
     ids=set()
     bodies=set()
+    templates={}
     groups={}
     hist=Counter()
     for split in ("dev","references","test"):
@@ -52,7 +54,21 @@ def validate(splits):
                 raise ValueError("External or active content")
             if r["class"]=="no_link" and re.search(r"(?i)href|www\.|\[link\]|\.invalid\b",m["body"]):
                 raise ValueError("Link in no-link group")
-            body=canonical(re.sub(r"<[^>]*>"," ",m["body"]) if m["format"]=="html" else m["body"])
+            visible=m["body"]
+            if m["format"]=="html":
+                visible=html.unescape(re.sub(r"</?(?:p|blockquote|br)>"," ",
+                                              re.sub(r"</?(?:b|i)>","",visible)))
+            body=canonical("".join(c for c in visible if unicodedata.category(c)!="Cf"))
+            if re.search(r"(?i)(?:[a-z][a-z0-9+.-]*://|//|javascript:|data:|file:|mailto:|www\.)",body):
+                raise ValueError("Encoded external content")
+            if r["class"]=="no_link" and re.search(r"href|\[link\]|\.invalid\b",body):
+                raise ValueError("Encoded link in no-link group")
+            # Repeated variants within a split are allowed.
+            # Ignore numbering and punctuation across splits even if the
+            # submitter gave the same template different family names.
+            template=tuple(re.findall(r"[^\W\d_]+",body))
+            if not template or templates.setdefault(template,split)!=split:
+                raise ValueError("Empty or overlapping template")
             if not body or body in bodies:
                 raise ValueError("Duplicate or empty body")
             bodies.add(body)
