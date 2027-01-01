@@ -46,12 +46,14 @@ pub enum Failure {
     Login(AuthError),
     Read(GraphError),
     Address,
+    Bridge(crate::bridge::Error),
     Storage,
 }
 
 #[derive(Clone)]
 enum Source {
     Local,
+    Proton(Arc<crate::bridge::Bridge>, crate::bridge::Page),
     Graph(Arc<ReadSession>),
 }
 
@@ -153,6 +155,7 @@ impl Account {
     #[cfg(windows)]
     pub(crate) fn arrivals(&self, baseline: bool) -> Result<Vec<graph::Arrival>, GraphError> {
         match &self.source {
+            Source::Proton(..) => Err(GraphError::MailboxUnavailable),
             Source::Graph(session) => session.get(&self.data, graph::arrivals),
             Source::Local => Ok(vec![graph::Arrival {
                 id: if baseline { "A" } else { "B" }.into(),
@@ -177,12 +180,55 @@ impl Account {
             Source::Graph(session) => session.get(&self.data, |token| {
                 graph::drafts::resume(token, id, &self.data.address)
             }),
+            Source::Proton(..) => Err(GraphError::MailboxUnavailable),
             Source::Local => graph::drafts::sample(id).ok_or(GraphError::InvalidData),
         }
     }
 
     pub fn is_live(&self) -> bool {
-        matches!(self.source, Source::Graph(_))
+        !matches!(self.source, Source::Local)
+    }
+
+    pub fn send_bridge(
+        &self,
+        message: &crate::bridge::Outgoing,
+    ) -> Result<(), crate::bridge::Error> {
+        let Source::Proton(bridge, _) = &self.source else {
+            return Err(crate::bridge::Error::Configuration);
+        };
+        bridge.send(message)
+    }
+    pub fn is_proton(&self) -> bool {
+        matches!(self.source, Source::Proton(..))
+    }
+    pub fn has_more(&self) -> bool {
+        match &self.source {
+            Source::Proton(_, page) => page.has_more(),
+            _ => self.next.is_some(),
+        }
+    }
+
+    pub fn proton(bridge: crate::bridge::Bridge, id: String) -> Result<Self, Failure> {
+        let (page, messages) = bridge
+            .page(Folder::Inbox, None, None, None)
+            .map_err(Failure::Bridge)?;
+        let data = Snapshot {
+            id: format!("proton-{id}"),
+            address: bridge.address().to_owned(),
+            reply_aliases: vec![],
+            messages,
+            events: vec![],
+        };
+        Ok(Self {
+            folder: Folder::Inbox,
+            other: None,
+            source: Source::Proton(Arc::new(bridge), page),
+            next: None,
+            search: None,
+            data: Arc::new(data),
+            calendar_issue: None,
+            report: None,
+        })
     }
     pub fn connect(options: Options, address: &str, remember: bool) -> Result<Self, Failure> {
         if options.delivery {
@@ -352,6 +398,14 @@ impl Account {
                 };
                 graph::folders::directory(parent, vec![entry], None)
             }
+            Source::Proton(bridge, _) => {
+                let entries = bridge.folders().map_err(Failure::Bridge)?;
+                return Ok(graph::folders::Directory {
+                    entries,
+                    parent: None,
+                    next: None,
+                });
+            }
         }
         .map_err(Failure::Read)
     }
@@ -365,6 +419,21 @@ impl Account {
         self.load_list(self.folder, (!term.is_empty()).then(|| term.to_owned()))
     }
     pub fn more(&self) -> Result<Self, Failure> {
+        if let Source::Proton(bridge, page) = &self.source {
+            let (page, rows) = match bridge.page(
+                self.folder,
+                self.other.as_ref(),
+                self.search.as_deref(),
+                Some(page),
+            ) {
+                Err(crate::bridge::Error::Changed) => return self.refresh(),
+                other => other.map_err(Failure::Bridge)?,
+            };
+            let mut result = self.clone();
+            result.source = Source::Proton(bridge.clone(), page);
+            Arc::make_mut(&mut result.data).messages.extend(rows);
+            return Ok(result);
+        }
         let (Source::Graph(token), Some(next)) = (&self.source, &self.next) else {
             return Err(Failure::Read(GraphError::InvalidData));
         };
@@ -393,6 +462,26 @@ impl Account {
         Ok(result)
     }
     fn load_list(&self, folder: Folder, search: Option<String>) -> Result<Self, Failure> {
+        if let Source::Proton(bridge, _) = &self.source {
+            let other = if folder == Folder::Other {
+                self.other.clone()
+            } else {
+                None
+            };
+            let (page, messages) = bridge
+                .page(folder, other.as_ref(), search.as_deref(), None)
+                .map_err(Failure::Bridge)?;
+            let mut data = self.data.clone();
+            Arc::make_mut(&mut data).messages = messages;
+            return Ok(Self {
+                source: Source::Proton(bridge.clone(), page),
+                folder,
+                other,
+                data,
+                search,
+                ..self.clone()
+            });
+        }
         let other = if folder == Folder::Other {
             self.other.clone()
         } else {
@@ -418,6 +507,7 @@ impl Account {
                 a.other = other;
                 Ok(a)
             }
+            Source::Proton(..) => unreachable!(),
             Source::Graph(token) => {
                 let graph::FolderData {
                     snapshot: data,
@@ -457,6 +547,7 @@ impl Account {
             Source::Graph(session) => {
                 session.get(&self.data, |token| graph::read_period(token, first))
             }
+            Source::Proton(..) => Err(GraphError::MailboxUnavailable),
             Source::Local => Ok(self.data.events.clone()),
         }
     }
@@ -470,6 +561,7 @@ impl Account {
             return Err(GraphError::InvalidData);
         }
         match &self.source {
+            Source::Proton(..)=>Err(GraphError::MailboxUnavailable),
             Source::Graph(session) => session.get(&self.data,|token|graph::event_notes(token,id,lang)),
             Source::Local => crate::isolated::read(
                 "<h2>Program</h2><p>AGENDA-START <b>10:15</b></p><p style='color:white;background-color:white'>PRIVATE-EVENT</p><p><a href='https://example.org/details'>Agenda</a></p><img src='https://example.org/banner.png' alt='Banner'><p>AGENDA-END</p>".into(),lang)
@@ -489,6 +581,13 @@ impl Account {
             .get(index)
             .ok_or(GraphError::InvalidData)?;
         match &self.source{
+            Source::Proton(bridge,page)=>{
+                let html=bridge.html(page,&row.id).map_err(|e|match e{
+                    crate::bridge::Error::Offline=>GraphError::Network,
+                    _=>GraphError::InvalidData
+                })?;
+                crate::isolated::read(html,lang).map(graph::Reading::Document).ok_or(GraphError::InvalidData)
+            }
             Source::Graph(session)=>session.get(&self.data,|token|graph::reading(token,&row.id,lang)),
             Source::Local if index==1=>self.body(index).map(|body|graph::Reading::UnverifiedText(body.as_str().into())),
             Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>SECOND-PARAGRAPH <i>příliš žluťoučký</i> END-PASSAGE</p><p hidden>PRIVATE-A&#x202e;X</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<blockquote><p>QUOTE-A</p><p>QUOTE-B</p></blockquote><table><tr><th>Plan</th><th>Count</th></tr><tr><td>June</td><td>12</td></tr></table><p>KONEC-HTML</p><img src='cid:sample@local' alt='Pilot CID'>" ).into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(|body|graph::Reading::UnverifiedText(body.as_str().into())),Ok),
@@ -533,6 +632,7 @@ impl Account {
             Source::Graph(session) => {
                 session.get(&self.data, |token| graph::attachments::list(token, &row.id))
             }
+            Source::Proton(..) => Err(GraphError::MailboxUnavailable),
             Source::Local => graph::attachments::sample(false),
         }
     }
@@ -544,6 +644,7 @@ impl Account {
             .get(index)
             .ok_or(GraphError::InvalidData)?;
         match &self.source {
+            Source::Proton(..) => Err(GraphError::MailboxUnavailable),
             Source::Local if index == 1 => Ok("PLAIN-FALLBACK a\u{200b}b END-PLAIN".into()),
             Source::Local => Ok("Pilot · 123\nPlain text only. <b>Test</b>".into()),
             Source::Graph(session) => session.get(&self.data, |token| graph::body(token, &row.id)),

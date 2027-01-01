@@ -64,7 +64,12 @@ fn read_record<T>(
     options: Options,
     parse: impl FnOnce(&[u8]) -> Result<T, Failure>,
 ) -> Result<Option<T>, Failure> {
-    let key = target(options)?;
+    read_blob(target(options)?, parse)
+}
+fn read_blob<T>(
+    key: Vec<u16>,
+    parse: impl FnOnce(&[u8]) -> Result<T, Failure>,
+) -> Result<Option<T>, Failure> {
     let mut raw = ptr::null_mut();
     // SAFETY: key is NUL terminated, raw is an output pointer. Only read the
     // returned allocation on success and release it exactly once with CredFree.
@@ -162,8 +167,12 @@ fn encode(address: &str, id: &str, refresh: &str) -> Result<Zeroizing<Vec<u8>>, 
     Ok(bytes)
 }
 fn write_record(options: Options, address: &str, id: &str, refresh: &str) -> Result<(), Failure> {
-    let mut key = target(options)?;
-    let mut bytes = encode(address, id, refresh)?;
+    write_blob(target(options)?, encode(address, id, refresh)?)
+}
+fn write_blob(mut key: Vec<u16>, mut bytes: Zeroizing<Vec<u8>>) -> Result<(), Failure> {
+    if bytes.is_empty() || bytes.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
+        return Err(Failure::Storage);
+    }
     let cred = CREDENTIALW {
         Type: CRED_TYPE_GENERIC,
         TargetName: key.as_mut_ptr(),
@@ -181,7 +190,9 @@ fn write_record(options: Options, address: &str, id: &str, refresh: &str) -> Res
 
 pub fn forget(options: Options) -> Result<(), Failure> {
     let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
-    let key = target(options)?;
+    delete_blob(target(options)?)
+}
+fn delete_blob(key: Vec<u16>) -> Result<(), Failure> {
     // SAFETY: key lives until CredDeleteW returns and contains a final NUL.
     unsafe {
         if CredDeleteW(key.as_ptr(), CRED_TYPE_GENERIC, 0) == 0 && GetLastError() != ERROR_NOT_FOUND
@@ -192,6 +203,7 @@ pub fn forget(options: Options) -> Result<(), Failure> {
     Ok(())
 }
 
+pub(crate) mod proton;
 #[test]
 fn validate_saved_record_without_accessing_the_windows_vault() {
     assert!(decode(b"sample@outlook.com\nfixture").is_ok());

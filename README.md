@@ -1,6 +1,10 @@
 # Pošta a kalendář pro Windows 11
 
-Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101.0 a WinUI 3. Při běžném spuštění se přihlašuje přes Microsoft. Testy rozhraní a sedm HTML vzorů používají stejný program bez účtu.
+Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101.0 a WinUI 3. Vedle Microsoftu nabízí zkušební připojení k Proton Mail přes místní Bridge. Testy rozhraní a sedm HTML vzorů používají stejný program bez účtu.
+
+### Proton Mail Bridge · zkušební verze
+
+Postup najdete v [návodu k přihlášení](docs/SIGNIN.md). K jednomu účtu Microsoft lze připojit jeden účet Bridge. Nabízí seznam složek, hledání v aktuální složce, čtení a odesílání prostého textu pod přihlašovací adresou. Koncept zůstává v paměti. Po návratu z editoru do pošty lze přepnout na druhý připojený účet a později pokračovat v původním konceptu. Současně lze mít rozepsaný jeden koncept. Přílohy, výběr aliasu, kalendář Protonu a změny příznaků nejsou dostupné. Úplná přejímka na skutečném Bridge dosud neproběhla.
 
 [Spuštění a ověření na PC](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/WINDOWS-TEST.md) · [Přihlášení](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/SIGNIN.md) · [Testy čtečky](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/TESTING.md)
 

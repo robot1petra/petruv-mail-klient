@@ -1,5 +1,11 @@
 # Ověření na místních vzorech
 
+## Proton Mail Bridge · #97
+
+- Na Windows s PowerShellem 7 spusťte `cargo test --locked --test bridge`. Simulátor na 127.0.0.1 používá náhodné porty a dočasný certifikát v paměti. Ověřte STARTTLS, implicitní TLS, čtení bez změny příznaků, SMTP, odmítnutí hesla a výměnu certifikátu. Simulátor zprávy nedoručuje.
+- V češtině i angličtině ověřte jednorázovou a uloženou relaci na testovacím Bridge. Po restartu zkontrolujte samostatné obnovení účtů. Vyzkoušejte změnu portu, restart Bridge a chybný certifikát. Ověřte, že odpojení Protonu neodhlásí Microsoft a jeho kalendář.
+- V obou režimech adres a s vlastní doménou zkontrolujte stránku 51 zpráv, vlastní složky, nezměněný příznak přečtení, práci s HTML i prostým textem, rychlé přepnutí účtu a oddělené výsledky hledání. Ověřte, zda se správně zachová odesílatel a citace při odpovědi. Odeslání ověřujte pouze do výslovně povolené testovací schránky. Zkontrolujte právě jednu kopii v odeslané poště. Nezaznamenávejte obsah, adresy ani přihlašovací údaje.
+
 ## Výběr a citace po rozboru skrytého textu (část T24)
 
 Spusťte ve Windows PowerShellu 5.1 `scripts\Test-Mail.ps1 -Exe .\dist\petr-mail.exe -Lang cs` a zopakujte s `-Lang en`. Bez `-Live` test porovná obsah pole pro kopírování před prvním otevřením rozboru a po jeho zavření. Čte i pole mimo viditelnou část dokumentu. U vzoru 5 musí rozbor obsahovat bílý text a skrytý odkaz. Výběr má zachovat viditelné potomky skrytých prvků a popisek odkazu, vynechat skryté úseky a cílové adresy.

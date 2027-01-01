@@ -527,12 +527,11 @@ impl Client {
         let bar = if read_only {
             let mut actions = Vec::new();
             if item.folder == Folder::Drafts
+                && !self.parked_draft()
                 && self.connection.writing.is_none()
-                && self
-                    .connection
-                    .account
-                    .as_ref()
-                    .is_some_and(|a| a.folder == Folder::Drafts && a.search.is_none())
+                && self.connection.account.as_ref().is_some_and(|a| {
+                    !a.is_proton() && a.folder == Folder::Drafts && a.search.is_none()
+                })
             {
                 actions.push(
                     Button::new()
@@ -551,7 +550,10 @@ impl Client {
                         .into(),
                 );
             }
-            if item.folder != Folder::Drafts && self.connection.writing.is_none() {
+            if item.folder != Folder::Drafts
+                && self.connection.writing.is_none()
+                && !self.parked_draft()
+            {
                 for (symbol, label, id, action) in [
                     (Symbol::MailReply, reply, "LocalReply", Action::Reply(i)),
                     (
@@ -1080,12 +1082,57 @@ impl Client {
             .rows([G::Auto, G::STAR])
             .margin(Thickness::new(12., 38., 12., 8.))
             .children((
-                draft
-                    .sync
-                    .controls(cx, options, epoch, version, draft.guard.installed.get()),
+                if let Some(account) = self.connection.account.as_ref().filter(|a| a.is_proton()) {
+                    let label = if draft.sending.is_some() {
+                        l.pick("Odesílám…", "Sending…")
+                    } else {
+                        l.pick("Odeslat", "Send")
+                    };
+                    let status = match draft.send_error {
+                        Some(crate::bridge::Error::Configuration) => l.pick(
+                            "Zkontrolujte adresáty, předmět a text.",
+                            "Check recipients, subject and message.",
+                        ),
+                        Some(error) => {
+                            connected::explain(crate::connection::Failure::Bridge(error), l)
+                        }
+                        None => l.pick("Koncept je pouze v paměti.", "Draft held in memory only."),
+                    };
+                    StackPanel::new()
+                        .spacing(4.)
+                        .children((
+                            hbox(8.).children((
+                                tool(Symbol::Send, label, true)
+                                    .automation_id("BridgeSend")
+                                    .style(ButtonStyle::Accent)
+                                    .is_enabled(
+                                        draft.sending.is_none()
+                                            && draft.send_error
+                                                != Some(crate::bridge::Error::Uncertain)
+                                            && (!draft.item.review || draft.item.approved),
+                                    )
+                                    .on_click(cx.message(Command::SendBridge(epoch, version))),
+                                text(format!("Proton Mail · {}", account.data.address)),
+                            )),
+                            text(status).automation_id("BridgeSendStatus"),
+                        ))
+                        .into()
+                } else {
+                    draft
+                        .sync
+                        .controls(cx, options, epoch, version, draft.guard.installed.get())
+                },
                 Border::new()
                     .grid_row(1)
-                    .content(self.editor(cx, 0, &draft.item)),
+                    .content(if draft.sending.is_some() {
+                        text(l.pick(
+                            "Čekám na potvrzení od Bridge…",
+                            "Waiting for Bridge confirmation…",
+                        ))
+                        .into()
+                    } else {
+                        self.editor(cx, 0, &draft.item)
+                    }),
             ));
         if let Some(intent) = draft.confirming {
             let (question, accept) = match intent {
