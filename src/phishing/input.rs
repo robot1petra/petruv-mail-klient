@@ -57,8 +57,12 @@ impl AnalysisInput {
         input.truncated = cut || mail.reply_to.len() > MAX_FIELDS;
         match body {
             Body::Document(doc) => {
+                input.disabled_form = Some(false);
                 input.hidden = Some(false);
                 input.walk(doc);
+                if input.incomplete && input.disabled_form != Some(true) {
+                    input.disabled_form = None;
+                }
                 if input.incomplete && input.hidden != Some(true) {
                     input.hidden = None;
                 }
@@ -134,6 +138,19 @@ impl AnalysisInput {
                         for r in &link.reviews {
                             add(&r.label);
                         }
+                    }
+                }
+                Block::Placeholder {
+                    image: false,
+                    label,
+                    ..
+                } => {
+                    use crate::language::Language;
+                    if [Language::Cs, Language::En]
+                        .iter()
+                        .any(|&l| label.starts_with(crate::html::disabled_form_label(l)))
+                    {
+                        self.disabled_form = Some(true)
                     }
                 }
                 Block::Rule | Block::Placeholder { .. } => {}
