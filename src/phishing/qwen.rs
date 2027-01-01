@@ -2,6 +2,11 @@
 use super::{AnalysisError, Category, Risk};
 use serde::Deserialize;
 
+#[cfg(windows)]
+mod bridge;
+#[cfg(windows)]
+pub use bridge::probe;
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {

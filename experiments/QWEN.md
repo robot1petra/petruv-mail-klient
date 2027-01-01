@@ -1,5 +1,17 @@
 # CPU probe B (#103, #108)
 
+## Client round trip on synthetic messages
+
+Build this branch on Windows with `cargo build --locked --no-default-features --features phishing-qwen --bin petr-mail`. After provisioning the dependencies described below, run from the repository root with a trusted build and compiler
+
+```powershell
+python -B experiments/qwen_client.py target/debug/petr-mail.exe .build/ph-models .build/qwen-sdk $cc
+```
+
+The Python harness starts the EXE with only `--probe-qwen` and two anonymous pipes. This dedicated mode bypasses UI and account initialization. The EXE prepares three fixed messages through AnalysisInput, submits them through OneTimeSession and its background worker, and checks each decision again. The parent starts one AppContainer per inference. Only the subject and visible body of these synthetic controls cross the pipe. An extra malformed response must produce Unknown. Every second open must reuse the same result, including Unknown. No live mailbox, disk cache, intervention or external input to the client is needed. The test stops on unexpected responses or deadlines.
+
+In a local Windows debug run the Czech and English meeting controls returned Low. The longer Czech control was truncated and returned Low. Four reopens generated zero extra requests. The sums of reported model load, prefix, input and generation times were 51.80, 59.14 and 72.30 seconds respectively. These are three cold probes, unsuitable for estimating warm latency or accuracy. The interactive reader still uses technical rules only.
+
 ## Native batch worker
 
 Use Windows x64, Python 3.11+, a trusted LLVM-MinGW x64 clang installation and the exact model and runtime listed below. The adapter links against the verified Windows DLLs using the C ABI for llama.cpp b13880. It checks the SHA-256 of each header at commit 2836c22f36f803f83b7bf6804f52f3d8ace96562. Only provisioning needs network access. From the repository root run

@@ -11,6 +11,10 @@ fn main() -> std::process::ExitCode {
     if args == ["--probe-reader"] {
         std::process::exit(petr_mail::isolated::probe())
     }
+    #[cfg(feature = "phishing-qwen")]
+    if args == ["--probe-qwen"] {
+        return ExitCode::from(u8::from(!petr_mail::phishing::qwen::probe()));
+    }
     let system = Language::system();
     let Some(options) = Options::parse(&args, system) else {
         alert(system.pick(
