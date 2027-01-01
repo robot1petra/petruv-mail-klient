@@ -1,0 +1,20 @@
+name: Offline phishing contracts
+on:
+  push:
+    branches: ['experiment/phishing-common', 'experiment/phishing-minilm', 'experiment/phishing-qwen']
+    paths: ['experiments/**', '.github/workflows/phishing-contracts.yml']
+  pull_request:
+    paths: ['experiments/**', '.github/workflows/phishing-contracts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Validate synthetic inputs, cache and scoring without models
+        run: python -B -m unittest discover -s experiments -p 'test_*.py'

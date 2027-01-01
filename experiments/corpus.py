@@ -1,0 +1,78 @@
+"""Validate and freeze offline experiment splits. Python 3.11+. No download or mail API."""
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import re
+import unicodedata
+
+SIZES={"ordinary":300, "urgent":200, "security":100, "marketing":100,
+       "classic":100, "impersonation":100, "no_link":100}
+LANG={"cs":7,"en":2,"sk":1}
+POSITIVE={"classic","impersonation","no_link"}
+FIELDS={"subject","body","from","reply_to","format","name"}
+def digest(b):
+    return hashlib.sha256(b).hexdigest()
+def encode(row):
+    return (json.dumps(row,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode()
+def canonical(s):
+    return " ".join(unicodedata.normalize("NFKC",s).casefold().split())
+def validate(splits):
+    if set(splits)!={"dev","references","test"}:
+        raise ValueError("Unexpected partitions")
+    ids=set()
+    bodies=set()
+    groups={}
+    hist=Counter()
+    for split in ("dev","references","test"):
+        if not splits.get(split):
+            raise ValueError("Empty partition")
+        for r in splits[split]:
+            if set(r)!={"id","language","class","categories","family","campaign","input"}:
+                raise ValueError("Record schema")
+            if not re.fullmatch("[a-f0-9]{24}",r["id"]) or r["id"] in ids:
+                raise ValueError("Duplicate or invalid ID")
+            ids.add(r["id"])
+            if r["language"] not in LANG or r["class"] not in SIZES:
+                raise ValueError("Unknown group")
+            if not isinstance(r["categories"],list) or not all(isinstance(s,str) and s for s in r["categories"]):
+                raise ValueError("Invalid categories")
+            for key in ("family","campaign"):
+                value=canonical(r[key])
+                if not value or groups.setdefault((key,value),split)!=split:
+                    raise ValueError("Family or campaign leakage")
+            m=r["input"]
+            if set(m)!=FIELDS or m["format"] not in ("html","text") or not all(isinstance(v,str) for v in m.values()):
+                raise ValueError("Only inert message fields permitted")
+            for key in ("from","reply_to"):
+                if m[key] and not re.fullmatch(r"[a-z0-9._+-]+@[a-z0-9.-]+\.(?:invalid|test|example)",m[key],re.I):
+                    raise ValueError("Non-reserved sender")
+            if (re.search(r"(?i)(?:[a-z][a-z0-9+.-]*://|//|javascript:|data:|file:|mailto:|www\.)",m["body"]) or
+                (m["format"]=="html" and "<" in re.sub(r"</?(?:p|b|i|blockquote|br)>","",m["body"]))):
+                raise ValueError("External or active content")
+            if r["class"]=="no_link" and re.search(r"(?i)href|www\.|\[link\]|\.invalid\b",m["body"]):
+                raise ValueError("Link in no-link group")
+            body=canonical(re.sub(r"<[^>]*>"," ",m["body"]) if m["format"]=="html" else m["body"])
+            if not body or body in bodies:
+                raise ValueError("Duplicate or empty body")
+            bodies.add(body)
+            if split=="test":
+                hist[r["class"],r["language"]]+=1
+    if hist!=Counter({(c,l):size*n//10 for c,size in SIZES.items() for l,n in LANG.items()}):
+        raise ValueError("Unexpected 1000-case test distribution")
+    return hist
+
+def freeze(splits,path):
+    validate(splits)
+    files={}
+    for split,records in splits.items():
+        ordered=sorted(records,key=lambda r:r["id"])
+        files[split+".jsonl"]=b"".join(encode({"id":r["id"],**r["input"]}) for r in ordered)
+        files[split+"-labels.jsonl"]=b"".join(encode({k:v for k,v in r.items() if k!="input"}) for r in ordered)
+    manifest={"schema":1,"splits":{k:len(v) for k,v in splits.items()},"sha256":{k:digest(v) for k,v in files.items()}}
+    path=Path(path)
+    path.mkdir(exist_ok=False,parents=True)
+    for k,data in files.items():
+        (path/k).write_bytes(data)
+    (path/"manifest.json").write_bytes(encode(manifest))
+    return manifest
