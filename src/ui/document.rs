@@ -170,6 +170,7 @@ pub(super) fn render(
     let hidden = lang.pick("Skrytý obsah", "Hidden content");
     let mut previous_hidden = false;
     let grouped = icon_groups(blocks);
+    let mut leading_image = true;
     // The converter identifies a legal note followed by two short lines.
     // Keep the footer together without moving a warning across any text.
     let mut previous_action = None;
@@ -845,7 +846,23 @@ pub(super) fn render(
             } if !compact_images && available >= 200. => {
                 // Only numeric geometry crosses from the message into this
                 // native card. Let long alternative text extend it vertically.
-                let height = crate::html::image_space::height(*size, available);
+                let height = if leading_image {
+                    leading_image = false;
+                    let other = blocks[position + 1..]
+                        .iter()
+                        .filter_map(|b| match b {
+                            Block::Placeholder {
+                                image: true,
+                                space: Some(size),
+                                ..
+                            } => Some(crate::html::image_space::height(*size, available)),
+                            _ => None,
+                        })
+                        .sum();
+                    crate::html::image_space::cover_height(*size, available, other)
+                } else {
+                    crate::html::image_space::height(*size, available)
+                };
                 Border::new()
                     .min_height(height)
                     .margin(Thickness::xy(0., if roomy { 16. } else { 0. }))
@@ -857,6 +874,13 @@ pub(super) fn render(
                     .content(
                         StackPanel::new()
                             .spacing(10.)
+                            // Center the caption itself on tall covers, accounting for the icon.
+                            .margin(Thickness::new(
+                                0.,
+                                0.,
+                                0.,
+                                if height > 320. { 38. } else { 0. },
+                            ))
                             .vertical_alignment(VerticalAlignment::Center)
                             .children((
                                 FontIcon::new()

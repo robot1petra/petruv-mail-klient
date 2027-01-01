@@ -44,6 +44,26 @@ pub(crate) fn height((width, height): (u16, u16), available: f64) -> f64 {
     (f64::from(height) * available.min(width) / width).clamp(84., 320.)
 }
 
+// Keep the normal 320 DIP limit for secondary illustrations. A single
+// portrait cover can spend unused space from the five-slot budget. Do not
+// enlarge guessed heights, extreme aspect ratios or tracker-sized images.
+#[cfg(any(windows, test))]
+pub(crate) fn cover_height(size: (u16, u16), available: f64, other_slots: f64) -> f64 {
+    let normal = height(size, available);
+    let (width, h) = size;
+    if normal == 0.
+        || width < 480
+        || h <= width
+        || u32::from(h) * 2 > u32::from(width) * 3
+        || !other_slots.is_finite()
+        || other_slots < 0.
+    {
+        return normal;
+    }
+    let scaled = f64::from(h) * available.min(f64::from(width)) / f64::from(width);
+    scaled.min(700.).min(5. * 320. - other_slots).max(normal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +108,20 @@ mod tests {
         assert_eq!(height((600, 4000), 600.), 320.);
         assert_eq!(height((0, 100), 600.), 0.);
         assert_eq!(height((600, 300), f64::NAN), 0.);
+    }
+    #[test]
+    fn portrait_cover_scales_once_within_total_budget() {
+        let size = (600, 682);
+        assert_eq!(cover_height(size, 600., 870.), 682.);
+        assert_eq!(cover_height(size, 300., 0.), 341.);
+        assert_eq!(cover_height(size, 900., 0.), 682.);
+        assert_eq!(cover_height((1200, 1364), 600., 0.), 682.);
+        assert_eq!(cover_height(size, 600., 1280.), 320.);
+        assert_eq!(cover_height(size, 600., 1100.), 500.);
+        assert_eq!(cover_height((600, 4000), 600., 0.), 320.);
+        assert_eq!(cover_height((600, 290), 600., 0.), 290.);
+        assert_eq!(cover_height((600, 900), 600., 0.), 700.);
+        assert_eq!(cover_height((600, 900), f64::NAN, 0.), 0.);
     }
     #[test]
     fn skip_tracking_pixels_unsupported_sources_and_untrusted_layout() {

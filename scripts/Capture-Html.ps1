@@ -308,6 +308,11 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
                 }
             }
             $Case.imageOffsets = $offsets
+            # The first illustration is a 600 x 682 portrait. A fixed 320 DIP
+            # cap puts its label too high at both standard test widths.
+            if ($Size -in 465,1024 -and $offsets[0] - $offsets[1] -lt 160) {
+                throw 'Portrait cover failed to reserve its scaled height.'
+            }
             if ($offsets[0] - $offsets[1] -lt 45 -or [Math]::Abs($offsets[0] - $offsets[2]) -gt 2) {
                 throw 'Compact mode did not reduce and restore image space.'
             }
