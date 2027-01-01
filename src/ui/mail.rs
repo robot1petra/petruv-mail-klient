@@ -31,12 +31,52 @@ struct Appearance {
     lang: Language,
     revision: u64,
 }
+#[derive(Clone)]
 struct RowStyle {
     appearance: Appearance,
     sender: LocalSender<Command>,
     refs: RowRefs,
     rows: Rc<Vec<usize>>,
 }
+// A change of selection invalidates the virtual source. Give each realized
+// row its own inputs so Reactor can skip rebuilding unrelated buttons,
+// key handlers and text. RowRefs and the sender belong to the parent Client.
+#[derive(Clone)]
+struct RowInput {
+    style: RowStyle,
+    position: usize,
+    item: Rc<Item>,
+    group: Option<String>,
+}
+
+impl PartialEq for RowInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.position == other.position
+            && Rc::ptr_eq(&self.item, &other.item)
+            && self.group == other.group
+            && self.style.appearance == other.style.appearance
+            && Rc::ptr_eq(&self.style.rows, &other.style.rows)
+            && Rc::ptr_eq(&self.style.refs.0, &other.style.refs.0)
+    }
+}
+
+struct MessageRow;
+impl Component for MessageRow {
+    type Input = RowInput;
+    type Message = ();
+
+    fn create(_: &RowInput, _: &ComponentContext<Self>) -> Self {
+        Self
+    }
+
+    fn view(&self, input: &RowInput, _: &mut ViewContext<Self>) -> View {
+        let n = input.position;
+        input
+            .style
+            .render(n, input.style.rows[n], &input.item, input.group.as_deref())
+    }
+}
+
 impl RowStyle {
     fn render(&self, n: usize, i: usize, item: &Item, group: Option<&str>) -> View {
         let l = self.appearance.lang;
@@ -376,7 +416,15 @@ impl Client {
                         };
                         let label = date(id);
                         let group = (n == 0 || date(rows[n - 1]) != label).then_some(label);
-                        style.render(n, id, &items[id], group)
+                        let mut local = style.clone();
+                        local.appearance.selected =
+                            appearance.selected.filter(|&active| active == id);
+                        View::component::<MessageRow>(RowInput {
+                            style: local,
+                            position: n,
+                            item: items[id].clone(),
+                            group: group.map(str::to_owned),
+                        })
                     },
                 );
                 *cache = Some(CachedRows {
