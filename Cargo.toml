@@ -7,10 +7,13 @@ publish = false
 
 [features]
 default = []
-phishing-minilm = []
-phishing-qwen = []
+phishing-minilm = ["phishing-cache"]
+phishing-qwen = ["phishing-cache"]
+phishing-cache = ["dep:rusqlite", "dep:sha2", "windows-sys/Win32_Security_Authorization", "windows-sys/Win32_Storage_FileSystem", "windows-sys/Win32_System_Com"]
 
 [dependencies]
+rusqlite = { version = "=0.44.0", features = ["bundled"], optional = true }
+sha2 = { version = "=0.10.9", optional = true }
 base64 = "=0.22.1"
 png = "=0.18.1"
 zune-core = "=0.5.6"
