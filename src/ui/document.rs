@@ -382,23 +382,27 @@ pub(super) fn render(
                     && runs.len() == 1
                     && !runs[0].bold
                     && !accessible.contains('\n');
-                let runs = runs.iter().map(|r| {
-                    RichTextInline::Run(RichTextRun {
-                        text: r.text.clone(),
-                        is_bold: r.bold || outlined,
-                        is_italic: r.italic,
-                    })
-                });
-                let rich = RichTextBlock::new()
-                    .automation_id("HtmlParagraph")
-                    .automation_name(&accessible)
-                    .paragraphs(RichText::single_paragraph(runs))
-                    .text_wrapping(TextWrapping::Wrap)
-                    .font_size(size)
-                    .is_text_selection_enabled(true);
+                // Build formatted text only when needed. A button outline must not
+                // override emphasis on individual words in a mixed label.
+                let rich = |name: &str, selectable: bool| {
+                    let runs = runs.iter().map(|r| {
+                        RichTextInline::Run(RichTextRun {
+                            text: r.text.clone(),
+                            is_bold: r.bold,
+                            is_italic: r.italic,
+                        })
+                    });
+                    RichTextBlock::new()
+                        .automation_id("HtmlParagraph")
+                        .automation_name(name)
+                        .paragraphs(RichText::single_paragraph(runs))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .font_size(size)
+                        .is_text_selection_enabled(selectable)
+                };
                 let control = action
                     .as_ref()
-                    .filter(|_| images.is_some() && uniform && !*footer_note);
+                    .filter(|_| images.is_some() && !*footer_note);
                 if *footer_note && uniform && *quote == 0 {
                     text(accessible)
                         .font_family("Segoe UI")
@@ -500,7 +504,7 @@ pub(super) fn render(
                                 Thickness::xy(20., 8.)
                             });
                     }
-                    if uniform {
+                    let label: View = if uniform {
                         let label_spacing = if !outlined
                             && *quote == 0
                             && (caption || *secondary || (*heading && *compact_heading))
@@ -532,50 +536,49 @@ pub(super) fn render(
                                 (size * 1.35).max(if *small { 18. } else { 24. })
                             })
                             .font_weight(weight);
-                        if let (Some(choice), Some(images)) = (control, images) {
-                            let name = format!(
-                                "{} · {}",
-                                lang.pick("Zkontrolovat odkaz", "Review link"),
-                                link_caption(choice, lang)
-                            );
-                            // Native button handles keyboard, touch and UI Automation.
-                            // The text remains a separate paragraph for the reader.
-                            let button = Button::new()
-                                .automation_id("BodyReview")
-                                .automation_name(name)
-                                .style(ButtonStyle::Subtle)
-                                .min_width(0.)
-                                .min_height(0.)
-                                .padding(0.)
-                                .horizontal_alignment(HorizontalAlignment::Stretch)
-                                .vertical_alignment(VerticalAlignment::Stretch)
-                                .on_click(images.cx.message(Command::CheckLink(
-                                    images.epoch,
-                                    images.index,
-                                    choice.clone(),
-                                )));
-                            let label = Border::new()
-                                .is_hit_test_visible(false)
-                                .padding(if outlined {
-                                    Thickness::xy(20., 8.)
-                                } else {
-                                    Thickness::xy(0., 0.)
-                                })
-                                .content(label.foreground(ThemeBrush::AccentText));
-                            box_view
-                                .content(Grid::new().children((button, label)))
-                                .into()
+                        if outlined || *secondary || control.is_some() {
+                            label.foreground(ThemeBrush::AccentText).into()
                         } else {
-                            box_view
-                                .content(if outlined || *secondary {
-                                    label.foreground(ThemeBrush::AccentText)
-                                } else {
-                                    label
-                                })
-                                .into()
+                            label.into()
                         }
                     } else {
-                        box_view.content(rich).into()
+                        rich(&accessible, control.is_none()).into()
+                    };
+                    if let (Some(choice), Some(images)) = (control, images) {
+                        let name = format!(
+                            "{} · {}",
+                            lang.pick("Zkontrolovat odkaz", "Review link"),
+                            link_caption(choice, lang)
+                        );
+                        // Native button handles keyboard, touch and UI Automation.
+                        // The text remains a separate paragraph for the reader.
+                        let button = Button::new()
+                            .automation_id("BodyReview")
+                            .automation_name(name)
+                            .style(ButtonStyle::Subtle)
+                            .min_width(0.)
+                            .min_height(0.)
+                            .padding(0.)
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .vertical_alignment(VerticalAlignment::Stretch)
+                            .on_click(images.cx.message(Command::CheckLink(
+                                images.epoch,
+                                images.index,
+                                choice.clone(),
+                            )));
+                        let label = Border::new()
+                            .is_hit_test_visible(false)
+                            .padding(if outlined {
+                                Thickness::xy(20., 8.)
+                            } else {
+                                Thickness::xy(0., 0.)
+                            })
+                            .content(label);
+                        box_view
+                            .content(Grid::new().children((button, label)))
+                            .into()
+                    } else {
+                        box_view.content(label).into()
                     }
                 } else if *quote == 0 && simple_copy {
                     text(accessible)
@@ -587,7 +590,7 @@ pub(super) fn render(
                         .line_height(24.)
                         .into()
                 } else {
-                    paragraph_view(rich, *quote)
+                    paragraph_view(rich(&accessible, true), *quote)
                 }
             }
             Block::Table { rows, cols, cells } => {

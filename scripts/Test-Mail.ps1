@@ -1787,6 +1787,9 @@ function Assert-NarrowReturn {
     $actions = @(Get-PilotElements 'BodyReview')
     $meeting = @($actions | Where-Object { $_.Current.Name.EndsWith(" $label",[StringComparison]::Ordinal) })
     if ($meeting.Count -ne 1 -or $actions.Count -ne 3 -or (Get-PilotElements 'PilotLive')) {throw 'Wrong offline meeting actions.'}
+    if (!$meeting[0].Current.IsKeyboardFocusable -or !$meeting[0].Current.IsEnabled) {
+        throw 'Mixed-format meeting action must be keyboard accessible.'
+    }
     $reader = Wait-PilotControl 'HtmlBody'
     $area = $reader.Current.BoundingRectangle
     $view = $reader.GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
