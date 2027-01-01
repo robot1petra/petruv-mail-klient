@@ -18,3 +18,8 @@ jobs:
           persist-credentials: false
       - name: Validate synthetic inputs, cache and scoring without models
         run: python -B -m unittest discover -s experiments -p 'test_*.py'
+      - name: Exercise Windows AppContainer, file permissions, loopback and timeout
+        run: |
+          rustc --edition 2024 experiments/box_probe.rs -o "$env:RUNNER_TEMP/box-probe.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B experiments/check_box.py "$env:RUNNER_TEMP/box-probe.exe"

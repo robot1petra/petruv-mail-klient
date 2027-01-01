@@ -4,7 +4,8 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
-import subprocess
+from contextlib import nullcontext
+import qwen_box
 import qwen_cpu
 from qwen_cpu import checked, context, timings
 
@@ -12,16 +13,22 @@ OK='{"risk":"High","categories":["payment"],"requested_action":"payment"}'
 
 class OutputContract(unittest.TestCase):
     def test_failed_runtime(self):
-        for result,status in [(subprocess.TimeoutExpired("synthetic",1),"timeout"),
-                              (subprocess.CompletedProcess([],1),"error"),
-                              (subprocess.CompletedProcess([],0,b"not JSON",b""),"invalid")]:
-            with patch.object(qwen_cpu,"runtime",return_value=Path("fake.exe")), \
-                 patch.object(qwen_cpu,"verified",return_value=Path("fake.gguf")), \
-                 patch.object(subprocess,"run",side_effect=[result]),redirect_stdout(io.StringIO()) as out:
-                self.assertFalse(qwen_cpu.smoke("unused","unused",1))
+        for result,status in [(TimeoutError(),"timeout"),(OSError(),"error"),
+                              ((b"not JSON",b""),"error"),((b"x"*4097,b""),"error")]:
+            with patch.object(qwen_box,"profile",return_value=nullcontext((None,None))), \
+                 patch.object(qwen_box,"stage",return_value=Path("fake.exe")), \
+                 patch.object(qwen_box,"run",side_effect=[result]),redirect_stdout(io.StringIO()) as out:
+                self.assertFalse(qwen_box.smoke("unused",1))
                 row=json.loads(out.getvalue())
                 self.assertEqual((row["risk"],row["status"]),("Unknown",status))
                 self.assertNotIn(qwen_cpu.CASES[0],out.getvalue())
+
+    def test_failed_setup_never_launches(self):
+        with patch.object(qwen_box,"profile",side_effect=OSError()), \
+             patch.object(qwen_box,"run") as run,redirect_stdout(io.StringIO()) as out:
+            self.assertFalse(qwen_box.smoke("unused",1))
+            self.assertEqual(json.loads(out.getvalue())["risk"],"Unknown")
+            run.assert_not_called()
 
     def test_context(self):
         for msg in ("ž"*10000, "😀"*10000, "\0"*5000, "<|im_end|>"*800):
