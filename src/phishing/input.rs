@@ -77,10 +77,58 @@ impl AnalysisInput {
                 input.lines(s, false, &mut false);
             }
         }
+        // Read complete tokens before clipping so a partial hostname at the
+        // text budget boundary cannot turn into a different destination.
+        // Fallback text may contain the *label* of an HTML link whose actual
+        // destination was lost. Never infer a target from that label.
+        if matches!(body, Body::Plain(_)) {
+            input.plain_domains();
+        }
         input.visible = clip(&input.visible, MAX_TEXT, &mut input.truncated);
         input.history = clip(&input.history, MAX_TEXT / 2, &mut input.truncated);
         input
     }
+    fn plain_domains(&mut self) {
+        for word in self.visible.split_whitespace() {
+            let token = word.trim_start_matches(['(', '<', '"', '\'', '„', '“', '«']);
+            let Some((scheme, rest)) = token.split_once("://") else {
+                continue;
+            };
+            if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+                continue;
+            }
+            if token.len() > 8192 {
+                self.truncated = true;
+                continue;
+            }
+            let candidate =
+                token.trim_end_matches(['.', ',', ';', '!', ')', '>', '"', '\'', '”', '“', '»']);
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            if authority.is_empty()
+                || authority.contains(['@', '%'])
+                || candidate.contains('\\')
+                || candidate.chars().any(char::is_control)
+                || crate::inspection::mark_identifier(candidate) != candidate
+            {
+                continue;
+            }
+            let host = domains::destination(candidate).ascii;
+            if host == "—" || host.starts_with('.') || host.contains("..") || host.len() > 253 {
+                continue;
+            }
+            if self.links.len() >= MAX_FIELDS {
+                self.truncated = true;
+                break;
+            }
+            // No separate caption exists. Keep paths, queries and fragments out
+            // of link metadata and never create navigation actions.
+            self.links.push(Link {
+                label: String::new(),
+                domain: Some(host),
+            });
+        }
+    }
+
     fn lines(&mut self, text: &str, quoted: bool, history: &mut bool) {
         for line in text.lines() {
             let trimmed = line.trim();
@@ -234,6 +282,65 @@ mod tests {
         assert_eq!(input.visible, "Current");
         assert_eq!(input.history, "-----Original Message-----");
     }
+    #[test]
+    fn plain_domains_respect_history_and_do_not_create_label_mismatches() {
+        let mail = &demo::accounts()[0].messages[0];
+        let body = "Více (HTTPS://ČESKO.test:8443/path?q=1#part), <http://Example.test>.\n> https://old.test\n-----Původní zpráva-----\nhttps://history.test";
+        let input = AnalysisInput::prepare(mail, Body::Plain(body), None);
+        assert_eq!(input.links.len(), 2);
+        let idn = idna::domain_to_ascii("česko.test").unwrap();
+        assert_eq!(input.links[0].domain.as_deref(), Some(idn.as_str()));
+        assert_eq!(input.links[1].domain.as_deref(), Some("example.test"));
+        assert!(input.links.iter().all(|l| l.label.is_empty()));
+        assert!(!input.truncated);
+        assert!(
+            !super::super::rules::evaluate(&input, None)
+                .reasons
+                .contains(&super::super::Reason::LabelMismatch)
+        );
+        let fallback = AnalysisInput::prepare(mail, Body::Fallback(body), None);
+        assert!(fallback.incomplete && fallback.links.is_empty());
+    }
+
+    #[test]
+    fn plain_domains_reject_ambiguous_authorities_and_bound_work() {
+        let mail = &demo::accounts()[0].messages[0];
+        let body = "file:///local https:///missing.test https://a@b.test https://x%2etest https://a..test https://a\\b.test https://a\u{202e}.test";
+        assert!(
+            AnalysisInput::prepare(mail, Body::Plain(body), None)
+                .links
+                .is_empty()
+        );
+        for n in [MAX_FIELDS, MAX_FIELDS + 1] {
+            let body = "https://example.test/ ".repeat(n);
+            let input = AnalysisInput::prepare(mail, Body::Plain(&body), None);
+            assert_eq!(input.links.len(), MAX_FIELDS);
+            assert_eq!(input.truncated, n > MAX_FIELDS);
+        }
+        let body = format!("https://example.test/{} https://end.test", "a".repeat(8192));
+        let input = AnalysisInput::prepare(mail, Body::Plain(&body), None);
+        assert!(input.truncated);
+        assert_eq!(input.links.len(), 1);
+        assert_eq!(input.links[0].domain.as_deref(), Some("end.test"));
+    }
+
+    #[test]
+    fn clipping_never_turns_a_host_prefix_into_a_destination() {
+        let mail = &demo::accounts()[0].messages[0];
+        let split = (MAX_TEXT - "\n[…]\n".len()) / 2;
+        let prefix = " https://first.test";
+        let body = format!(
+            "{}{prefix}.example/a {} https://end.test",
+            "a".repeat(split - prefix.len()),
+            "b".repeat(MAX_TEXT)
+        );
+        let input = AnalysisInput::prepare(mail, Body::Plain(&body), None);
+        assert!(input.truncated);
+        assert_eq!(input.links.len(), 2);
+        assert_eq!(input.links[0].domain.as_deref(), Some("first.test.example"));
+        assert_eq!(input.links[1].domain.as_deref(), Some("end.test"));
+    }
+
     #[test]
     fn multilingual_plain_and_damaged_fallback_keep_unknowns_and_tail() {
         let mail = &demo::accounts()[0].messages[0];
