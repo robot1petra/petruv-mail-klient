@@ -1294,15 +1294,16 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     })
     $details = $findings -join ' '
     if ($details -notmatch 'PRIVATE-WHITE' -or $details -notmatch 'PRIVATE-LINK') { throw 'Missing white text or hidden link.' }
-    if ($LocalSample -and ($findings.Count -ne 7 -or $details -notmatch 'PRIVATE-A' -or $details -notmatch 'PRIVATE-B')) { throw 'Missing local details.' }
+    if ($LocalSample -and ($findings.Count -ne 9 -or $details -notmatch 'PRIVATE-A' -or $details -notmatch 'PRIVATE-B')) { throw 'Missing local details.' }
     if ($LocalSample) {
-        foreach ($marker in 'PRIVATE-HSL','PRIVATE-NAMED','PRIVATE-CLIP') {
+        foreach ($marker in 'PRIVATE-HSL','PRIVATE-NAMED','PRIVATE-CLIP','PRIVATE-CURRENT','PRIVATE-BLEND') {
             if ($marker -cnotin $findings) { throw "Missing local finding $marker." }
         }
         $idx = [Array]::IndexOf($findings,'PRIVATE-A[U+202E]X')
         if ($idx -lt 0 -or $details -match '[\u202a-\u202e]|hidden\.example') { throw 'Unsafe inspection text.' }
         Assert-HostedClipboard $findingFields[$idx] $findings[$idx] 'from a marked finding' -Finding
         Write-Host 'PASS  Read-only finding uses a visible Unicode marker and excludes the hidden destination.'
+        Write-Host 'PASS  Hidden currentColor link and text matching blended paper appear in the inspection panel.'
     }
     $disclosure.Collapse()
     $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })

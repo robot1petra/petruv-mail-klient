@@ -881,12 +881,48 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                 },
             );
         }
-        for (k, (_, value)) in selected {
-            if (k == "background-color" && transparent(&value))
-                || (matches!(k.as_str(), "color" | "background-color") && value == "inherit")
+        // Resolve ink before paper regardless of declaration or HashMap order.
+        // A child's color must not change its ancestor's painted background.
+        let inherited = parent.and_then(|id| colours.get(&id));
+        if let Some((_, value)) = selected.remove("color") {
+            let ink = match value.as_str() {
+                "currentcolor" | "inherit" | "unset" => {
+                    inherited.map(|v| v.0.clone()).unwrap_or_default()
+                }
+                _ => value,
+            };
+            props.insert("color".into(), ink);
+        }
+        if let Some((_, value)) = selected.remove("background-color") {
+            let behind = inherited.map_or("", |v| v.1.as_str());
+            let paper = if value == "currentcolor" {
+                let ink = props.entry("color".into()).or_default();
+                if ink.is_empty() {
+                    // Symbolic equality only. Never assume a particular Windows theme.
+                    *ink = "canvastext".into();
+                }
+                ink.clone()
+            } else {
+                value
+            };
+            let paper = if matches!(paper.as_str(), "inherit" | "initial" | "unset")
+                || transparent(&paper)
             {
-                continue;
-            }
+                behind.to_owned()
+            } else if let Some((front, alpha)) = colour(&paper)
+                && alpha < 1.
+                && let Some((back, 1.)) = colour(behind)
+            {
+                let [r, g, b] = std::array::from_fn(|i| {
+                    (f64::from(front[i]) * alpha + f64::from(back[i]) * (1. - alpha)).round() as u8
+                });
+                format!("#{r:02x}{g:02x}{b:02x}")
+            } else {
+                paper
+            };
+            props.insert("background-color".into(), paper);
+        }
+        for (k, (_, value)) in selected {
             props.insert(k, value);
         }
         if ["color", "background-color"]
@@ -1286,6 +1322,33 @@ mod tests {
             assert!(colour(bad).is_none());
         }
     }
+    #[test]
+    fn current_colour_resolves_after_cascade_and_does_not_follow_child_ink() {
+        for lang in [Language::Cs, Language::En] {
+            for input in [
+                "<p style='background:currentColor;color:navy'>PRIVATE<span style='color:white'>Readable</span></p>",
+                "<style>.mask{background-color:CURRENTCOLOR!important}</style><div class='mask' style='background:white;color:navy'>PRIVATE<b style='color:#fff'>Readable</b></div>",
+                "<div style='color:navy'><p style='background:#000080;color:currentcolor'>PRIVATE</p><p>Readable</p></div>",
+                "<p style='background:currentcolor'>PRIVATE</p><p>Readable</p>",
+                "<div style='background:white'><p style='color:#808080;background:rgba(0,0,0,.5)'>PRIVATE</p><p>Readable</p></div>",
+                "<div style='background:white'><p bgcolor='black' style='background:transparent;color:#fff'>PRIVATE</p><p>Readable</p></div>",
+            ] {
+                let report = inspect(&Html::parse_document(input), lang);
+                assert!(!report.incomplete);
+                assert_eq!(report.entries.len(), 1);
+                assert_eq!(report.entries[0].text, "PRIVATE");
+                let blocks = crate::html::convert(input, lang);
+                assert_eq!(crate::html::citation(&blocks), "Readable");
+                assert!(!crate::html::plain(&blocks).contains("PRIVATE"));
+            }
+            let visible = "<div style='background:white'><span style='background:rgba(0,0,0,.5);color:black'>Readable</span></div>";
+            assert_eq!(
+                crate::html::citation(&crate::html::convert(visible, lang)),
+                "Readable"
+            );
+        }
+    }
+
     #[test]
     fn transparent_paper_preserves_ancestor_and_visible_text() {
         for lang in [Language::Cs, Language::En] {
