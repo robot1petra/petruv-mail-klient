@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "scope": "training intake only",
+  "accepted": 0,
+  "records": [
+    {
+      "source": "JanKlac/Czech-phishing-mail-detection",
+      "Phish": {
+        "csv_sha256": [
+          "3975afb6ee494e09a5ee59d46aaf0e20a2a75573f44b9ac65cc7583b80ff4170",
+          "d8bd7facad1acb46c967b60046e4ee3be897b5299a57a46f855bd54f3cb71f62"
+        ],
+        "distinct_images": 113,
+        "feature_rows_equal": true,
+        "image_multisets_equal": true,
+        "images_both_copies": 226,
+        "row_to_image_key": false,
+        "rows_per_copy": 113
+      },
+      "Valid": {
+        "csv_sha256": [
+          "552003d09cbe2f2bd7c27f96015535e9d9d2bb764204fdbc753072640d58e478",
+          "552003d09cbe2f2bd7c27f96015535e9d9d2bb764204fdbc753072640d58e478"
+        ],
+        "distinct_images": 114,
+        "feature_rows_equal": true,
+        "image_multisets_equal": true,
+        "images_both_copies": 228,
+        "row_to_image_key": false,
+        "rows_per_copy": 114
+      },
+      "admitted": 0,
+      "approved_for_training": false,
+      "bytes": 19522925,
+      "cross_label_images": 0,
+      "revision": "b21e375dab915dd465da62c5d22a9abd14babb1d",
+      "same_column_order": false,
+      "sha256": "5b8358776508530e20dc033d9a82d2ce3b0544574a8f5494ab558dba811aa9d7",
+      "url": "https://codeload.github.com/JanKlac/Czech-phishing-mail-detection/zip/b21e375dab915dd465da62c5d22a9abd14babb1d",
+      "status": "excluded",
+      "license": "MIT stated for project, scope of third-party email material unverified",
+      "attribution": "JanKlac",
+      "reason": "No verified permission for modifying, training on and redistributing derivatives of screenshot content. No explicit row-to-image key."
+    },
+    {
+      "source": "MeAJOR",
+      "url": "https://zenodo.org/records/18471483",
+      "version": "2.0",
+      "attribution": "Cardoso, Vitorino, Mendes, Maia and Praça",
+      "license": "CC BY 4.0 at collection level",
+      "reported": 108685,
+      "sha256": null,
+      "admitted": 0,
+      "status": "excluded",
+      "reason": "HTTP 500 for anonymous archive requests here. Upstream terms, language and spam versus phishing labels not verified."
+    },
+    {
+      "source": "Phishing validation emails dataset",
+      "url": "https://zenodo.org/records/23954793",
+      "version": "3",
+      "metadata": "https://api.datacite.org/dois/10.5281/zenodo.23954793",
+      "license": "CC BY 4.0",
+      "reported": 2000,
+      "synthetic_reported": 1900,
+      "sha256": null,
+      "admitted": 0,
+      "status": "excluded",
+      "reason": "External validation only. Anonymous record access failed here. Template-derived examples are unsuitable for evaluation as genuine CS or SK."
+    }
+  ]
+}
