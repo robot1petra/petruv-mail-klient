@@ -225,6 +225,7 @@ impl Component for Client {
                     && a.selected == Some(index)
                     && !self.calendar
                     && self.connection.body_task.is_none()
+                    && self.connection.body_error.is_none()
                     && self.connection.error.is_none()
                     && let Some(doc) = a.items.get(index).and_then(|item| item.html.as_ref())
                     && crate::html::domains::collect(doc)
@@ -239,6 +240,7 @@ impl Component for Client {
                     && std::sync::Arc::ptr_eq(&current, &ticket)
                     && !self.calendar
                     && self.connection.error.is_none()
+                    && self.connection.body_error.is_none()
                     && self.connection.body_task.is_none()
                     && !cx.input().offline_test
                     && cx.input().fixture.is_none()
@@ -281,6 +283,7 @@ impl Component for Client {
                 self.connection.refreshed = false;
                 if !value && self.connection.account.is_some() {
                     self.connection.body_task = None;
+                    self.connection.body_error = None;
                     self.connection.attachment_task = None;
                     self.connection.pictures = Default::default();
                     self.session.dispatch(self.session.epoch, Action::Close);
@@ -409,7 +412,9 @@ impl Component for Client {
                     && epoch == self.session.epoch
                     && self.session.active().visible.contains(&i)
                 {
-                    if self.session.active().selected == Some(i) && self.connection.error.is_none()
+                    if self.session.active().selected == Some(i)
+                        && self.connection.body_error.is_none()
+                        && self.connection.error.is_none()
                     {
                         return;
                     }
@@ -421,6 +426,7 @@ impl Component for Client {
                 self.session.dispatch(epoch, action);
                 if self.session.active().selected != before {
                     self.connection.body_task = None;
+                    self.connection.body_error = None;
                     self.connection.attachment_task = None;
                     self.connection.pictures = Default::default();
                     self.logo = false;

@@ -31,6 +31,9 @@ pub(super) struct Connection {
     pub attachment_task: Option<ComponentTask>,
     pub body_task: Option<ComponentTask>,
     pub body_request: u64,
+    // A failed folder fetch must not replace the current document with
+    // a reader error, or turn a failed body request into an empty message.
+    pub body_error: Option<Failure>,
     pub error: Option<Failure>,
     pub refreshed: bool,
     pub restoring: bool,
@@ -213,6 +216,7 @@ impl Client {
                 match result {
                     Ok(account) => {
                         link.body_task = None;
+                        link.body_error = None;
                         link.attachment_task = None;
                         link.pictures = Pictures::default();
                         link.directories.clear();
@@ -305,10 +309,10 @@ impl Client {
                     Ok(crate::graph::Reading::Document(doc)) => {
                         self.session.set_document(index, doc)
                     }
-                    Err(GraphError::Access) => {
-                        self.disconnect(Some(Failure::Read(GraphError::Access)))
+                    Err(error @ (GraphError::Access | GraphError::WrongAccount)) => {
+                        self.disconnect(Some(Failure::Read(error)))
                     }
-                    Err(error) => link.error = Some(Failure::Read(error)),
+                    Err(error) => link.body_error = Some(Failure::Read(error)),
                 }
             }
             Listed(epoch, result) if epoch == self.session.epoch && link.task.is_some() => {
@@ -382,6 +386,7 @@ impl Client {
                     && link.pictures.task.is_none()
                     && link.pictures.data.is_empty()
                     && link.error.is_none()
+                    && link.body_error.is_none()
                     && !self.calendar
                     && !self.session.accounts.is_empty()
                     && self.session.active().selected == Some(index) =>
@@ -469,9 +474,9 @@ impl Client {
             OpenFolder(folder) => {
                 if let Some(account) = link.account.clone() {
                     link.refreshed = false;
-                    link.body_task = None;
-                    link.attachment_task = None;
-                    link.pictures = Pictures::default();
+                    // Retire reader tasks and inline grants only when the
+                    // replacement snapshot commits (Connected), or on logout.
+                    link.error = None;
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(account.open_folder(folder), false))
                     }));
@@ -518,9 +523,7 @@ impl Client {
             Refresh => {
                 if let Some(account) = link.account.clone() {
                     link.refreshed = false;
-                    link.body_task = None;
-                    link.attachment_task = None;
-                    link.pictures = Pictures::default();
+                    link.error = None;
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(account.refresh(), true))
                     }));
@@ -584,6 +587,7 @@ impl Client {
     pub(super) fn load_body(&mut self, index: usize, cx: &ComponentContext<Self>) {
         if let Some(account) = self.connection.account.clone() {
             self.connection.error = None;
+            self.connection.body_error = None;
             self.connection.refreshed = false;
             let epoch = self.session.epoch;
             self.connection.pictures = Pictures::default();
@@ -1098,6 +1102,14 @@ impl Client {
             .font_size(12.)
             .automation_id(if self.connection.task.is_some() {
                 "PilotBusy"
+            } else if let Some(issue) = self.connection.error {
+                match issue {
+                    Failure::Read(GraphError::Network) => "PilotListNetworkError",
+                    Failure::Read(GraphError::Throttled) => "PilotListThrottled",
+                    Failure::Read(GraphError::Service) => "PilotListServiceError",
+                    Failure::Read(GraphError::InvalidData) => "PilotListInvalidData",
+                    _ => "PilotListError",
+                }
             } else if self.connection.refreshed {
                 "PilotRefreshed"
             } else {
