@@ -29,6 +29,19 @@ class Batch(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(splits)
 
+    def test_reused_paragraph(self):
+        paragraph="V pondělí se knihovna otevře později kvůli opravě hlavního vchodu."
+        for source,target in [("dev","references"),("references","test"),("dev","test")]:
+            for reverse in [False,True]:
+                data=generate()
+                short,long=(source,target) if not reverse else (target,source)
+                data[short][0]["input"].update(format="text",body=paragraph)
+                data[long][0]["input"].update(format="html",body=(
+                    "<p>Nový rozvrh</p><p>"+paragraph.replace("knihovna","kni<b>hovna</b>")+
+                    "</p><p>O víkendu se provoz nezmění.</p>"))
+                with self.assertRaisesRegex(ValueError,"Related template"):
+                    validate(data)
+
     def test_encoded_url(self):
         splits=generate()
         splits["dev"][0]["input"].update(format="html",body="<p>https&#58;//example.invalid</p>")

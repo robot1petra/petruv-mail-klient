@@ -91,6 +91,12 @@ Při 50 přepnutích mezi prvními dvěma lokálními HTML vzory proběhlo 1 170
 
 Během měření byla relace zamčená a část času probíhaly místní testy. PrintWindow měří stav okna dostupný operačnímu systému. Skutečná prezentace na monitoru a odezva fyzického vstupu zůstávají neověřené. Volba `-Keyboard` vyžaduje odemčenou plochu a před klávesou Enter ověřuje proces, okno a zaměřený řádek. Tento režim zatím nemá potvrzený výsledek.
 
+## Opakované otevření zprávy ve Windows (#102)
+
+V lokálním ladicím sestavení obou variant prošlo po sedmi kontrolách čtečky v češtině i angličtině. Pro zopakování použijte skript Test-Mail.ps1 s volbou `-CacheOnly` a odpovídajícím názvem sestavení v `-ExpectedBuild`. Zkouška používá pouze umělý účet. Kontroluje návrat ke zprávě, obnovení výsledku po restartu bez dalšího volání detektoru, odstranění při odpojení i oddělení jednorázové relace. Nad 210 vývojovými případy v obou sestaveních vznikl stejný soubor výsledků pravidel jako v předchozí kontrole.
+
+Čtečka zde volá pouze technická pravidla. Počítadlo měří jejich volání. Opakování skutečné inference v klientu a chování při přesunu v živé schránce zůstávají neověřené. Samostatný test potvrzuje odmítnutí účtu Graph i při zapnuté volbě pro offline test.
+
 ## Následná kontrola pravidel
 
 Samostatné regresní testy nad syntetickým HTML kombinují barvu textu a pozadí, popis a cílovou doménu odkazu a adresu pro odpověď. Další ověřují, že běžný náhled newsletteru zůstává v rozboru a sám nezvyšuje riziko, že doména a jméno kolegy se vyhodnotí nezávisle a že SPF, DKIM a DMARC tvoří jednu skupinu důkazů. Tyto testy ověřují chování programu na zadaných příkladech. Nezvyšují počet nezávislých zpráv v tabulce přesnosti.

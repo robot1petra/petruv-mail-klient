@@ -18,17 +18,45 @@ def encode(row):
     return (json.dumps(row,ensure_ascii=False,sort_keys=True,separators=(",",":"))+"\n").encode()
 def canonical(s):
     return " ".join(unicodedata.normalize("NFKC",s).casefold().split())
+class TemplateIndex:
+    """Compare word triples only against earlier partitions, never siblings."""
+    def __init__(self):
+        self.previous={}
+        self.sizes=[]
+
+    def compare(self, words):
+        triples=set(zip(words,words[1:],words[2:]))
+        if len(triples)<6:
+            return set()
+        counts=Counter()
+        for triple in triples:
+            counts.update(self.previous.get(triple,()))
+        for index,hits in counts.items():
+            if hits*5>=4*min(len(triples),self.sizes[index]):
+                raise ValueError("Related template across partitions")
+        return triples
+
+    def extend(self, batch):
+        for triples in batch:
+            if triples:
+                index=len(self.sizes)
+                self.sizes.append(len(triples))
+                for triple in triples:
+                    self.previous.setdefault(triple,[]).append(index)
+
 def validate(splits):
     if set(splits)!={"dev","references","test"}:
         raise ValueError("Unexpected partitions")
     ids=set()
     bodies=set()
     templates={}
+    related=TemplateIndex()
     groups={}
     hist=Counter()
     for split in ("dev","references","test"):
         if not splits.get(split):
             raise ValueError("Empty partition")
+        batch=[]
         for r in splits[split]:
             if set(r)!={"id","language","class","categories","family","campaign","input"}:
                 raise ValueError("Record schema")
@@ -72,8 +100,10 @@ def validate(splits):
             if not body or body in bodies:
                 raise ValueError("Duplicate or empty body")
             bodies.add(body)
+            batch.append(related.compare(template))
             if split=="test":
                 hist[r["class"],r["language"]]+=1
+        related.extend(batch)
     if hist!=Counter({(c,l):size*n//10 for c,size in SIZES.items() for l,n in LANG.items()}):
         raise ValueError("Unexpected 1000-case test distribution")
     return hist
