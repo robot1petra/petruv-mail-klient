@@ -1666,6 +1666,10 @@ function Assert-ReadingStability([string] $Width) {
     Invoke-PilotButton 'PilotMessage0'
     $returned = Wait-PilotControl @('PilotBodyLoading','HtmlParagraph')
     if ($returned.Current.AutomationId -ne 'HtmlParagraph') { throw 'Returning to HTML started a second load.' }
+    $files = @(Get-PilotElements 'AttachmentName')
+    if ((Get-PilotElements 'AttachmentsLoading') -or $files.Count -ne 1 -or
+        !$files[0].Current.Name.EndsWith('Program porady.pdf')) { throw 'Attachment metadata not available on return.' }
+    Write-Host "PASS  Complete attachment metadata visible with the returning HTML at width $Width."
     [void](Wait-PilotControl 'PilotBody' -Absent 'PilotBodyLoading')
     Assert-ListLayout $initial "return to HTML at width $Width"
     if (((Wait-PilotControl 'ReaderBack').GetRuntimeId() -join '.') -ne $backId) { throw 'Reader toolbar replaced on return.' }

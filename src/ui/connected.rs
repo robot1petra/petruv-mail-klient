@@ -588,22 +588,19 @@ impl Client {
             let request = self.connection.body_request;
             let lang = self.lang;
             let offline = cx.input().offline_test;
-            self.connection.attachment_task = account
-                .data
-                .messages
-                .get(index)
-                .is_some_and(|m| m.attachment)
-                .then(|| {
-                    let account = account.clone();
-                    cx.spawn_background(move |_| {
-                        Command::Network(Request::Attachments(
-                            epoch,
-                            request,
-                            index,
-                            account.attachments(index),
-                        ))
-                    })
-                });
+            // Metadata follows the same snapshot as inspected HTML. Never
+            // reuse image grants, failed requests or incomplete pages.
+            self.connection.attachment_task = self.session.needs_attachments(index).then(|| {
+                let account = account.clone();
+                cx.spawn_background(move |_| {
+                    Command::Network(Request::Attachments(
+                        epoch,
+                        request,
+                        index,
+                        account.attachments(index),
+                    ))
+                })
+            });
             // Reuse only inspected HTML in this mailbox snapshot. The new
             // request number still invalidates replies for the previous row.
             if self.session.has_document(index) {
