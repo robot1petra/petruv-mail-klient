@@ -20,7 +20,12 @@ pub enum Job {
     Enable(u64, u64),
     Authorized(u64, Result<Arc<Writer>, Failure>),
     Due(u64),
-    Done(u64, u64, Result<Version, Failure>),
+    Done(
+        u64,
+        u64,
+        Result<Version, Failure>,
+        Option<Arc<drafts::Resume>>,
+    ),
 }
 
 #[derive(Default)]
@@ -33,6 +38,7 @@ pub(super) struct State {
     enabled: bool,
     version: Option<Version>,
     error: Option<Failure>,
+    pub(super) comparison: Option<Rc<Item>>,
 }
 
 impl State {
@@ -87,7 +93,8 @@ impl State {
             )
         } else if let Some(error) = self.error {
             ("DraftSaveError",match error {
-                Failure::Conflict=>l.pick("Konflikt. Serverová verze zůstala zachována. Zde jsou vaše změny.","Conflict. The server version is intact. Your changes are shown here."),
+                Failure::Conflict if self.comparison.is_some()=>l.pick("Neuloženo. Koncept se změnil v Outlooku. Porovnání najdete pod zprávou.","Unsaved. The draft changed in Outlook. Compare versions below the message."),
+                Failure::Conflict=>l.pick("Neuloženo. Konflikt verzí. Zkontrolujte originál v Outlooku.","Unsaved. Version conflict. Check the original in Outlook."),
                 Failure::Invalid=>l.pick("Neuloženo. Zkontrolujte adresáty, předmět a délku textu.","Unsaved. Check the recipients, subject and message length."),
                 Failure::Unknown=>l.pick("Uložení nelze ověřit. Zkontrolujte Koncepty v Outlooku. Zápis se nebude opakovat.","Save unconfirmed. Check Drafts in Outlook. No automatic retry."),
                 Failure::Account=>l.pick("Neuloženo. U Microsoftu byl zvolen jiný účet.","Unsaved. A different Microsoft account was selected."),
@@ -227,10 +234,13 @@ impl connected::Connection {
                     return;
                 }
             }
-            Job::Done(op, revision, result) if state.operation == op && state.task.is_some() => {
+            Job::Done(op, revision, result, remote)
+                if state.operation == op && state.task.is_some() =>
+            {
                 state.task = None;
                 match result {
                     Ok(version) => {
+                        state.comparison = None;
                         state.version = Some(version);
                         if revision == state.revision {
                             draft.guard.dirty.set(false);
@@ -239,6 +249,16 @@ impl connected::Connection {
                         }
                     }
                     Err(error) => {
+                        if error == Failure::Conflict {
+                            state.enabled = false;
+                            if let Some(data) = remote {
+                                let mut copy = draft.item.clone();
+                                copy.quote.clear();
+                                if data.apply(&mut copy).is_some() {
+                                    state.comparison = Some(Rc::new(copy));
+                                }
+                            }
+                        }
                         if error == Failure::Permission {
                             self.writer = None;
                         }
@@ -270,7 +290,16 @@ impl connected::Connection {
             if stop.is_cancelled() {
                 return Command::Ignore;
             }
-            Command::Draft(Job::Done(op, revision, writer.save(previous, payload)))
+            let result = writer.save(previous.clone(), payload);
+            let comparison = if matches!(result, Err(Failure::Conflict)) && !stop.is_cancelled() {
+                previous
+                    .as_ref()
+                    .and_then(|v| writer.conflict_copy(v))
+                    .map(Arc::new)
+            } else {
+                None
+            };
+            Command::Draft(Job::Done(op, revision, result, comparison))
         }));
     }
 }

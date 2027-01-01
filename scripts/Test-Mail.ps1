@@ -2388,6 +2388,23 @@ try {
         [void](Wait-PilotControl 'LocalDraftStatus')
         Invoke-PilotButton 'EnableDraftSave'
         [void](Wait-PilotControl 'DraftSaved')
+        (Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).SetValue('LOCAL-CONFLICT')
+        [void](Wait-PilotControl 'DraftSaveError')
+        [void](Wait-PilotControl 'ConflictSummary')
+        $expectedValues = @{ConflictBody='REMOTE-TEXT';ConflictSubject='REMOTE-SUBJECT';ConflictCc='remote@example.test';ConflictBcc='test@example.test';ConflictTo=''}
+        foreach ($key in $expectedValues.Keys) {
+            $field = (Get-PilotElements $key).GetCurrentPattern($pattern).Current
+            if (!$field.IsReadOnly -or $field.Value -cne $expectedValues[$key]) {throw 'Unexpected server comparison.'}
+        }
+        if ((Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).Current.Value -cne 'LOCAL-CONFLICT' -or
+            (Get-PilotElements 'DraftSubject').GetCurrentPattern($pattern).Current.Value -cne 'SAMPLE') {throw 'Local draft overwritten.'}
+        (Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).SetValue('LOCAL-COPY')
+        Start-Sleep -Milliseconds 3500
+        if (!(Get-PilotElements 'DraftSaveError') -or !(Get-PilotElements 'ConflictBody')) { throw 'Conflict retried automatically.' }
+        Invoke-PilotButton 'EnableDraftSave'
+        [void](Wait-PilotControl 'DraftSaved' -Absent 'ConflictSummary')
+        if ((Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).Current.Value -cne 'LOCAL-COPY') { throw 'Draft copy changed.' }
+        Write-Host 'PASS  Concurrent changes preserve local edits and show read-only remote fields until a separate copy is saved.'
         Invoke-PilotButton 'DiscardLocalDraft'
         Invoke-PilotButton 'PrimaryButton'
         [void](Wait-PilotControl 'NewLocalDraft' -Absent 'DraftSaved')

@@ -70,6 +70,15 @@ pub(crate) fn content(item: &Item) -> Result<Value, Failure> {
             .map(|address| json!({"emailAddress":{"address":address}}))
             .collect::<Vec<_>>()
     };
+    let body = visible_body(item).replace('\n', "\r\n");
+    Ok(json!({
+        "subject":item.mail.subject,
+        "body":{"contentType":"Text","content":body},
+        "toRecipients":recipients(to),"ccRecipients":recipients(cc),"bccRecipients":recipients(bcc)
+    }))
+}
+
+pub(crate) fn visible_body(item: &Item) -> String {
     // The editor's read-only quote was reconstructed from inspected visible text.
     let mut body = item.body.clone();
     if !item.quote.is_empty() {
@@ -78,15 +87,7 @@ pub(crate) fn content(item: &Item) -> Result<Value, Failure> {
         }
         body.push_str(&item.quote);
     }
-    let body = body
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .replace('\n', "\r\n");
-    Ok(json!({
-        "subject":item.mail.subject,
-        "body":{"contentType":"Text","content":body},
-        "toRecipients":recipients(to),"ccRecipients":recipients(cc),"bccRecipients":recipients(bcc)
-    }))
+    body.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 // A text preference alone would silently flatten HTML. Require the store's
@@ -248,16 +249,45 @@ impl Writer {
         self.owner == id && self.address.eq_ignore_ascii_case(address)
     }
 
+    // Fetch only the exact, still-editable draft. Never turn a later
+    // changeKey into the next write target without a new editor.
+    pub(crate) fn conflict_copy(&self, before: &Version) -> Option<Resume> {
+        let copy = if let Some(token) = self.access.as_deref() {
+            resume(token, &before.id, &self.address).ok()?
+        } else {
+            let mut value = sample_data(&before.id);
+            value["changeKey"] = json!("3");
+            value["@odata.etag"] = json!("W/\"3\"");
+            value["subject"] = json!("REMOTE-SUBJECT");
+            value["body"]["content"] = json!("REMOTE-TEXT");
+            value["ccRecipients"] = json!([{"emailAddress":{"address":"remote@example.test"}}]);
+            decode(&value, &before.id, &self.address)?
+        };
+        (copy.version.id == before.id && copy.version.change_key != before.change_key)
+            .then_some(copy)
+    }
+
     pub(crate) fn save(
         &self,
         previous: Option<Version>,
         payload: Value,
     ) -> Result<Version, Failure> {
         let Some(token) = self.access.as_deref() else {
+            let id = previous
+                .as_ref()
+                .map_or("fixture", |v| v.id.as_str())
+                .to_owned();
+            if let Some(old) = previous
+                .as_ref()
+                .filter(|v| v.id == "fixture-resumed" && v.change_key == "2")
+            {
+                let remote = self.conflict_copy(old).ok_or(Failure::Unavailable)?;
+                old.condition(&remote.version)?;
+            }
             let number =
                 previous.map_or(0, |v| v.change_key.parse::<u64>().unwrap_or_default()) + 1;
             return Ok(Version {
-                id: "fixture".into(),
+                id,
                 is_draft: true,
                 change_key: number.to_string(),
                 etag: None,
@@ -337,6 +367,27 @@ mod tests {
         ] {
             assert!(old.condition(&current).is_err());
         }
+    }
+
+    #[test]
+    fn concurrent_draft_never_becomes_a_write_target() {
+        let writer = Writer::connect("local".into(), "pilot@example.test".into(), true).unwrap();
+        let initial = sample("fixture-resumed").unwrap();
+        let old = writer.save(Some(initial.version), Value::Null).unwrap();
+        assert!(matches!(
+            writer.save(Some(old.clone()), Value::Null),
+            Err(Failure::Conflict)
+        ));
+        let copy = writer.conflict_copy(&old).unwrap();
+        assert_eq!(copy.version.id, old.id);
+        assert!(matches!(
+            old.condition(&copy.version),
+            Err(Failure::Conflict)
+        ));
+        assert_eq!(copy.body, "REMOTE-TEXT");
+        assert!(writer.conflict_copy(&copy.version).is_none());
+        let separate = writer.save(None, Value::Null).unwrap();
+        assert_ne!(separate.id, old.id);
     }
 
     #[test]

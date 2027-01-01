@@ -407,7 +407,7 @@ impl Account {
                     let messages = &mut Arc::make_mut(&mut a.data).messages;
                     messages.truncate(1);
                     if let Some(first) = messages.first_mut() {
-                        first.id = "fixture".into();
+                        first.id = "fixture-resumed".into();
                         first.subject = "SAMPLE".into();
                         first.attachment = false;
                     }
