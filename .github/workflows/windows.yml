@@ -1,7 +1,7 @@
 name: Windows x64
 on:
   push:
-    branches: [main]
+    branches: [main, 'experiment/phishing-common']
   pull_request:
   workflow_dispatch:
 
@@ -28,6 +28,19 @@ jobs:
       - name: Run local tests with synthetic data
         run: cargo test --locked --all-features
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - features: '--no-default-features'
+            build: 'Petr Mail'
+            package: petr-mail-win11-x64
+          - features: '--no-default-features --features phishing-minilm'
+            build: 'Petr Mail AI-A (MiniLM)'
+            package: petr-mail-ai-a-minilm-win11-x64
+          - features: '--no-default-features --features phishing-qwen'
+            build: 'Petr Mail AI-B (Qwen3)'
+            package: petr-mail-ai-b-qwen-win11-x64
     runs-on: windows-2025
     timeout-minutes: 35
     env:
@@ -42,7 +55,7 @@ jobs:
           rustup show active-toolchain
           rustc --version --verbose
       - name: Build Windows x64 client
-        run: cargo build --locked --release --bin petr-mail
+        run: cargo build --locked --release --bin petr-mail ${{ matrix.features }}
       - name: Verify executable and prepare files
         shell: pwsh
         run: |
@@ -82,18 +95,19 @@ jobs:
       - name: Exercise offline Windows GUI (cs)
         shell: powershell
         timeout-minutes: 6
-        run: .\dist\Test-Mail.ps1 -Lang cs
+        run: .\dist\Test-Mail.ps1 -Lang cs -ExpectedBuild '${{ matrix.build }}'
       - name: Exercise offline Windows GUI (en)
         shell: powershell
         timeout-minutes: 6
-        run: .\dist\Test-Mail.ps1 -Lang en
+        run: .\dist\Test-Mail.ps1 -Lang en -ExpectedBuild '${{ matrix.build }}'
       - name: Capture native HTML fixtures at two widths
+        if: matrix.package == 'petr-mail-win11-x64'
         shell: powershell
         timeout-minutes: 8
         run: |
           & .\scripts\Capture-Html.ps1 -Exe .\dist\petr-mail.exe -OutputDir .\captures -Width 1024,465 -FullScroll -IsolatedRunner
       - name: Store native screenshots and capture report
-        if: always()
+        if: always() && matrix.package == 'petr-mail-win11-x64'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: native-html-captures
@@ -103,7 +117,7 @@ jobs:
       - name: Publish unsigned test build to this repository
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: petr-mail-win11-x64
+          name: ${{ matrix.package }}
           path: dist/
           if-no-files-found: error
           retention-days: 14

@@ -27,6 +27,9 @@
 param(
     [string] $Exe,
     [Parameter(ParameterSetName = 'SelfTest')]
+    [ValidateSet('Petr Mail','Petr Mail AI-A (MiniLM)','Petr Mail AI-B (Qwen3)')]
+    [string] $ExpectedBuild,
+    [Parameter(ParameterSetName = 'SelfTest')]
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')][switch] $Live,
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')]
@@ -1984,6 +1987,14 @@ try {
     }
     [void](Wait-PilotControl 'PilotRefresh')
     $mail = Wait-PilotControl $mailIds
+    if ($owned) {
+        Invoke-PilotButton 'AboutApp'
+        $identity = (Wait-PilotControl 'BuildVariant').Current.Name
+        if (!$identity.StartsWith('Petr Mail') -or ($ExpectedBuild -and $identity -cne $ExpectedBuild)) {throw 'Build identity mismatch.'}
+        Invoke-PilotButton 'CloseButton'
+        [void](Wait-PilotControl 'PilotRefresh' -Absent 'BuildVariant')
+        Write-Host 'PASS  About identifies the build and returns to the inbox.'
+    }
     if ($NewsletterFitOnly) {
         Assert-Newsletter
         $completed = $true
