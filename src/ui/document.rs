@@ -149,7 +149,7 @@ pub(super) fn is_newsletter(blocks: &[Block]) -> bool {
 // The compact setting is only for single-line labels with room to spare.
 fn label_tracking(label: &str, available: f64) -> i32 {
     if available >= 240. && label.chars().all(|c| {
-        c.is_ascii_graphic() || matches!(c, ' ' | '\u{a0}' | '\u{00a1}'..='\u{024f}' | '\u{2010}'..='\u{2027}' | '€' | '™' | '→')
+        c.is_ascii_graphic() || matches!(c, ' ' | '\u{a0}' | '\u{00a1}'..='\u{024f}' | '\u{2010}'..='\u{2027}' | '€' | '™' | '→' | '❮' | '❯')
     }) {
         -18
     } else {
@@ -1218,7 +1218,13 @@ mod tests {
 
     #[test]
     fn compact_labels_preserve_narrow_multiline_and_complex_script_spacing() {
-        for label in ["Český tarif", "Plan – 10 €", "Monthly →"] {
+        for label in [
+            "Český tarif",
+            "Plan – 10 €",
+            "Monthly →",
+            "Monthly ❯",
+            "❮ Zpět",
+        ] {
             assert_eq!(super::label_tracking(label, 240.), -18);
             assert_eq!(super::label_tracking(label, 239.), 0);
         }
