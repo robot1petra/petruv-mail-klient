@@ -313,6 +313,35 @@ fn cascade<T: Clone>(dst: &mut Rules<T>, src: &Rules<T>, specificity: u8) {
         }
     }
 }
+// Expand the shorthand before cascading. Each physical axis may have a
+// different winning rule, even within a single inline style.
+fn overflow_axes(name: &str, raw: &str) -> Option<[Option<&'static str>; 2]> {
+    let mut parts = raw.split_ascii_whitespace();
+    let parse = |value: &str| match value {
+        "clip" => Some("clip"),
+        "hidden" => Some("hidden"),
+        "visible" => Some("visible"),
+        "scroll" => Some("scroll"),
+        "auto" => Some("auto"),
+        _ => None,
+    };
+    if matches!(raw, "initial" | "unset") {
+        return overflow_axes(name, "visible");
+    }
+    let first = parse(parts.next()?)?;
+    let second = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+    match (name, second) {
+        ("overflow", Some(y)) => Some([Some(first), Some(parse(y)?)]),
+        ("overflow", None) => Some([Some(first); 2]),
+        ("overflow-x", None) => Some([Some(first), None]),
+        ("overflow-y", None) => Some([None, Some(first)]),
+        _ => None,
+    }
+}
+
 fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool) {
     if css.contains("/*") || css.contains('\\') || css.to_ascii_lowercase().contains("@import") {
         *incomplete = true;
@@ -320,6 +349,27 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
     for entry in css.split(';') {
         if let Some((name, value)) = entry.split_once(':') {
             let k = name.trim().to_ascii_lowercase();
+            if matches!(k.as_str(), "overflow" | "overflow-x" | "overflow-y") {
+                let (raw, important) = priority(value);
+                if raw.len() > 1024 {
+                    *incomplete = true;
+                    continue;
+                }
+                let Some(axes) = overflow_axes(&k, &raw.to_ascii_lowercase()) else {
+                    *incomplete = true;
+                    continue;
+                };
+                for (axis, value) in ["overflow-x", "overflow-y"].into_iter().zip(axes) {
+                    if let Some(value) = value
+                        && map
+                            .get(axis)
+                            .is_none_or(|((old, _, _), _)| important || !*old)
+                    {
+                        map.insert(axis.to_owned(), ((important, 0, order), value.to_owned()));
+                    }
+                }
+                continue;
+            }
             if matches!(
                 k.as_str(),
                 "display"
@@ -339,7 +389,6 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
                     | "width"
                     | "max-height"
                     | "max-width"
-                    | "overflow"
                     | "mso-hide"
             ) {
                 let (value, important) = priority(value);
@@ -591,6 +640,11 @@ fn font_pixels(font: &str, parent: f64, root: f64, incomplete: &mut bool) -> Opt
 }
 fn subtree_reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static str> {
     let v = |k: &str| p.get(k).map(String::as_str).unwrap_or_default();
+    // CSS Overflow 3: visible computes to auto opposite a scrollable axis.
+    let clips = |axis, other| {
+        matches!(v(axis), "hidden" | "clip" | "scroll" | "auto")
+            || matches!(v(other), "hidden" | "scroll" | "auto")
+    };
     let far = |s: &str| {
         s.trim_end_matches("px")
             .parse::<f32>()
@@ -616,10 +670,8 @@ fn subtree_reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static
             lang.pick("Skryto pro Outlook", "Hidden in Outlook")
         } else if zero(v("opacity")) {
             lang.pick("Nulová neprůhlednost", "Zero opacity")
-        } else if (v("overflow") == "hidden"
-            && ["width", "height", "max-width", "max-height"]
-                .iter()
-                .any(|k| zero(v(k))))
+        } else if (clips("overflow-x", "overflow-y") && (zero(v("width")) || zero(v("max-width"))))
+            || (clips("overflow-y", "overflow-x") && (zero(v("height")) || zero(v("max-height"))))
             || empty_rect(v("clip")) == Some(true)
             || clipped(v("clip-path")) == Some(true)
         {
