@@ -1,6 +1,6 @@
 //! Read-only day and range navigation using local calendar dates.
 use super::*;
-use crate::calendar::layout::{lanes, on_day, point};
+use crate::calendar::layout::{day_label, lanes, on_day, point};
 use chrono::{Days, Local, TimeZone, Timelike};
 
 impl Client {
@@ -111,22 +111,14 @@ impl Client {
                 Some(status) => format!("{status} · {title}"),
                 None => title.to_owned(),
             };
-            let mut label = if e.all_day {
-                format!("{} · {title}", lang.pick("Celý den", "All day"))
-            } else {
-                let from = if e.start.date_naive() < date {
-                    "← 00:00".to_owned()
-                } else {
-                    e.start.format("%H:%M").to_string()
-                };
-                let until = if e.end.date_naive() > date {
-                    "24:00 →".to_owned()
-                } else {
-                    e.end.format("%H:%M").to_string()
-                };
-                format!("{from} – {until}   {title}")
-            };
-            let next = !e.all_day && !upcoming && e.start >= now;
+            let slot = day_label(
+                date,
+                &e.start,
+                &e.end,
+                e.all_day.then(|| lang.pick("Celý den", "All day")),
+            );
+            let mut label = format!("{slot} · {title}");
+            let next = !e.all_day && !upcoming && e.start >= now && e.start.date_naive() == date;
             if next {
                 upcoming = true;
                 label = format!("{} · {label}", lang.pick("Další", "Next"))
@@ -210,6 +202,7 @@ impl Client {
                         now.format("%H:%M")
                     ))
                     .foreground(ThemeBrush::SystemCritical)
+                    .automation_id("SpiralNow")
                     .font_weight(FontWeight::SEMI_BOLD)
                     .text_alignment(TextAlignment::Center)
                     .width(62.)
