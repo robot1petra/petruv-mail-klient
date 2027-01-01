@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 import time
 import unittest
 from cache import Cache, failed
@@ -78,6 +80,25 @@ class CacheTest(unittest.TestCase):
             finally:
                 owner.close()
                 reader.close()
+
+    def test_disconnect_from_another_process(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"test.sqlite"
+            cache=Cache(path)
+            calls=[]
+            def run():
+                subprocess.run([sys.executable,"-B","-c",
+                    "from cache import Cache; import sys; c=Cache(sys.argv[1]); "
+                    "c.forget('a'); c.close()",str(path)],
+                    cwd=Path(__file__).resolve().parent,check=True,timeout=15)
+                calls.append(1)
+                return dict(risk="Low",status="complete",truncated=False)
+            try:
+                self.assertEqual(cache.decide("a","i","A","v",run),failed())
+                self.assertEqual(calls,[1])
+                self.assertEqual(cache.db.execute("SELECT COUNT(*) FROM verdict").fetchone()[0],0)
+            finally:
+                cache.close()
 
     def test_disconnect_during_inference(self):
         with tempfile.TemporaryDirectory() as root:

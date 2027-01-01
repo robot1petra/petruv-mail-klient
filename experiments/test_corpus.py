@@ -19,6 +19,22 @@ class Batch(unittest.TestCase):
             self.assertEqual(len(blind),1000)
             self.assertTrue(all(not {"class","language","campaign","family","categories"}.intersection(row) for row in blind))
             self.assertEqual({row["format"] for row in blind},{"text","html"})
+    def test_disguised_overlap(self):
+        for fmt,body in [("html","<p>Faktura&#160;2026</p><p>je hotová.</p>"),
+                         ("text","Faktura 2027 je hotová!"),
+                         ("text","Fak\u200btura 123 je hotová.")]:
+            splits=generate()
+            splits["dev"][0]["input"].update(format="text",body="Faktura 123 je hotová.")
+            splits["test"][0]["input"].update(format=fmt,body=body)
+            with self.assertRaises(ValueError):
+                validate(splits)
+
+    def test_encoded_url(self):
+        splits=generate()
+        splits["dev"][0]["input"].update(format="html",body="<p>https&#58;//example.invalid</p>")
+        with self.assertRaises(ValueError):
+            validate(splits)
+
     def test_corruption(self):
         for key in ["family","campaign","id","body","language","html","url"]:
             splits=generate()
