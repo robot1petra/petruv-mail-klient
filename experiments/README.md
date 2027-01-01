@@ -6,7 +6,7 @@ Ve schránce klikněte dole vedle upozornění na **MiniLM**. Prohlížeč fungu
 
 Multilingual MiniLM L12 v2 v provedení INT8 AVX2 porovnává úseky zprávy o nejvýše 128 tokenech s 20 podvodnými a 20 běžnými formulacemi pro každé z 15 témat. Pro každý úsek odečte nejvyšší kosinovou podobnost s běžnými vzory od nejvyšší podobnosti s podvodnými. V každém tématu zobrazíme největší rozdíl ze všech úseků. Vzory vznikly kombinací čtyř dvojic formulací s pěti kontexty. Šest ilustrací v okně nepoužíváme jako test přesnosti.
 
-Na [vývojové sadě se sedmi rodinami šablon](https://github.com/robot1petra/petruv-mail-klient/blob/593253541c6dc37e054599041e3d2fd83b08b1ac/docs/PHISHING-EXPERIMENTS.md) byl záchyt 41,1 % a podíl falešných poplachů 4,2 %. Cíle jsou 90 % a nejvýše 1 %. Uvedené počty se týkají dřívějšího vývojového měření s vynecháním jedné rodiny při kalibraci. Výsledky nelze přenést na běžnou schránku. Skóre nejsou pravděpodobnosti. Automatická varování zůstávají vypnutá.
+Pevný práh A0 je **0,180238**. Rozhoduje nejvyšší skóre z 15 témat včetně rovnosti. Při [ověření se střídáním sedmi rodin šablon](https://github.com/robot1petra/petruv-mail-klient/blob/22a6d2ceb55dc0fcf6891acd37e0e1d686d7ea27/experiments/FROZEN-PILOT.md) s povolenými 5 % falešných poplachů při kalibraci vyšel záchyt 44/90 (48,9 %) a 5/120 (4,2 %) falešných poplachů. Každá skupina měla svůj práh. Pevný práh vybraný na všech 210 umělých příkladech na stejných datech zachytil 45/90 při 5/120 falešných poplaších. To je výsledek ladění. Přesnost na reálné poště neznáme. Skóre není pravděpodobnost a výsledek pod prahem nepotvrzuje bezpečnost.
 
 ## Nový místní výpočet
 
@@ -28,5 +28,19 @@ python -B experiments/demo.py .build/minilm-offline .build/ph-models --exe .\pet
 ```
 
 Výpočet používá jen `examples.json` a `references-v1.txt`. Rodič předá texty anonymní rourou izolovanému procesu Windows AppContainer bez síťových schopností. Po kontrole schématu předá EXE pouze matici 6 × 15 čísel. Přepnutí ukázek model znovu nespouští. Při chybě výpočtu se žádné náhradní výsledky neotevřou. Pro porovnání s uloženými čísly nahraďte `--exe .\petr-mail.exe --lang cs` volbou `--export .build/new-scores.json` s novou cestou.
+
+## Místní kontrola otevřené zprávy
+
+Po přípravě výše spusťte klienta přes místní spouštěč v důvěryhodné kopii projektu.
+
+```powershell
+python -I -B experiments/reader_a0.py .build/minilm-offline .build/ph-models --exe .\petr-mail.exe --lang cs
+```
+
+U otevřené zprávy vyberte **Zkontrolovat phishing**. Klient předá místnímu procesu předmět a čitelný text připravený pro citaci, vynechá řádky s úvodním znakem > a historii za známým oddělovačem. Citace bez rozpoznaného označení mohou zůstat. Do modelu se nepřidávají přílohy ani skrytý obsah. Model neposuzuje pravost odesílatele. Při nedostupném ověřeném textu, překročení limitu nebo chybě výpočtu nevznikne příznivý verdikt. U náhradního textu bez HTML se kontrola nenabízí.
+
+Spouštěč připraví dočasné soubory runtime a vektory 600 umělých vzorů. Obsah vybrané zprávy předá pouze v paměti anonymními rourami do izolovaného procesu Windows AppContainer bez síťových schopností. Čtečka nezmění zprávu, neotevírá odkazy a na výpočet čeká na pozadí. Další otevření může vyžadovat novou ruční kontrolu. Běžné spuštění EXE žádný model nespouští. Pro každou kontrolu se dopředu načte nový izolovaný proces. První kontrola i dvě rychlé kontroly za sebou mohou čekat na načtení. Po zavření klienta se ukončí i čekající proces.
+
+Test bez přihlášení s místním modelem spustíte přes `scripts\Test-A0.ps1 -Exe .\petr-mail.exe -Archives .build\minilm-offline -Models .build\ph-models -Lang cs` ve Windows PowerShellu 5.1. Pro anglické rozhraní použijte `-Lang en`.
 
 Použitý runtime zahrnuje CPython 3.11.9 (PSF), NumPy (BSD), ONNX Runtime (MIT), tokenizers (Apache-2.0) a packaging (Apache-2.0 nebo BSD). Pro kontrolu bez stažení modelu spusťte `python -B -m unittest discover -s experiments`. Kontrolu izolace spouští také Windows CI.

@@ -1,9 +1,30 @@
-"""Synthetic CPU controls inside the MiniLM AppContainer."""
+"""Offline MiniLM CPU worker inside the local AppContainer."""
 import json
 import sys
 import time
 
+def references(encoder):
+    import numpy as np
+    from bank import bank
+    return {tag: tuple(np.vstack([encoder.encode(phrase) for phrase in group])
+                       for group in groups) for tag, groups in bank().items()}
+
+
+def build_bank():
+    import numpy as np
+    from minilm_cpu import Encoder
+    from bank import TAGS
+    refs = references(Encoder(".", True))
+    array = np.asarray([refs[tag] for tag in TAGS], dtype="<f4")
+    if array.shape != (15, 2, 20, 384) or not np.isfinite(array).all():
+        raise ValueError()
+    return array.tobytes()
+
+
 def analyze():
+    from minilm_cpu import Encoder, margins
+    # Load the model while the reader is idle, before consuming the single request.
+    encoder=Encoder(".",sys.argv[1]=="int8")
     payload=sys.stdin.buffer.read(524289)
     if len(payload)>524288:
         raise ValueError()
@@ -11,14 +32,22 @@ def analyze():
     if (type(texts)!=list or not 1<=len(texts)<=1000 or
         any(type(t)!=str or not t.strip() or "\0" in t for t in texts)):
         raise ValueError()
-    from minilm_cpu import Encoder, margins
-    encoder=Encoder(".",sys.argv[1]=="int8")
-    if sys.argv[2:]==["bank-v1"]:
+
+    if sys.argv[2:] in (["bank-v1"], ["reader-v1"]):
         import numpy as np
-        from bank import bank,TAGS
+        from bank import TAGS
         started=time.perf_counter()
-        refs={tag:tuple(np.vstack([encoder.encode(phrase) for phrase in group])
-                        for group in groups) for tag,groups in bank().items()}
+        if sys.argv[2:] == ["reader-v1"]:
+            if len(texts) != 1 or sys.argv[1] != "int8":
+                raise ValueError()
+            with open("bank.f32", "rb") as handle:
+                buf = handle.read(921601)
+            array = np.frombuffer(buf, dtype="<f4").reshape((15, 2, 20, 384))
+            if not np.isfinite(array).all():
+                raise ValueError()
+            refs = dict(zip(TAGS, array, strict=True))
+        else:
+            refs = references(encoder)
         prepare_ms=round((time.perf_counter()-started)*1000,3)
         rows=[]
         for text in texts:
@@ -38,9 +67,12 @@ def analyze():
 
 if __name__=="__main__":
     try:
-        out=json.dumps(analyze(),allow_nan=False).encode("ascii")
-        if len(out)>65536:
-            raise ValueError()
+        if sys.argv[1:] == ["int8", "prepare-bank-v1"]:
+            out = build_bank()
+        else:
+            out=json.dumps(analyze(),allow_nan=False).encode("ascii")
+            if len(out)>65536:
+                raise ValueError()
         sys.stdout.buffer.write(out)
     except Exception:
         raise SystemExit(2) from None

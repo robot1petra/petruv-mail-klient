@@ -24,7 +24,15 @@ fn main() -> std::process::ExitCode {
             args[0] == "--minilm-pipe",
         )));
     }
-    let Some(options) = Options::parse(&args, system) else {
+    let args = if args.first().is_some_and(|s| s == "--a0-reader") {
+        if !petr_mail::ui::minilm::connect() {
+            return ExitCode::from(2);
+        }
+        &args[1..]
+    } else {
+        args.as_slice()
+    };
+    let Some(options) = Options::parse(args, system) else {
         alert(system.pick(
             "Použijte --lang cs, --lang en nebo --lang auto. Pro test bez sítě zadejte --self-test.",
             "Use --lang cs, --lang en or --lang auto. Use --self-test for synthetic data.",

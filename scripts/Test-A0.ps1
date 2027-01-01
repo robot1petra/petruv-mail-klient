@@ -1,0 +1,74 @@
+param(
+    [Parameter(Mandatory)][string]$Exe,
+    [Parameter(Mandatory)][string]$Archives,
+    [Parameter(Mandatory)][string]$Models,
+    [ValidateSet('cs','en')][string]$Lang='cs'
+)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName WindowsBase, UIAutomationTypes, UIAutomationClient
+function Find-PreviewControl([string]$Id,[string]$Name='') {
+    $end=[DateTime]::UtcNow.AddSeconds(120)
+    $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$Id)
+    do {
+        $app.Refresh()
+        if ($app.HasExited) {throw 'Unexpected preview exit'}
+        if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+            try {
+                $window=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+                if ($window.Current.ProcessId -ne $app.Id) {throw 'Wrong preview process'}
+                $control=$window.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+                if ($control -and (!$Name -or $control.Current.Name -eq $Name)) {return $control}
+            } catch [Windows.Automation.ElementNotAvailableException] {}
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $end)
+    throw "Preview timeout $Id"
+}
+
+function Invoke-A0Control([string]$Id) {
+    (Find-PreviewControl $Id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+$path=(Resolve-Path -LiteralPath $Exe).Path
+$launcher=(Resolve-Path "$PSScriptRoot/../experiments/reader_a0.py").Path
+$archivesPath=(Resolve-Path -LiteralPath $Archives).Path
+$modelsPath=(Resolve-Path -LiteralPath $Models).Path
+$argsList="-I -B `"$launcher`" `"$archivesPath`" `"$modelsPath`" --exe `"$path`" --lang $Lang --self-test"
+$hostProcess=Start-Process -FilePath python.exe -ArgumentList $argsList -WindowStyle Hidden -PassThru
+$app=$null
+try {
+    $end=[DateTime]::UtcNow.AddSeconds(120)
+    do {
+        if ($hostProcess.HasExited) {throw 'Local supervisor stopped'}
+        $children=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($hostProcess.Id)" -Property ProcessId,ExecutablePath |
+            Where-Object { $_.ExecutablePath -eq $path }
+        foreach ($child in $children) {
+            $candidate=Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+            if ($candidate -and $candidate.Path -eq $path) {$app=$candidate;break}
+        }
+        if (!$app) { Start-Sleep -Milliseconds 500 }
+    } while (!$app -and [DateTime]::UtcNow -lt $end)
+    if (!$app) { throw 'No synthetic client' }
+    Invoke-A0Control PilotSignIn
+    [void](Find-PreviewControl PilotLocal)
+    Invoke-A0Control PilotMessage0
+    Invoke-A0Control A0Check
+    [void](Find-PreviewControl A0Busy)
+    [void](Find-PreviewControl MiniDecision)
+    $v=(Find-PreviewControl MiniMargin).Current.Name
+    if (!$v.Replace(',','.').EndsWith('0.180238')) { throw 'Unexpected cutoff' }
+    Write-Output "PASS MiniLM $Lang - isolated reader decision and fixed A0 cutoff"
+    Invoke-A0Control PilotMessage1
+    [void](Find-PreviewControl PilotBody)
+    $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    foreach($id in 'MiniMargin','MiniDecision','A0Check','A0Busy') {
+        $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+        if ($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)) {throw 'Stale analysis on fallback'}
+    }
+    Write-Output "PASS MiniLM $Lang - no stale result on unverified plain fallback"
+} finally {
+    if ($app -and !$app.HasExited) {
+        [void]$app.CloseMainWindow()
+        if (!$app.WaitForExit(7000)) {$app.Kill()}
+    }
+    if (!$hostProcess.WaitForExit(30000)) {throw 'Supervisor did not clean up'}
+}

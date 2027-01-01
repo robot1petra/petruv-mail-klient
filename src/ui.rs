@@ -50,11 +50,44 @@ pub enum Command {
     Addresses,
     Initials,
     MiniLm,
+    CheckA0(AnalysisKey),
+    A0Ready(AnalysisKey, Option<minilm::Row>),
     Theme(WindowTheme),
     Ignore,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AnalysisKey {
+    epoch: u64,
+    request: u64,
+    account: usize,
+    index: usize,
+    revision: u64,
+}
+
+impl Client {
+    fn analysis_key(&self, index: usize) -> AnalysisKey {
+        AnalysisKey {
+            epoch: self.session.epoch,
+            request: self.connection.body_request,
+            account: self.session.current,
+            index,
+            revision: self.session.revision,
+        }
+    }
+    fn analysis_current(&self, key: AnalysisKey) -> bool {
+        minilm::enabled()
+            && self.analysis_key(key.index) == key
+            && self.session.active().selected == Some(key.index)
+            && !self.calendar
+            && self.connection.body_task.is_none()
+            && self.connection.body_error.is_none()
+    }
+}
+
 pub struct Client {
+    a0_task: Option<ComponentTask>,
+    a0_result: Option<(AnalysisKey, Option<minilm::Row>)>,
     connection: connected::Connection,
     lang: Language,
     session: Session,
@@ -183,6 +216,8 @@ impl Component for Client {
         }
         Self {
             connection,
+            a0_task: None,
+            a0_result: None,
             lang: options.lang,
             live_links: !options.offline_test && options.fixture.is_none(),
             review: None,
@@ -556,6 +591,26 @@ impl Component for Client {
             Command::Fold => self.folded = !self.folded,
             Command::Addresses => self.addresses = !self.addresses,
             Command::Initials => self.initials = !self.initials,
+            Command::CheckA0(key) => {
+                if self.a0_task.is_none()
+                    && self.analysis_current(key)
+                    && let Some(item) = self.session.active().items.get(key.index)
+                    && let Some(blocks) = &item.html
+                {
+                    let body = crate::html::citation(blocks);
+                    let subject = item.mail.subject.clone();
+                    self.a0_result = None;
+                    self.a0_task = Some(cx.spawn_background(move |_| {
+                        Command::A0Ready(key, minilm::analyze(&subject, &body))
+                    }));
+                }
+            }
+            Command::A0Ready(key, result) => {
+                self.a0_task = None;
+                if self.analysis_current(key) {
+                    self.a0_result = Some((key, result));
+                }
+            }
             Command::MiniLm => {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe)

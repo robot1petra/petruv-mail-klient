@@ -827,6 +827,47 @@ impl Client {
                 || (self.connection.body_task.is_none() && self.connection.body_error.is_none()))
         {
             reader_notices(blocks, l, &mut pieces);
+            if minilm::enabled() {
+                let key = self.analysis_key(i);
+                let heading = l.pick(
+                    "MiniLM A0 · Místní experiment",
+                    "MiniLM A0 · Local experiment",
+                );
+                let mut controls: Vec<View> = vec![
+                    text(heading).font_weight(FontWeight::SEMI_BOLD).into(),
+                    text(l.pick("Kontroluje předmět a viditelný text bez citované historie. Neověřuje přílohy ani původ zprávy.",
+                                "Checks the subject and visible text excluding quoted history. Does not verify attachments or sender identity.")).into(),
+                ];
+                if let Some((_, Some(row))) = self.a0_result.filter(|(k, _)| *k == key) {
+                    controls.push(minilm::verdict(&row, l));
+                } else if self.a0_task.is_some() {
+                    controls.push(
+                        text(l.pick("Probíhá místní analýza…", "Local analysis in progress…"))
+                            .automation_id("A0Busy")
+                            .into(),
+                    );
+                } else {
+                    if self.a0_result.is_some_and(|(k, v)| k == key && v.is_none()) {
+                        controls.push(text(l.pick("Zprávu se nepodařilo vyhodnotit. Může chybět ověřený text nebo není dostupný model.","Unable to assess this message. Verified text or the model may be unavailable.")).automation_id("A0Unavailable").into());
+                    }
+                    controls.push(
+                        Button::new()
+                            .automation_id("A0Check")
+                            .horizontal_alignment(HorizontalAlignment::Left)
+                            .content(l.pick("Zkontrolovat phishing", "Check for phishing"))
+                            .on_click(cx.message(Command::CheckA0(key)))
+                            .into(),
+                    );
+                }
+                pieces.push(
+                    Border::new()
+                        .background(ThemeBrush::CardBackground)
+                        .corner_radius(8.)
+                        .padding(12.)
+                        .content(StackPanel::new().spacing(8.).children(controls))
+                        .into(),
+                );
+            }
             if blocks.iter().any(|b| {
                 matches!(
                     b,

@@ -94,7 +94,9 @@ def metrics(handle):
     return dict(peak_working_set=mem.peak_working_set,peak_commit=mem.peak_commit,
                 cpu_ms=round((times[2].value+times[3].value)/10000,3))
 
-def run(exe,args,sid,timeout=120,payload=b"",stats=None):
+def run(exe,args,sid,timeout=120,payload=b"",stats=None,*,pending=None):
+    if pending is not None and (payload or args!=["-I","-B","minilm_worker.py","int8","reader-v1"]):
+        raise ValueError("Invalid pending request")
     if not isinstance(payload,bytes) or len(payload)>524288:
         raise ValueError("Invalid frame")
     with ExitStack() as stack:
@@ -153,10 +155,17 @@ def run(exe,args,sid,timeout=120,payload=b"",stats=None):
                 data.extend(chunk)
             reader.close()
         threads=[threading.Thread(target=drain,args=spec,daemon=True)
-                 for spec in (("out",out,65536),("err",err,131072))]
+                 for spec in (("out",out,921600 if args==["-I","-B","minilm_worker.py","int8","prepare-bank-v1"] else 65536),("err",err,131072))]
 
         if api(K,"ResumeThread",D,P)(proc.thread)!=1:
             raise OSError("Cannot resume")
+        if pending is not None:
+            # One fresh, verified job per message. No message is sent while idle.
+            payload=pending.result()
+            if payload is None:
+                return b"",b""
+            if not isinstance(payload,bytes) or not 0<len(payload)<=524288:
+                raise ValueError("Invalid frame")
         def send():
             with sender:
                 data=memoryview(payload)
