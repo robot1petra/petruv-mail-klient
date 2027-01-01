@@ -67,21 +67,16 @@ pub fn evaluate(input: &AnalysisInput, org: Option<&Organisation>) -> Signals {
         if let Some(org) =
             org.filter(|o| o.domain != from && !from.ends_with(&format!(".{}", o.domain)))
         {
-            let caution = origin::caution(
+            let evidence = origin::sender_evidence(
                 input.name.as_deref().unwrap_or_default(),
-                &format!("sender@{from}"),
+                &from,
                 &org.domain,
                 &org.colleagues,
             );
-            if matches!(caution, Some(origin::Caution::SimilarDomain))
-                || skeleton(&from) == skeleton(&org.domain)
-            {
+            if evidence.similar_domain || skeleton(&from) == skeleton(&org.domain) {
                 reasons.push(Reason::Lookalike);
             }
-            if matches!(
-                caution,
-                Some(origin::Caution::SameName | origin::Caution::Address)
-            ) {
+            if evidence.claims_domain || evidence.same_name {
                 reasons.push(Reason::Impersonation);
             }
         }
@@ -93,7 +88,7 @@ pub fn evaluate(input: &AnalysisInput, org: Option<&Organisation>) -> Signals {
     }) {
         reasons.push(Reason::LabelMismatch);
     }
-    if input.hidden == Some(true) {
+    if input.hidden == Some(true) && !input.preview_only {
         reasons.push(Reason::HiddenContent);
     }
     if input.disabled_form == Some(true) {
@@ -134,7 +129,12 @@ pub fn evaluate(input: &AnalysisInput, org: Option<&Organisation>) -> Signals {
             )
         }));
     let risk = match independent {
-        0 if input.incomplete || input.from.as_deref().and_then(host).is_none() => Risk::Unknown,
+        0 if input.incomplete
+            || input.truncated
+            || input.from.as_deref().and_then(host).is_none() =>
+        {
+            Risk::Unknown
+        }
         0 => Risk::Low,
         1 => Risk::Medium,
         _ => Risk::High,

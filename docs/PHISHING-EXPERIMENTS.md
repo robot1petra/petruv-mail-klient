@@ -1,0 +1,61 @@
+# Lokální detekce phishingu v Petr Mailu
+
+Průběžná zpráva k [epice #98](https://github.com/robot1petra/petruv-mail-klient/issues/98) a [vyhodnocení #113](https://github.com/robot1petra/petruv-mail-klient/issues/113).
+
+**Doporučení pro současnou verzi je zachovat klienta bez aktivních varování AI.** Ani jedna konfigurace na vývojových datech nesplnila současně záchyt alespoň 90 % a nejvýše 1 % falešných poplachů. Větší Qwen při vyšší spotřebě paměti přehlédl více případů než MiniLM. Výsledky neopravňují k automatickému zásahu, označení zprávy za bezpečnou ani ke změnám ve schránce.
+
+## Co jsme měřili
+
+Provozní základ je klient bez modelu. Technická pravidla jsou samostatná kontrola při hodnocení klasifikace. Varianta A používá vícejazyčný MiniLM INT8, varianta B Qwen3 1.7B Q4_K_M. Oba modely běžely v samostatných procesech Windows AppContainer na CPU se dvěma vlákny. Akceleraci jsme neměřili. Použili jsme pouze umělá data a stejné projekce předmětu a těla pro obě varianty.
+
+Vývojová sada obsahuje 120 legitimních a 90 podvodných případů. Má jen sedm rodin šablon. U A jsme pro každou rodinu použili jeden práh stanovený na zbývajících šesti. B používá pevné instrukce a hranici High nebo Critical. Technická pravidla využívají i metadata, která jsou zde jednotná a bez navržených varovných znaků. Kombinace použily již uložená rozhodnutí. Výsledky níže vznikly před následnou opravou rozlišování náhledů newsletterů a souběžných znaků odesílatele.
+
+| Režim | Správně celkem | Podíl správných varování | Záchyt | F1 | Falešné poplachy | Přehlédnuto | Dokončeno |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Technická pravidla | 57,1 % | bez varování | 0 % | 0 | 0/120 | 90/90 | 210/210 |
+| A | 72,4 % | 88,1 % | 41,1 % | 0,561 | 5/120 | 53/90 | 210/210 |
+| B | 64,3 % | 100 % | 16,7 % | 0,286 | 0/120 | 75/90 | 210/210 |
+| Pravidla + A | 72,4 % | 88,1 % | 41,1 % | 0,561 | 5/120 | 53/90 | 210/210 |
+| Pravidla + B | 64,3 % | 100 % | 16,7 % | 0,286 | 0/120 | 75/90 | 210/210 |
+
+```mermaid
+xychart-beta
+    title "Záchyt podvodů na vývojové sadě (%)"
+    x-axis ["Pravidla", "MiniLM", "Qwen", "Pravidla + A", "Pravidla + B"]
+    y-axis "Záchyt (%)" 0 --> 100
+    bar [0, 41.1, 16.7, 41.1, 16.7]
+    line [90, 90, 90, 90, 90]
+```
+
+V češtině A zachytila 17 z 30 podvodů, B jen 5 z 30. Ani jedna varianta nevyvolala poplach u 40 legitimních českých zpráv. Ve skupině bez odkazu zachytila A 28 ze 30 případů a B žádný. A a B se v rozhodnutí o varování lišily 55krát. U A se navíc nejsilnější kategorie shodla s očekávanou jen u dvou z 37 správných zásahů. Zobrazení takového zdůvodnění by uživatele mohlo uvést v omyl.
+
+Při nule falešných poplachů ze 120 legitimních zpráv vychází horní mez 95% Wilsonova intervalu přibližně 3,1 %. Opakované šablony dále oslabují vypovídací hodnotu. Ani plánovaných 1 000 případů samo o sobě nezaručí nízkou chybovost v běžné poště. Potřebujeme větší nezávislou validaci, včetně legitimních změn adresy odesílatele, newsletterů, přeposílání a různých autentizačních stavů.
+
+## Výkon samostatných procesů
+
+| Metrika | Provozní základ | A | B |
+|---|---|---:|---:|
+| Přírůstek dat modelu a knihoven | 0 | přibližně 240 MB | přibližně 1,32 GB |
+| Špička fyzické paměti procesu modelu | bez procesu | 453 MB | 2 138 MB |
+| Špička přidělené paměti procesu | bez procesu | 540 MB | 2 341 MB |
+| Načtení modelu | bez modelu | 1,06 až 1,38 s | 1,27 až 3,69 s |
+| Medián po načtení | bez modelu | 12,9 až 13,9 ms | 1 993 ms |
+| P95 po načtení | bez modelu | 24,8 až 34,8 ms | 3 609 ms |
+| Zprávy za minutu | bez modelu | 2 290 až 2 534 včetně startu procesu | 26,8 bez startu procesu |
+| CPU čas na zprávu včetně načtení | bez modelu | 45 až 49 ms | 3 926 ms |
+| Paměť klienta v klidu, spuštění klienta, odezva GUI | nezměřeno | nezměřeno | nezměřeno |
+
+A absolvovala pět běhů po 1 000 umělých zprávách s jedinou kontrolní dvojicí vzorů. Toto měření výkonu neověřuje přesnost. Při výpočtu klasifikace s 600 referencemi trvala jednorázová příprava vektorů INT8 asi 3 s a vektory zabraly 921 600 bajtů. B zpracovala 210 případů po 42 v pěti procesech. Příprava společných instrukcí trvala dalších 3,9 až 7,3 s. Medián B je průměr dvou prostředních hodnot, zatímco pořadové P50 v JSON činí 1 985 ms. Při samostatné zkoušce se proces B po poslední odpovědi sám ukončil za 300,2 s.
+
+Zátěže, startovací režie i souběh další práce na počítači se lišily. Časy tedy poskytují orientaci. Velikost dat zahrnuje rozbalené knihovny a váhy, bez úplné instalace klienta. Před rozhodnutím o nasazení zbývá přesně změřit přírůstek proti základu, zejména limit 500 MB pro A a 2,5 GB pro B, otevření zprávy, rychlé přepínání, dlouhodobý běh, mezipaměť, výpadky a chování při nečinnosti včetně celého GUI.
+
+## Reprodukce a sestavení
+
+- [Společný postup a podmínky vývojového testu](../experiments/DEV-PILOT.md) a [anonymní měření, počty chyb a rozdílná syntetická ID](../experiments/dev-observations.json).
+- [Postup pro MiniLM](https://github.com/robot1petra/petruv-mail-klient/blob/e368140e8a304da19d4046f7d8269caa5cbd6ac3/experiments/MINILM.md) a [postup pro Qwen](https://github.com/robot1petra/petruv-mail-klient/blob/c13f6df086034d85f3e7a2505ee3fc2d05f56560/experiments/QWEN.md).
+- [Windows CI](https://github.com/robot1petra/petruv-mail-klient/actions/runs/53145560306) ověřuje označení a GUI sestavení. Balíčky obsahují klienta se zvolenou funkcí sestavení. Samostatné modely a spouštěcí nástroje v nich zatím nejsou přibalené.
+- Testovací balíčky z revize ad0b230 jsou [základ](https://github.com/robot1petra/petruv-mail-klient/actions/runs/53145560306/artifacts/18405066015), [A](https://github.com/robot1petra/petruv-mail-klient/actions/runs/53145560306/artifacts/18404521612) a [B](https://github.com/robot1petra/petruv-mail-klient/actions/runs/53145560306/artifacts/18404403531). Dostupnost závisí na době uchování artefaktů GitHub Actions.
+
+## Následná kontrola pravidel
+
+Samostatné regresní testy nad syntetickým HTML kombinují barvu textu a pozadí, popis a cílovou doménu odkazu a adresu pro odpověď. Další ověřují, že běžný náhled newsletteru zůstává v rozboru a sám nezvyšuje riziko, že doména a jméno kolegy se vyhodnotí nezávisle a že SPF, DKIM a DMARC tvoří jednu skupinu důkazů. Tyto testy ověřují chování programu na zadaných příkladech. Nezvyšují počet nezávislých zpráv v tabulce přesnosti.
