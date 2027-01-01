@@ -840,6 +840,20 @@ impl Session {
             revision: 0,
         }
     }
+    // The mailbox itself stays connected. Keep its folder, query, sort and
+    // filter, but remove every slot that belonged to the old UID namespace.
+    #[cfg(any(windows, test))]
+    pub(crate) fn discard_page(&mut self) {
+        let account = &mut self.accounts[self.current];
+        account.items = Rc::default();
+        account.incoming = 0;
+        account.selected = None;
+        account.confirmation = None;
+        account.notice = None;
+        account.refresh();
+        self.revision += 1;
+    }
+
     pub fn active(&self) -> &Mailbox {
         &self.accounts[self.current]
     }
@@ -901,6 +915,24 @@ impl Layout {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn discarded_page_leaves_no_rows_or_selection_and_keeps_other_mailbox() {
+        let mut session = Session::local();
+        let other = session.accounts[1].items.clone();
+        let old = session.revision;
+        let active = &mut session.accounts[0];
+        active.selected = Some(0);
+        active.query = "test".into();
+        active.unread = true;
+        active.reverse = true;
+        session.discard_page();
+        let active = session.active();
+        assert_eq!(session.revision, old + 1);
+        assert!(active.items.is_empty() && active.visible.is_empty() && active.selected.is_none());
+        assert_eq!(active.query, "test");
+        assert!(active.unread && active.reverse && active.counts.iter().all(|n| *n == 0));
+        assert!(Rc::ptr_eq(&session.accounts[1].items, &other));
+    }
     use super::*;
     use Action::{Cancel, Confirm, Edit, Open, Reply, Report, Search, Send};
     #[test]

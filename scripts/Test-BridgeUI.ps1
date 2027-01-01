@@ -82,6 +82,21 @@ try {
     if((Find-PreviewControl PilotLive).Current.Name -notlike 'Proton Mail*test@example.org*'){throw 'Wrong active account'}
     Write-Output "PASS $Lang - one-time connection to simulated Bridge"
     if($mock.HasExited){throw "Simulator stopped"}
+    if((Find-PreviewControl PilotMessage0).Current.Name -notlike '*Bridge test*'){throw 'Missing original message'}
+    Invoke-A0Control PilotMessage0
+    $until=[DateTime]::UtcNow.AddSeconds(35)
+    do{
+        Start-Sleep -Milliseconds 150
+        $row=Find-PreviewControl PilotMessage0
+        if($row.Current.Name -like '*Replacement message*' -and $row.Current.IsEnabled){break}
+    }while([DateTime]::UtcNow -lt $until)
+    if($row.Current.Name -notlike '*Replacement message*'){throw 'Stale IMAP page'}
+    $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    foreach($id in 'PilotBody','PilotBodyLoading','ReaderBack','MiniDecision'){
+        $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+        if($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)){throw 'Reused UID was selected automatically'}
+    }
+    Write-Output "PASS $Lang - changed UIDVALIDITY refreshed the list without opening the reused UID"
     Invoke-A0Control PilotMessage0
     [void](Find-PreviewControl PilotBody)
     Write-Output "PASS $Lang - simulated Bridge HTML in isolated reader"

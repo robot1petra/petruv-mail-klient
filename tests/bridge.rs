@@ -15,7 +15,7 @@ impl Drop for Server {
         let _ = self.0.wait();
     }
 }
-fn fixture(reject: bool) -> (Server, Config) {
+fn fixture(mode: Option<&str>) -> (Server, Config) {
     let mut server = Server(
         Command::new("pwsh.exe")
             .args([
@@ -24,7 +24,7 @@ fn fixture(reject: bool) -> (Server, Config) {
                 "-File",
                 "scripts/Mock-Bridge.ps1",
             ])
-            .args(reject.then_some("-Reject"))
+            .args(mode)
             .stdout(Stdio::piped())
             .spawn()
             .unwrap(),
@@ -50,7 +50,7 @@ fn fixture(reject: bool) -> (Server, Config) {
 }
 #[test]
 fn local_tls_bridge() {
-    let (mut server, config) = fixture(false);
+    let (mut server, config) = fixture(None);
     let client = Bridge::new(config.clone(), "synthetic".to_owned().into()).unwrap();
     client.verify().unwrap();
     let (page, rows) = client.page(Folder::Inbox, None, None, None).unwrap();
@@ -75,8 +75,49 @@ fn local_tls_bridge() {
 }
 #[test]
 fn reject_different_certificate() {
-    let (mut server, config) = fixture(true);
+    let (mut server, config) = fixture(Some("-Reject"));
     let client = Bridge::new(config, "synthetic".to_owned().into()).unwrap();
     assert_eq!(client.verify(), Err(Error::Certificate));
+    assert!(server.0.wait().unwrap().success());
+}
+
+#[test]
+fn scoped_paging_and_generation_reset() {
+    let (mut server, config) = fixture(Some("-Paging"));
+    let bridge = Bridge::new(config.clone(), "synthetic".to_owned().into()).unwrap();
+    let other = Bridge::new(config, "synthetic".to_owned().into()).unwrap();
+    let search = Some("test");
+    let (page, rows) = bridge.page(Folder::Inbox, None, search, None).unwrap();
+    assert_eq!(rows.len(), 50);
+    assert_eq!(rows[0].subject, "Test 72-51");
+    assert_eq!(rows[49].subject, "Test 72-2");
+    assert!(!rows[49].unread && rows[0].unread && page.has_more());
+    assert_eq!(other.html(&page, &rows[0].id), Err(Error::Changed));
+    assert!(matches!(
+        other.page(Folder::Inbox, None, search, Some(&page)),
+        Err(Error::Changed)
+    ));
+    assert!(matches!(
+        bridge.page(Folder::Inbox, None, Some("another"), Some(&page)),
+        Err(Error::Changed)
+    ));
+    let (last, tail) = bridge
+        .page(Folder::Inbox, None, search, Some(&page))
+        .unwrap();
+    assert!(!last.has_more());
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].subject, "Test 72-1");
+    assert_eq!(bridge.html(&last, &rows[0].id), Err(Error::Changed));
+    let (fresh, replaced) = bridge.page(Folder::Inbox, None, search, None).unwrap();
+    assert_ne!(rows[0].id, replaced[0].id);
+    assert_eq!(bridge.html(&fresh, &rows[0].id), Err(Error::Changed));
+    assert_eq!(
+        bridge.html(&fresh, &replaced[0].id).unwrap(),
+        "<p>New generation</p>"
+    );
+    assert!(matches!(
+        bridge.page(Folder::Inbox, None, search, Some(&fresh)),
+        Err(Error::Changed)
+    ));
     assert!(server.0.wait().unwrap().success());
 }

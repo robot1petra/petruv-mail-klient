@@ -5,6 +5,8 @@ use mail_parser::MessageParser;
 
 #[derive(Clone)]
 pub struct Page {
+    scope: u128,
+    term: Option<String>,
     folder: String,
     validity: u32,
     older: Option<u32>,
@@ -15,17 +17,30 @@ impl Page {
         self.older.is_some()
     }
 
+    fn continuation(&self, scope: u128, folder: &str, term: Option<&str>) -> Result<u32> {
+        if self.scope != scope || self.folder != folder || self.term.as_deref() != term {
+            return Err(Error::Changed);
+        }
+        self.older.ok_or(Error::Changed)
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.older = None;
+        self.validity = 0;
+    }
+
     fn key(&self, uid: u32) -> String {
         format!(
-            "{}_{}_{}",
+            "{}_{}_{:032x}_{}",
             self.validity,
             uid,
+            self.scope,
             ID.encode(self.folder.as_bytes())
         )
     }
 
     fn uid(&self, key: &str, validity: Option<u32>) -> Result<u32> {
-        if validity != Some(self.validity) {
+        if self.validity == 0 || validity != Some(self.validity) {
             return Err(Error::Changed);
         }
         key.split('_')
@@ -157,11 +172,9 @@ impl Bridge {
         previous: Option<&Page>,
     ) -> Result<(Page, Vec<Message>)> {
         let folder = folder_name(folder, other)?;
-        let older = match previous {
-            Some(p) if p.folder == folder && p.older.is_some() => p.older,
-            Some(_) => return Err(Error::Changed),
-            None => None,
-        };
+        let older = previous
+            .map(|p| p.continuation(self.scope, &folder, term))
+            .transpose()?;
         let request = query(term, older)?;
         let mut session = self.session()?;
         let info = session.examine(&folder).map_err(|_| Error::Protocol)?;
@@ -180,6 +193,8 @@ impl Bridge {
             .collect();
         ids.sort_unstable_by(|a, b| b.cmp(a));
         let page = Page {
+            scope: self.scope,
+            term: term.map(str::to_owned),
             folder,
             validity,
             older: ids.get(50).copied(),
@@ -210,6 +225,11 @@ impl Bridge {
     }
 
     pub fn html(&self, page: &Page, key: &str) -> Result<String> {
+        if page.scope != self.scope {
+            return Err(Error::Changed);
+        }
+        // Reject foreign or invalidated keys before opening a socket.
+        page.uid(key, Some(page.validity))?;
         let mut session = self.session()?;
         let info = session.examine(&page.folder).map_err(|_| Error::Protocol)?;
         let uid = page.uid(key, info.uid_validity)?;
@@ -240,6 +260,8 @@ mod tests {
     #[test]
     fn identity_includes_folder_and_generation() {
         let page = Page {
+            scope: 1,
+            term: None,
             folder: "Work".into(),
             validity: 7,
             older: None,
@@ -252,6 +274,39 @@ mod tests {
             ..page
         };
         assert_eq!(other.uid(&id, Some(7)), Err(Error::Changed));
+    }
+    #[test]
+    fn cursor_cannot_cross_accounts_queries_or_generations() {
+        let mut page = Page {
+            scope: 12,
+            term: Some("alpha".into()),
+            folder: "INBOX".into(),
+            validity: 7,
+            older: Some(42),
+        };
+        assert_eq!(page.continuation(12, "INBOX", Some("alpha")), Ok(42));
+        assert_eq!(
+            page.continuation(12, "INBOX", Some("beta")),
+            Err(Error::Changed)
+        );
+        assert_eq!(page.continuation(12, "INBOX", None), Err(Error::Changed));
+        assert_eq!(
+            page.continuation(13, "INBOX", Some("alpha")),
+            Err(Error::Changed)
+        );
+        assert_eq!(
+            page.continuation(12, "Other", Some("alpha")),
+            Err(Error::Changed)
+        );
+        let other = Page {
+            scope: 13,
+            ..page.clone()
+        };
+        assert_eq!(page.uid(&other.key(42), Some(7)), Err(Error::Changed));
+        let id = page.key(42);
+        page.invalidate();
+        assert!(!page.has_more());
+        assert_eq!(page.uid(&id, Some(7)), Err(Error::Changed));
     }
     #[test]
     fn query_is_one_quoted_argument() {

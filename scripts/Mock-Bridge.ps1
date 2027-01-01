@@ -4,7 +4,7 @@ using namespace System.Security.Cryptography.X509Certificates
 using namespace System.Net
 using namespace System.Net.Sockets
 using namespace System.Net.Security
-param([switch]$Reject,[switch]$ReaderOnly)
+param([switch]$Reject,[switch]$ReaderOnly,[switch]$Paging)
 $ErrorActionPreference='Stop'
 $rsa=[RSA]::Create(2048)
 $request=[CertificateRequest]::new('CN=localhost',$rsa,[HashAlgorithmName]::SHA256,[RSASignaturePadding]::Pkcs1)
@@ -57,8 +57,11 @@ try{
     }
     [Console]::WriteLine("$($imap.LocalEndpoint.Port) $($smtp.LocalEndpoint.Port) $([Convert]::ToBase64String($public))")
     $header="From: Sample <sample@example.org>`r`nSubject: Bridge test`r`nContent-Type: text/html; charset=utf-8`r`n`r`n"
-    foreach($step in 'verify','smtp','page','body','send','wrong'){
-        if($ReaderOnly -and $step -eq 'send'){break}
+    $steps=if($Paging){'first','second','stale','fresh','freshBody','changedAgain'}
+    elseif($ReaderOnly){'verify','smtp','page','reset','reloaded','body'}
+    else{'verify','smtp','page','body','send','wrong'}
+    foreach($step in $steps){
+        # Reader-only runs never accept a submission.
         $isMail=$step -in 'send','smtp'
         if($isMail){Start-Session $smtp}else{Start-Session $imap}
         try{
@@ -98,8 +101,51 @@ try{
                     Write-Reply "* BYE done`r`n$tag OK done"
                 }else{
                     $tag=Read-Command '^\w+ EXAMINE "INBOX"$'
-                    Write-Reply "* 1 EXISTS`r`n* OK [UIDVALIDITY 72] ready`r`n$tag OK [READ-ONLY] ready"
-                    if($step -eq 'page'){
+                    if($Paging){
+                        $validity=if($step -in 'first','second'){72}elseif($step -eq 'changedAgain'){74}else{73}
+                        Write-Reply "* 51 EXISTS`r`n* OK [UIDVALIDITY $validity] ready`r`n$tag OK [READ-ONLY] ready"
+                        if($step -in 'stale','changedAgain'){
+                            # The client must close without fetching any reused UID.
+                            try{$next=$stream.ReadByte()}catch{$next=-1}
+                            if($next -ne -1){throw 'unexpected fetch after UIDVALIDITY changed'}
+                            continue
+                        }
+                        if($step -eq 'freshBody'){
+                            $tag=Read-Command '^\w+ UID FETCH 51 .*BODY\.PEEK\[\]<0\.8388609>'
+                            $raw=$header+'<p>New generation</p>'
+                            Write-Reply "* 1 FETCH (UID 51 FLAGS () BODY[]<0> {$($raw.Length)}`r`n$raw)`r`n$tag OK done"
+                            continue
+                        }
+                        if($step -eq 'second'){
+                            $tag=Read-Command '^\w+ UID SEARCH CHARSET UTF-8 TEXT "test" UID 1:1$'
+                            Write-Reply "* SEARCH 1`r`n$tag OK done"
+                            $expected='1'
+                            $ids=1
+                        }else{
+                            $tag=Read-Command '^\w+ UID SEARCH CHARSET UTF-8 TEXT "test" ALL$'
+                            Write-Reply "* SEARCH $(1..51 -join ' ')`r`n$tag OK done"
+                            $expected=51..2 -join ','
+                            $ids=2..51
+                        }
+                        $tag=Read-Command ('^\w+ UID FETCH '+$expected+' \(UID FLAGS BODY\.PEEK\[HEADER\]\)$')
+                        $batch=[Text.StringBuilder]::new()
+                        foreach($uid in $ids){
+                            $raw=$header.Replace("Bridge test","Test $validity-$uid")
+                            $flags=if($uid -eq 2){'\Seen'}else{''}
+                            [void]$batch.Append("* $uid FETCH (UID $uid FLAGS ($flags) BODY[HEADER] {$($raw.Length)}`r`n$raw)`r`n")
+                        }
+                        Write-Reply "$batch$tag OK done"
+                        continue
+                    }
+                    $validity=if($ReaderOnly -and $step -in 'reset','reloaded','body'){73}else{72}
+                    Write-Reply "* 1 EXISTS`r`n* OK [UIDVALIDITY $validity] ready`r`n$tag OK [READ-ONLY] ready"
+                    if($step -eq 'reset'){
+                        try{$next=$stream.ReadByte()}catch{$next=-1}
+                        if($next -ne -1){throw 'unexpected read after generation change'}
+                        continue
+                    }
+                    if($step -eq 'reloaded'){$header=$header.Replace("Bridge test","Replacement message")}
+                    if($step -in 'page','reloaded'){
                         $tag=Read-Command '^\w+ UID SEARCH ALL$'
                         Write-Reply "* SEARCH 42`r`n$tag OK done"
                         $tag=Read-Command '^\w+ UID FETCH 42 .*BODY\.PEEK\[HEADER\]'

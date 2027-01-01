@@ -119,7 +119,7 @@ pub enum Request {
         Result<crate::graph::images::Pictures, GraphError>,
     ),
     InlineDisplay(u64, u64, usize, String, bool),
-    Body(u64, u64, usize, Result<crate::graph::Reading, GraphError>),
+    Body(u64, u64, usize, Result<crate::graph::Reading, Failure>),
     EventNotes(
         u64,
         u64,
@@ -263,6 +263,29 @@ impl Client {
         self.selected_event = None;
         self.spiral = false;
         self.clear_spiral_mark();
+    }
+
+    fn reset_bridge_folder(&mut self, cx: &ComponentContext<Self>) {
+        let link = &mut self.connection;
+        let Some(account) = link.account.as_mut().filter(|a| a.is_proton()) else {
+            return;
+        };
+        account.discard_bridge_page();
+        link.body_request += 1;
+        link.body_task = None;
+        link.body_error = None;
+        link.pictures = Pictures::default();
+        link.attachment_task = None;
+        link.checks = Default::default();
+        self.a0_result = None;
+        self.session.discard_page();
+        // Keep a pending navigation in charge. A fresh page has no selected
+        // row, so a reused UID cannot reopen a different message by itself.
+        if link.task.is_none() {
+            self.handle_request(Request::Refresh, cx)
+        } else {
+            link.error = Some(Failure::Bridge(crate::bridge::Error::Changed))
+        }
     }
 
     pub(super) fn handle_request(&mut self, req: Request, cx: &ComponentContext<Self>) {
@@ -474,6 +497,11 @@ impl Client {
                             self.connection.refreshed = true;
                         }
                     }
+                    Err(Failure::Bridge(crate::bridge::Error::Changed))
+                        if refreshed && link.account.is_some() =>
+                    {
+                        self.reset_bridge_folder(cx);
+                    }
                     Err(error)
                         if link.account.is_some()
                             && !matches!(
@@ -527,10 +555,13 @@ impl Client {
                     Ok(crate::graph::Reading::Document(doc)) => {
                         self.session.set_document(index, doc)
                     }
-                    Err(error @ (GraphError::Access | GraphError::WrongAccount)) => {
-                        self.disconnect(Some(Failure::Read(error)))
+                    Err(error @ Failure::Read(GraphError::Access | GraphError::WrongAccount)) => {
+                        self.disconnect(Some(error))
                     }
-                    Err(error) => link.body_error = Some(Failure::Read(error)),
+                    Err(Failure::Bridge(crate::bridge::Error::Changed)) => {
+                        self.reset_bridge_folder(cx)
+                    }
+                    Err(error) => link.body_error = Some(error),
                 }
             }
             Listed(epoch, result) if epoch == self.session.epoch && link.task.is_some() => {
