@@ -599,9 +599,11 @@ impl Component for Client {
                 {
                     let body = crate::html::citation(blocks);
                     let subject = item.mail.subject.clone();
+                    let id = item.mail.id.clone();
+                    let cache = self.connection.checks.clone();
                     self.a0_result = None;
                     self.a0_task = Some(cx.spawn_background(move |_| {
-                        Command::A0Ready(key, minilm::analyze(&subject, &body))
+                        Command::A0Ready(key, cache.check(&id, &subject, &body, minilm::analyze))
                     }));
                 }
             }

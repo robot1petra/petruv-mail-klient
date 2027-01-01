@@ -52,7 +52,6 @@ try {
     [void](Find-PreviewControl PilotLocal)
     Invoke-A0Control PilotMessage0
     Invoke-A0Control A0Check
-    [void](Find-PreviewControl A0Busy)
     [void](Find-PreviewControl MiniDecision)
     $v=(Find-PreviewControl MiniMargin).Current.Name
     if (!$v.Replace(',','.').EndsWith('0.180238')) { throw 'Unexpected cutoff' }
@@ -65,6 +64,11 @@ try {
         if ($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)) {throw 'Stale analysis on fallback'}
     }
     Write-Output "PASS MiniLM $Lang - no stale result on unverified plain fallback"
+    Invoke-A0Control PilotMessage0
+    Invoke-A0Control A0Check
+    [void](Find-PreviewControl MiniDecision)
+    if ((Find-PreviewControl MiniMargin).Current.Name -ne $v) {throw 'Inconsistent score after reopening'}
+    Write-Output "PASS MiniLM $Lang - consistent result after reopening"
 } finally {
     if ($app -and !$app.HasExited) {
         [void]$app.CloseMainWindow()
