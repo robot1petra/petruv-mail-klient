@@ -2038,6 +2038,30 @@ try {
             if ((Get-PilotElements 'InlinePicture') -or (Get-PilotElements 'InlineRendered') -or !(Get-PilotElements 'ShowInline')) { throw 'Previous CID grant retained.' }
             Write-Host 'PASS  CID grant expired when changing messages.'
             Write-Host 'PASS  Inspected HTML restored after plain fallback.'
+            $stage = 'checking local writing in the synthetic read-only account'
+            if ($Live -or !(Get-PilotElements 'PilotLocal')) { throw 'Synthetic account required.' }
+            Invoke-PilotButton 'LocalReply'
+            [void](Wait-PilotControl 'LocalDraftStatus')
+            $value = [System.Windows.Automation.ValuePattern]::Pattern
+            $quote = (Get-PilotElements 'DraftCitation').Current.Name
+            if ($quote -notmatch 'KONEC-HTML' -or $quote -match 'PRIVATE-|hidden\.example|sample@local|SKRYTO_' -or
+                (Get-PilotElements 'DraftTo').GetCurrentPattern($value).Current.Value -cne 'pilot@example.test' -or
+                (Get-PilotElements 'SimulateSend') -or (Get-PilotElements 'InlinePicture') -or (Get-PilotElements 'AttachmentName')) {
+                throw 'Unexpected recipient, quotation or action.'
+            }
+            (Get-PilotElements 'DraftBody').GetCurrentPattern($value).SetValue('LOCAL-ONLY-TEST')
+            Invoke-PilotButton 'KeepLocalDraft'
+            [void](Wait-PilotControl 'ResumeLocalDraft')
+            Invoke-PilotButton 'PilotMessage1'
+            [void](Wait-PilotControl 'IncompleteInspection')
+            Invoke-PilotButton 'ResumeLocalDraft'
+            [void](Wait-PilotControl 'LocalDraftStatus')
+            if ((Get-PilotElements 'DraftBody').GetCurrentPattern($value).Current.Value -cne 'LOCAL-ONLY-TEST' -or
+                (Get-PilotElements 'DraftCitation').Current.Name -cne $quote) { throw 'Draft changed with selection.' }
+            Invoke-PilotButton 'KeepLocalDraft'
+            Invoke-PilotButton 'PilotMessage0'
+            [void](Wait-PilotControl 'PilotBody' -Absent 'IncompleteInspection')
+            Write-Host 'PASS  Local reply preserved verified quote and edits across selections without send or attachments.'
         }
         Write-Host 'PASS  Message body view.'
     }
@@ -2235,12 +2259,24 @@ try {
         [void](Wait-PilotControl 'PilotListInbox')
         [void](Wait-PilotControl $mailIds)
         Write-Host 'PASS  Folder directory, read-only open, refresh and return to inbox.'
+        if ($owned) {
+            Invoke-PilotButton 'ResumeLocalDraft'
+            [void](Wait-PilotControl 'LocalDraftStatus')
+            if ((Get-PilotElements 'DraftBody').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'LOCAL-ONLY-TEST') { throw 'Draft lost after refresh.' }
+            Invoke-PilotButton 'KeepLocalDraft'
+            Write-Host 'PASS  In-memory draft retained across calendar, refresh and folders.'
+        }
     }
     if ($owned) {
         Restart-OfflinePilot
         Assert-Startup 'PilotLocal'
         [void](Wait-PilotControl 'PilotMessage0')
         Write-Host 'PASS  Remembered sign-in survived normal close and restart.'
+        if (Get-PilotElements 'ResumeLocalDraft') { throw 'Local-only text survived restart.' }
+        Invoke-PilotButton 'NewLocalDraft'
+        [void](Wait-PilotControl 'LocalDraftStatus')
+        if ((Get-PilotElements 'DraftCitation') -or (Get-PilotElements 'SimulateSend')) { throw 'Unexpected new draft content.' }
+        Invoke-PilotButton 'KeepLocalDraft'
         Invoke-PilotButton 'PilotDisconnect'
         Assert-Startup 'PilotSignIn'
         Restart-OfflinePilot

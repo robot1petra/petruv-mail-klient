@@ -525,7 +525,39 @@ impl Client {
         .tooltip(close);
         let read_only = self.session.active().read_only;
         let bar = if read_only {
-            hbox(8.)
+            let mut actions = Vec::new();
+            if item.folder != Folder::Drafts && self.connection.writing.is_none() {
+                for (symbol, label, id, action) in [
+                    (Symbol::MailReply, reply, "LocalReply", Action::Reply(i)),
+                    (
+                        Symbol::MailReplyAll,
+                        l.pick("Odpovědět všem", "Reply all"),
+                        "LocalReplyAll",
+                        Action::ReplyAll(i),
+                    ),
+                    (
+                        Symbol::MailForward,
+                        l.pick("Přeposlat", "Forward"),
+                        "LocalForward",
+                        Action::Forward(i),
+                    ),
+                ] {
+                    actions.push(
+                        tool(symbol, label, false)
+                            .automation_id(id)
+                            .is_enabled(
+                                self.connection.body_task.is_none()
+                                    && self.connection.body_error.is_none()
+                                    && self.connection.task.is_none(),
+                            )
+                            .on_click(cx.message(Command::Prepare(self.session.epoch, action)))
+                            .tooltip(label),
+                    );
+                }
+            }
+            Grid::new()
+                .columns([G::Auto, G::STAR, G::Auto])
+                .column_spacing(6.)
                 .children((
                     back,
                     inline(if self.connection.body_task.is_some() {
@@ -535,6 +567,7 @@ impl Client {
                     } else {
                         l.pick("Prostý text", "Plain text")
                     })
+                    .grid_column(1)
                     .automation_id(
                         if item.html.is_some()
                             && self.connection.body_task.is_none()
@@ -545,6 +578,7 @@ impl Client {
                             "ReaderMode"
                         },
                     ),
+                    hbox(3.).grid_column(2).children(actions),
                 ))
                 .into()
         } else {
@@ -972,9 +1006,48 @@ impl Client {
         pane(bar, content, &m.id)
     }
 
+    pub(super) fn working_editor(&self, cx: &Ctx, draft: &connected::WorkingDraft) -> View {
+        let l = self.lang;
+        let epoch = self.session.epoch;
+        let version = self.connection.edit_version;
+        let root=Grid::new().rows([G::Auto,G::STAR]).margin(Thickness::new(12.,38.,12.,8.)).children((
+            text(l.pick("Neuloženo · Jen v paměti. Zavřením aplikace nebo odpojením účtu text ztratíte. V režimu čtení nelze odesílat.","Unsaved · In memory only. Closing the app or disconnecting loses your text. Sending is unavailable in read-only mode."))
+                .automation_id("LocalDraftStatus").font_size(13.),
+            Border::new().grid_row(1).content(self.editor(cx,0,&draft.item)),
+        ));
+        if draft.confirming {
+            root.content_dialog(
+                ContentDialog::new()
+                    .title(l.pick("Zahodit rozepsanou zprávu?", "Discard this draft?"))
+                    .is_open(true)
+                    .content(text(
+                        l.pick("Text nelze obnovit.", "The text cannot be recovered."),
+                    ))
+                    .primary_button_text(l.pick("Zahodit", "Discard"))
+                    .close_button_text(l.pick("Zrušit", "Cancel"))
+                    .default_button(ContentDialogButton::Close)
+                    .on_closed(cx.callback(move |result| {
+                        Command::Working(
+                            epoch,
+                            version,
+                            Action::Confirm(0, matches!(result, ContentDialogResult::Primary)),
+                        )
+                    })),
+            )
+        } else {
+            root.into()
+        }
+    }
+
     fn editor(&self, cx: &Ctx, id: usize, item: &Item) -> View {
         let l = self.lang;
         let epoch = self.session.epoch;
+        let working = self.connection.writing.as_ref().filter(|d| d.visible);
+        let version = working.map(|_| self.connection.edit_version);
+        let command = move |action| match version {
+            Some(v) => Command::Working(epoch, v, action),
+            None => Command::Mail(epoch, action),
+        };
         let input = |field, label: &str, value: &str| {
             TextBox::new()
                 .text(value)
@@ -987,28 +1060,40 @@ impl Client {
                 })
                 .automation_name(label)
                 .placeholder_text(label)
-                .on_text_changed(cx.callback(move |s: Rc<str>| {
-                    Command::Mail(epoch, Action::Edit(id, field, s.to_string()))
-                }))
+                .on_text_changed(
+                    cx.callback(move |s: Rc<str>| command(Action::Edit(id, field, s.to_string()))),
+                )
         };
         let send = l.pick("Odeslat nanečisto", "Simulate send");
-        let bar = hbox(6.).children((
-            tool(Symbol::Send, send, true)
-                .style(ButtonStyle::Accent)
-                .on_click(self.act(cx, Action::Send(id))),
-            labeled(
-                Symbol::Save,
-                l.pick("Uložit a zavřít", "Save and close"),
-                false,
-                self.act(cx, Action::Close),
-            ),
-            labeled(
-                Symbol::Delete,
-                l.pick("Do koše", "Move to trash"),
-                false,
-                self.act(cx, Action::Move(id, Folder::Deleted)),
-            ),
-        ));
+        let bar = if working.is_some() {
+            hbox(6.).children((
+                tool(Symbol::Back, l.pick("Zpět do pošty", "Back to mail"), true)
+                    .automation_id("KeepLocalDraft")
+                    .on_click(cx.message(command(Action::Close))),
+                tool(Symbol::Delete, l.pick("Zahodit", "Discard"), true)
+                    .automation_id("DiscardLocalDraft")
+                    .on_click(cx.message(command(Action::Cancel))),
+            ))
+        } else {
+            hbox(6.).children((
+                tool(Symbol::Send, send, true)
+                    .automation_id("SimulateSend")
+                    .style(ButtonStyle::Accent)
+                    .on_click(self.act(cx, Action::Send(id))),
+                labeled(
+                    Symbol::Save,
+                    l.pick("Uložit a zavřít", "Save and close"),
+                    false,
+                    self.act(cx, Action::Close),
+                ),
+                labeled(
+                    Symbol::Delete,
+                    l.pick("Do koše", "Move to trash"),
+                    false,
+                    self.act(cx, Action::Move(id, Folder::Deleted)),
+                ),
+            ))
+        };
         let mut fields: Vec<View> = vec![
             text(format!("{} · {}", l.pick("Od", "From"), item.mail.from))
                 .automation_id("DraftFrom")
@@ -1033,8 +1118,11 @@ impl Client {
             )
             .into(),
         ];
-        if let Some(source) = item.source {
-            let original = &self.session.active().items[source];
+        let original = match working {
+            Some(draft) => draft.original.as_deref(),
+            None => item.source.map(|i| self.session.active().items[i].as_ref()),
+        };
+        if let Some(original) = original {
             fields.push(
                 text(format!(
                     "{} · {}",
@@ -1091,7 +1179,7 @@ impl Client {
                 Button::new()
                     .automation_id("ApproveRecipients")
                     .content(l.pick("Potvrdit příjemce", "Confirm recipients"))
-                    .on_click(self.act(cx, Action::ApproveRecipients(id)))
+                    .on_click(cx.message(command(Action::ApproveRecipients(id))))
                     .into(),
             );
         }
@@ -1103,14 +1191,25 @@ impl Client {
                 .min_height(180.)
                 .into(),
         );
-        fields.push(
-            text(l.pick(
-                "Koncept je pouze v paměti. Po zavření aplikace zmizí.",
-                "Drafts are kept in memory until you close the app.",
-            ))
-            .font_size(12.)
-            .into(),
-        );
+        if working.is_none() {
+            fields.push(
+                text(l.pick(
+                    "Koncept je pouze v paměti. Po zavření aplikace zmizí.",
+                    "Drafts are kept in memory until you close the app.",
+                ))
+                .font_size(12.)
+                .into(),
+            );
+        } else if original.is_some() && item.quote.is_empty() {
+            fields.push(
+                text(l.pick(
+                    "Zpráva nemá ověřený text k citování.",
+                    "No verified text is available to quote.",
+                ))
+                .automation_id("LocalNoQuote")
+                .into(),
+            );
+        }
         if !item.quote.is_empty() {
             fields.push(
                 text(&item.quote)
