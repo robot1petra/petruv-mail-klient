@@ -134,6 +134,7 @@ impl AnalysisInput {
                     }
                 }
                 Block::Link(link) => {
+                    self.truncated |= link.label_truncated;
                     let domain = domains::destination(&link.target).ascii;
                     let mut add = |label: &str| {
                         if self.links.len() >= MAX_FIELDS {
@@ -145,11 +146,11 @@ impl AnalysisInput {
                             domain: (domain != "—").then(|| domain.clone()),
                         });
                     };
-                    if link.reviews.is_empty() {
+                    if link.analysis_labels.is_empty() {
                         add(&link.label);
                     } else {
-                        for r in &link.reviews {
-                            add(&r.label);
+                        for label in &link.analysis_labels {
+                            add(label);
                         }
                     }
                 }
