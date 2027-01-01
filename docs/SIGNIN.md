@@ -2,6 +2,12 @@
 
 > Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro čtení zadejte adresu Outlook.com nebo adresu či přihlašovací jméno (UPN) pracovního nebo školního účtu Microsoft 365. Před načtením pošty a kalendáře se musí shodovat s mail nebo userPrincipalName v profilu Microsoft Graph. Klient používá jako primární adresu mail, při chybějící hodnotě UPN. Přístup k organizační schránce vyžaduje ověření na testovacím tenantu.
 
+## Volitelné ukládání konceptu
+
+V editoru zvolte **Automaticky ukládat do Outlooku** pouze u zprávy, kterou chcete uložit do schránky. Microsoft může vyžádat souhlas s oprávněním Mail.ReadWrite. To umožňuje také měnit a mazat poštu. Tato funkce pouze zakládá a upravuje vlastní textový koncept. Odeslání není součástí tohoto oprávnění. Přístup pro zápis se uchovává v paměti odděleně od přihlášení pro čtení. Pro každý nový koncept zapněte ukládání samostatně.
+
+Po zapnutí se uloží aktuální obsah a po třech sekundách od poslední úpravy další změny. Při konfliktu lze místní text uložit jako nový koncept. Pokud nelze ověřit výsledek zápisu, zkontrolujte složku Koncepty v Outlooku. Zavření místního konceptu nesmaže serverovou kopii. Pokračování v serverovém konceptu po restartu zatím vyžaduje Outlook. V režimu --self-test se ukládání pouze simuluje bez připojení k síti.
+
 ## Samostatný test doručení
 
 Textová zpráva obsahuje jeden soubor `Petr-Mail-<identifikátor>.txt` (41 B). Klient jej vytvoří v paměti z pevného testovacího textu. Z počítače žádný soubor nečte. HTML zpráva a událost zůstávají bez přílohy.

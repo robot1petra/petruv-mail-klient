@@ -1006,21 +1006,32 @@ impl Client {
         pane(bar, content, &m.id)
     }
 
-    pub(super) fn working_editor(&self, cx: &Ctx, draft: &connected::WorkingDraft) -> View {
+    pub(super) fn working_editor(
+        &self,
+        cx: &Ctx,
+        draft: &connected::WorkingDraft,
+        options: &Options,
+    ) -> View {
         let l = self.lang;
         let epoch = self.session.epoch;
         let version = self.connection.edit_version;
-        let root=Grid::new().rows([G::Auto,G::STAR]).margin(Thickness::new(12.,38.,12.,8.)).children((
-            text(if draft.guard.installed.get() {
-                l.pick("Neuloženo · Zpráva je jen v paměti. V režimu čtení nelze odesílat.","Unsaved · In memory only. Sending is unavailable in read-only mode.")
-            } else {
-                l.pick("Neuloženo · Zavření okna není chráněno. Před zavřením si text zkopírujte.","Unsaved · Closing the window is unprotected. Copy your text before closing.")
-            })
-                .automation_id("LocalDraftStatus").font_size(13.),
-            Border::new().grid_row(1).content(self.editor(cx,0,&draft.item)),
-        ));
+        let root = Grid::new()
+            .rows([G::Auto, G::STAR])
+            .margin(Thickness::new(12., 38., 12., 8.))
+            .children((
+                draft
+                    .sync
+                    .controls(cx, options, epoch, version, draft.guard.installed.get()),
+                Border::new()
+                    .grid_row(1)
+                    .content(self.editor(cx, 0, &draft.item)),
+            ));
         if let Some(intent) = draft.confirming {
             let (question, accept) = match intent {
+                unsaved::Intent::Discard if draft.sync.server_copy() => (
+                    l.pick("Zavřít místní koncept?", "Close the local draft?"),
+                    l.pick("Zavřít", "Close"),
+                ),
                 unsaved::Intent::Discard => (
                     l.pick("Zahodit rozepsanou zprávu?", "Discard this draft?"),
                     l.pick("Zahodit", "Discard"),
@@ -1044,9 +1055,14 @@ impl Client {
                 ContentDialog::new()
                     .title(question)
                     .is_open(true)
-                    .content(text(
-                        l.pick("Text nelze obnovit.", "The text cannot be recovered."),
-                    ))
+                    .content(text(if draft.sync.server_copy() {
+                        l.pick(
+                            "Neuložené změny ztratíte. Kopie v Outlooku zůstane zachovaná.",
+                            "Unsaved changes will be lost. Any copy in Outlook will remain.",
+                        )
+                    } else {
+                        l.pick("Text nelze obnovit.", "The text cannot be recovered.")
+                    }))
                     .primary_button_text(accept)
                     .close_button_text(l.pick("Zrušit", "Cancel"))
                     .default_button(ContentDialogButton::Close)
@@ -1089,14 +1105,26 @@ impl Client {
                 )
         };
         let send = l.pick("Odeslat nanečisto", "Simulate send");
-        let bar = if working.is_some() {
+        let bar = if let Some(draft) = working {
             hbox(6.).children((
                 tool(Symbol::Back, l.pick("Zpět do pošty", "Back to mail"), true)
                     .automation_id("KeepLocalDraft")
                     .on_click(cx.message(command(Action::Close))),
-                tool(Symbol::Delete, l.pick("Zahodit", "Discard"), true)
-                    .automation_id("DiscardLocalDraft")
-                    .on_click(cx.message(command(Action::Cancel))),
+                tool(
+                    if draft.sync.server_copy() {
+                        Symbol::Cancel
+                    } else {
+                        Symbol::Delete
+                    },
+                    if draft.sync.server_copy() {
+                        l.pick("Zavřít", "Close")
+                    } else {
+                        l.pick("Zahodit", "Discard")
+                    },
+                    true,
+                )
+                .automation_id("DiscardLocalDraft")
+                .on_click(cx.message(command(Action::Cancel))),
             ))
         } else {
             hbox(6.).children((

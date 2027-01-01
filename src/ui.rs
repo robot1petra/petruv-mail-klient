@@ -9,6 +9,7 @@ use crate::{
 use std::rc::Rc;
 mod connected;
 mod document;
+mod saving;
 mod spiral;
 mod unsaved;
 use windows_reactor::{GridLength as G, *};
@@ -34,6 +35,7 @@ pub enum Command {
     Prepare(u64, Action),
     Working(u64, u64, Action),
     UnsavedClose,
+    Draft(saving::Job),
     RowMove(u64, u64, usize, Folder),
     FocusRow(u64, u64, usize),
     Fold,
@@ -210,6 +212,7 @@ impl Component for Client {
                 | Command::ConfirmLink(_)
                 | Command::Ignore
                 | Command::Clock
+                | Command::Draft(_)
                 | Command::Network(
                     connected::Request::PollInbox(_) | connected::Request::Arrivals(..)
                 )
@@ -218,6 +221,8 @@ impl Component for Client {
             self.review = None;
         }
         match cmd {
+            Command::Draft(saving::Job::Enable(epoch, _)) if epoch != self.session.epoch => {}
+            Command::Draft(job) => self.connection.save_job(job, cx),
             Command::Resize(size) => self.width = size.width.max(360.),
             Command::UnsavedClose | Command::Network(connected::Request::Disconnect)
                 if self
@@ -282,7 +287,8 @@ impl Component for Client {
                             return;
                         }
                         draft.guard.dirty.set(true);
-                        draft.item.edit(field, value)
+                        draft.item.edit(field, value);
+                        draft.sync.changed(cx);
                     }
                     Action::ApproveRecipients(_) if draft.item.review => draft.item.approved = true,
                     _ => {}
@@ -317,6 +323,7 @@ impl Component for Client {
                     };
                     let original = item.source.map(|i| a.items[i].clone());
                     link.writing = Some(connected::WorkingDraft {
+                        sync: Default::default(),
                         item,
                         original,
                         visible: true,
@@ -600,7 +607,7 @@ impl Component for Client {
                 let _ = focus.request_focus();
                 None
             });
-            return self.working_editor(cx, draft);
+            return self.working_editor(cx, draft, options);
         }
         let layout = Layout::new(self.width, self.folded);
         let draft = a

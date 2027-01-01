@@ -2358,6 +2358,25 @@ try {
         Write-Host 'PASS  Private inbox alert from Archive opens Inbox without selection or repeat.'
         Invoke-PilotButton 'NewLocalDraft'
         [void](Wait-PilotControl 'LocalDraftStatus')
+        $pattern = [Windows.Automation.ValuePattern]::Pattern
+        (Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).SetValue('OFFLINE-SAVE-1')
+        Invoke-PilotButton 'EnableDraftSave'
+        [void](Wait-PilotControl 'DraftSaved')
+        (Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).SetValue('OFFLINE-SAVE-2')
+        [void](Wait-PilotControl 'DraftPending')
+        (Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).SetValue('OFFLINE-SAVE-3')
+        [void](Wait-PilotControl 'DraftSaved')
+        if ((Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).Current.Value -cne 'OFFLINE-SAVE-3') { throw 'Edit lost after save.' }
+        (Get-PilotElements 'DraftTo').GetCurrentPattern($pattern).SetValue('bad-address')
+        [void](Wait-PilotControl 'DraftSaveError')
+        (Get-PilotElements 'DraftTo').GetCurrentPattern($pattern).SetValue('writer@example.test')
+        [void](Wait-PilotControl 'DraftSaved')
+        Invoke-PilotButton 'DiscardLocalDraft'
+        Invoke-PilotButton 'PrimaryButton'
+        [void](Wait-PilotControl 'NewLocalDraft' -Absent 'DraftSaved')
+        Write-Host 'PASS  Synthetic draft save, delayed latest edit, invalid address and correction without sending.'
+        Invoke-PilotButton 'NewLocalDraft'
+        [void](Wait-PilotControl 'LocalDraftStatus')
         if ((Get-PilotElements 'DraftCitation') -or (Get-PilotElements 'SimulateSend')) { throw 'Unexpected new draft content.' }
         (Get-PilotElements 'DraftSubject').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('SUBJECT-ONLY')
         Invoke-PilotButton 'KeepLocalDraft'
