@@ -1721,6 +1721,21 @@ function Assert-ReadingStability([string] $Width) {
     if (((Wait-PilotControl 'HtmlBody').GetRuntimeId() -join '.') -eq $bodyId) { throw 'Previous body retained on return.' }
     Write-Host "PASS  Same reader close button and fresh message scroll surface at width $Width."
     Write-Host "PASS  Stable list, search and toolbar across three selections, HTML reused at width $Width."
+    Invoke-PilotButton 'PilotMessage1'
+    [void](Wait-PilotControl 'IncompleteInspection')
+    Invoke-PilotButton 'LocalReplyAll'
+    [void](Wait-PilotControl 'LocalDraftStatus')
+    $pattern = [Windows.Automation.ValuePattern]::Pattern
+    if ((Get-PilotElements 'DraftTo').GetCurrentPattern($pattern).Current.Value -cne 'writer@outside.test; guest@outside.test' -or
+        (Get-PilotElements 'DraftCc').GetCurrentPattern($pattern).Current.Value -cne 'team@outside.test' -or
+        (Get-PilotElements 'DraftBcc').GetCurrentPattern($pattern).Current.Value -cne '' -or
+        !(Get-PilotElements 'OriginalTo').Current.Name.Contains('ALIAS@example.test') -or
+        !(Get-PilotElements 'OriginalCc').Current.Name.Contains('Login@example.test') -or
+        (Get-PilotElements 'DraftCitation') -or !(Get-PilotElements 'LocalNoQuote')) {
+        throw 'Reply all did not preserve original addresses or filter recipients correctly.'
+    }
+    Invoke-PilotButton 'KeepLocalDraft'
+    Write-Host "PASS  Reply all excludes aliases and duplicates, preserves original recipients and omits unverified quotes at width $Width."
 }
 
 function Return-ToTestList([switch] $AllowSplit) {
