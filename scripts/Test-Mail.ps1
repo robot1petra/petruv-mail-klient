@@ -2336,6 +2336,26 @@ try {
         [void](Wait-PilotControl 'PilotMessage0')
         Write-Host 'PASS  Remembered sign-in survived normal close and restart.'
         if (Get-PilotElements 'ResumeLocalDraft') { throw 'Local-only text survived restart.' }
+        if ($Live -or !(Get-PilotElements 'PilotLocal')) { throw 'Synthetic mailbox required.' }
+        Invoke-PilotButton 'PilotFolderArchive'
+        [void](Wait-PilotControl 'PilotEmpty')
+        Invoke-PilotButton 'AlertsOff'
+        [void](Wait-PilotControl 'AlertsOn')
+        $alert = Wait-PilotControl 'NewMailAlert'
+        $expected = if ($Lang -eq 'cs') { "Nov$([char]225) zpr$([char]225)va" } else { 'New message' }
+        if ($alert.Current.Name -cne $expected -or !(Get-PilotElements 'PilotEmpty') -or (Get-PilotElements 'PilotBody')) {
+            throw 'Unexpected alert details or navigation.'
+        }
+        Invoke-PilotButton 'NewMailAlert'
+        [void](Wait-PilotControl 'PilotListInbox' -Absent 'NewMailAlert')
+        [void](Wait-PilotControl 'PilotMessage1')
+        Start-Sleep -Milliseconds 2400
+        if ((Get-PilotElements 'NewMailAlert') -or (Get-PilotElements 'PilotBody') -or (Get-PilotElements 'ReaderBack')) {
+            throw 'Repeated alert or automatic selection.'
+        }
+        Invoke-PilotButton 'AlertsOn'
+        [void](Wait-PilotControl 'AlertsOff')
+        Write-Host 'PASS  Private inbox alert from Archive opens Inbox without selection or repeat.'
         Invoke-PilotButton 'NewLocalDraft'
         [void](Wait-PilotControl 'LocalDraftStatus')
         if ((Get-PilotElements 'DraftCitation') -or (Get-PilotElements 'SimulateSend')) { throw 'Unexpected new draft content.' }

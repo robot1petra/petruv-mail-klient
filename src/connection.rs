@@ -150,6 +150,18 @@ pub struct Account {
 const TEST_ADDRESS: &str = "petr-mail-fixture@outlook.com";
 
 impl Account {
+    #[cfg(windows)]
+    pub(crate) fn arrivals(&self, baseline: bool) -> Result<Vec<graph::Arrival>, GraphError> {
+        match &self.source {
+            Source::Graph(session) => session.get(&self.data, graph::arrivals),
+            Source::Local => Ok(vec![graph::Arrival {
+                id: if baseline { "A" } else { "B" }.into(),
+                received: chrono::DateTime::from_timestamp(if baseline { 1 } else { 2 }, 0)
+                    .ok_or(GraphError::InvalidData)?,
+            }]),
+        }
+    }
+
     pub fn is_live(&self) -> bool {
         matches!(self.source, Source::Graph(_))
     }

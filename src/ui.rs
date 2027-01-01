@@ -210,6 +210,9 @@ impl Component for Client {
                 | Command::ConfirmLink(_)
                 | Command::Ignore
                 | Command::Clock
+                | Command::Network(
+                    connected::Request::PollInbox(_) | connected::Request::Arrivals(..)
+                )
                 | Command::SpiralMark(..)
         ) {
             self.review = None;
@@ -729,7 +732,7 @@ impl Component for Client {
                 .into(),
         );
         rows.push(if a.read_only {
-            self.read_status()
+            self.read_status(cx)
         } else {
             self.status(cx)
         });

@@ -5,6 +5,7 @@ use crate::connection::{Account, Failure};
 use crate::graph::GraphError;
 use crate::graph::folders::Directory;
 use std::sync::Arc;
+mod alerts;
 mod search;
 
 #[derive(Default)]
@@ -26,6 +27,7 @@ pub(super) struct WorkingDraft {
 
 #[derive(Default)]
 pub(super) struct Connection {
+    watch: Option<alerts::Watch>,
     pub writing: Option<WorkingDraft>,
     pub edit_version: u64,
     pub period_task: Option<ComponentTask>,
@@ -62,6 +64,10 @@ pub enum Browse {
 
 #[derive(Clone)]
 pub enum Request {
+    ToggleAlerts(u64),
+    PollInbox(u64),
+    Arrivals(u64, Result<Vec<crate::graph::Arrival>, GraphError>),
+    OpenAlert(u64),
     PeriodLoaded(
         u64,
         u64,
@@ -199,6 +205,18 @@ impl Client {
             other => other,
         };
         match req {
+            PollInbox(id) => {
+                if let Some(watch) = link.watch.as_mut().filter(|w| w.id == id)
+                    && let Some(account) = link.account.clone()
+                {
+                    watch.poll(cx, account);
+                }
+            }
+            Arrivals(id, result) => {
+                if let Some(watch) = link.watch.as_mut().filter(|w| w.id == id) {
+                    watch.finish(cx, result, self.lang);
+                }
+            }
             PeriodLoaded(epoch, request, first, result)
                 if self.calendar
                     && self.session.epoch == epoch
@@ -224,6 +242,12 @@ impl Client {
             }
             Connected(result, refreshed) if link.task.is_some() => {
                 link.task = None;
+                if let Some(w) = link.watch.as_mut()
+                    && std::mem::take(&mut w.opening)
+                    && result.is_ok()
+                {
+                    w.pending = false;
+                }
                 match result {
                     Ok(account) => {
                         if !link.account.as_ref().is_some_and(|prior| {
@@ -234,6 +258,7 @@ impl Client {
                                     .eq_ignore_ascii_case(&account.data.address)
                         }) {
                             link.writing = None;
+                            link.watch = None;
                         }
                         link.body_task = None;
                         link.body_error = None;
@@ -352,6 +377,21 @@ impl Client {
                 link.search.edit(s);
             }
             _ if link.task.is_some() => {}
+            ToggleAlerts(epoch) if epoch == self.session.epoch && !options.delivery => {
+                if link.watch.take().is_none()
+                    && let Some(account) = link.account.clone()
+                {
+                    link.watch = Some(alerts::Watch::start(cx, account));
+                }
+            }
+            OpenAlert(id) => {
+                if let Some(w) = link.watch.as_mut().filter(|w| w.id == id && w.pending)
+                    && !link.writing.as_ref().is_some_and(|d| d.visible)
+                {
+                    w.opening = true;
+                    self.handle_request(OpenFolder(Folder::Inbox), cx);
+                }
+            }
             BrowseFolders(epoch, action) if epoch == self.session.epoch && !self.calendar => {
                 let Some(account) = link.account.clone() else {
                     return;
@@ -1064,7 +1104,7 @@ impl Client {
             .into()
     }
 
-    pub(super) fn read_status(&self) -> View {
+    pub(super) fn read_status(&self, cx: &Ctx) -> View {
         let l = self.lang;
         let count = self.session.active().items.len();
         let msg = if self.connection.task.is_some() {
@@ -1139,8 +1179,7 @@ impl Client {
                 l.pick("Vzdálené obrázky blokovány", "Remote images blocked")
             )
         };
-        text(label)
-            .grid_row(4)
+        let status = text(label)
             .margin(Thickness::xy(14., 6.))
             .font_size(12.)
             .automation_id(if self.connection.task.is_some() {
@@ -1157,7 +1196,75 @@ impl Client {
                 "PilotRefreshed"
             } else {
                 "PilotStatus"
-            })
+            });
+        if self
+            .connection
+            .account
+            .as_ref()
+            .is_some_and(|a| a.report.is_some())
+        {
+            return status.grid_row(4).into();
+        }
+        let watch = self.connection.watch.as_ref();
+        let (caption, hint) = match watch {
+            None => (
+                l.pick("Upozornění", "Alerts"),
+                l.pick(
+                    "Zapnout upozornění na novou poštu pro tuto relaci",
+                    "Enable new mail alerts for this session",
+                ),
+            ),
+            Some(w) if w.failed => (
+                l.pick("Výpadek", "Unavailable"),
+                l.pick(
+                    "Kontrola pošty selhala. Vypnout upozornění",
+                    "Mail check failed. Turn off alerts",
+                ),
+            ),
+            Some(_) => (
+                l.pick("Zapnuto", "Alerts on"),
+                l.pick(
+                    "Vypnout upozornění na novou poštu",
+                    "Turn off new mail alerts",
+                ),
+            ),
+        };
+        let mut actions = Vec::<View>::new();
+        if let Some(w) = watch.filter(|w| w.pending) {
+            let label = l.pick("Nová zpráva", "New message");
+            actions.push(
+                Button::new()
+                    .automation_id("NewMailAlert")
+                    .automation_name(label)
+                    .style(ButtonStyle::Accent)
+                    .content(inline(label).font_size(12.))
+                    .min_height(24.)
+                    .padding(Thickness::xy(8., 2.))
+                    .is_enabled(self.connection.task.is_none())
+                    .on_click(cx.message(Command::Network(Request::OpenAlert(w.id))))
+                    .into(),
+            );
+        }
+        actions.push(
+            Button::new()
+                .automation_id(if watch.is_some() {
+                    "AlertsOn"
+                } else {
+                    "AlertsOff"
+                })
+                .automation_name(hint)
+                .style(ButtonStyle::Subtle)
+                .content(inline(caption).font_size(12.))
+                .min_height(24.)
+                .padding(Thickness::xy(8., 2.))
+                .is_enabled(self.connection.task.is_none())
+                .on_click(cx.message(Command::Network(Request::ToggleAlerts(self.session.epoch))))
+                .tooltip(hint),
+        );
+        Grid::new()
+            .grid_row(4)
+            .columns([G::STAR, G::Auto])
+            .children((status, hbox(3.).grid_column(1).children(actions)))
             .into()
     }
 
