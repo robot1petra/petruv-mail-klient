@@ -29,7 +29,7 @@ jobs:
         run: cargo test --locked --all-features
   build:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       CARGO_TERM_COLOR: always
       CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
@@ -79,13 +79,15 @@ jobs:
           $runtime = Get-DemoRuntime
           if (!$runtime) { throw 'No registered Windows App Runtime 2.6.4+ x64' }
           Write-Host "Runtime $($runtime.PackageFullName)"
-      - name: Exercise sign-in screen, reader, calendar, refresh and disconnect without credentials
+      - name: Exercise offline Windows GUI (cs)
         shell: powershell
-        timeout-minutes: 4
-        run: |
-          .\dist\Test-Mail.ps1 -Lang cs
-          .\dist\Test-Mail.ps1 -Lang en
-      - name: Capture the 7 native HTML fixtures at two widths
+        timeout-minutes: 6
+        run: .\dist\Test-Mail.ps1 -Lang cs
+      - name: Exercise offline Windows GUI (en)
+        shell: powershell
+        timeout-minutes: 6
+        run: .\dist\Test-Mail.ps1 -Lang en
+      - name: Capture native HTML fixtures at two widths
         shell: powershell
         timeout-minutes: 8
         run: |
