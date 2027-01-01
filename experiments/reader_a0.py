@@ -1,5 +1,6 @@
 """Opt-in local A0 supervisor. No mailbox API, message files or network requests."""
 import argparse
+from concurrent.futures import Future, ThreadPoolExecutor
 import json
 from pathlib import Path
 import struct
@@ -46,28 +47,39 @@ def serve(client, root, sid):
         ready = True
     except Exception:
         ready = False
-    while True:
-        header = client.stdout.read(4)
-        if not header:
-            return client.wait()
-        size, = struct.unpack("<I", header)
-        if not 0 < size <= 524288:
-            raise ValueError("invalid request")
-        payload = client.stdout.read(size)
-        if len(payload) != size:
-            raise ValueError("incomplete request")
-        try:
-            if not ready:
-                raise ValueError("reference preparation failed")
-            raw, _ = run(root/"python.exe", ["-I", "-B", "minilm_worker.py", "int8", "reader-v1"],
-                         sid, payload=payload, timeout=90)
-            scores = result(raw)
-        except Exception:
-            scores = b"[]"
-        finally:
-            del payload
-        client.stdin.write(struct.pack("<I", len(scores)) + scores)
-        client.stdin.flush()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        while True:
+            pending = Future()
+            if ready:
+                job = pool.submit(run, root/"python.exe",
+                                  ["-I", "-B", "minilm_worker.py", "int8", "reader-v1"],
+                                  sid, pending=pending, timeout=90)
+            try:
+                header = client.stdout.read(4)
+                if not header:
+                    return client.wait()
+                size, = struct.unpack("<I", header)
+                if not 0 < size <= 524288:
+                    raise ValueError("invalid request")
+                payload = client.stdout.read(size)
+                if len(payload) != size:
+                    raise ValueError("incomplete request")
+                try:
+                    if not ready:
+                        raise ValueError("reference preparation failed")
+                    pending.set_result(payload)
+                    raw, _ = job.result()
+                    scores = result(raw)
+                except Exception:
+                    scores = b"[]"
+                finally:
+                    del payload
+            finally:
+                if not pending.done():
+                    pending.set_result(None)
+                del pending
+            client.stdin.write(struct.pack("<I", len(scores)) + scores)
+            client.stdin.flush()
 
 
 def main():

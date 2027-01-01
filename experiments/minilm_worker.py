@@ -22,6 +22,9 @@ def build_bank():
 
 
 def analyze():
+    from minilm_cpu import Encoder, margins
+    # Load the model while the reader is idle, before consuming the single request.
+    encoder=Encoder(".",sys.argv[1]=="int8")
     payload=sys.stdin.buffer.read(524289)
     if len(payload)>524288:
         raise ValueError()
@@ -29,8 +32,7 @@ def analyze():
     if (type(texts)!=list or not 1<=len(texts)<=1000 or
         any(type(t)!=str or not t.strip() or "\0" in t for t in texts)):
         raise ValueError()
-    from minilm_cpu import Encoder, margins
-    encoder=Encoder(".",sys.argv[1]=="int8")
+
     if sys.argv[2:] in (["bank-v1"], ["reader-v1"]):
         import numpy as np
         from bank import TAGS
