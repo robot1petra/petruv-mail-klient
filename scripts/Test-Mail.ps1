@@ -438,6 +438,19 @@ public static class PetrMailOutline {
     $geometry = @{}
     $measured = @{}
     try {
+        # Compare the center of each reserved illustration with its preceding
+        # paragraph. Keep the last external notice in each section (the first
+        # section also contains a small logo). Never read or activate a URL.
+        $slotTargets = @{1=424.79; 7=236.53; 10=238.42; 13=238.42}
+        $slots = @{}
+        $slotDistances = @{}
+        $index = 0
+        foreach ($node in $nodes) {
+            if ($node.Current.AutomationId -eq 'HtmlParagraph') { $index++; continue }
+            if ($slotTargets.ContainsKey($index) -and $node.Current.Name -match '^Extern') {
+                $slots[$index] = $node
+            }
+        }
         $script:stage = 'sampling visible first lines in the reference newsletter'
         foreach ($position in 0..20) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,5*$position)
@@ -501,7 +514,26 @@ public static class PetrMailOutline {
                     $measured[$n] = [Math]::Round(($tops[$n]-$tops[$n-1])*96/$dpi,1)
                 }
             }
+            foreach ($key in $slots.Keys) {
+                if (!$tops.ContainsKey($key)) { continue }
+                $meta = $slots[$key].Current
+                $box = $meta.BoundingRectangle
+                if ($meta.IsOffscreen -or $box.IsEmpty -or $box.Top -le $rect.Top + 2 -or
+                    $box.Bottom -ge $rect.Bottom - 2) { continue }
+                $center = $box.Top + $box.Height / 2
+                $slotDistances[$key] = [Math]::Round(($center - $tops[$key])*96/$dpi,1)
+            }
         }
+        if ($slotDistances.Count -ne 4) { throw 'Missing reference illustration.' }
+        $totalError = 0.0
+        foreach ($key in ($slotTargets.Keys | Sort-Object)) {
+            $delta = [Math]::Abs($slotDistances[$key] - $slotTargets[$key])
+            if ($delta -gt 18) { throw 'Displaced reference illustration.' }
+            $totalError += $delta
+            Write-Host "Slot after paragraph $key at $($slotDistances[$key]) DIP, reference $($slotTargets[$key]) DIP."
+        }
+        if ($totalError / 4 -gt 8) { throw 'Illustration spacing regression.' }
+        Write-Host 'PASS  Four blocked illustrations retain their reference positions.'
         $script:stage = "checking $($measured.Count) of 23 direct reference distances"
         if ($measured.Count -ne 23) { throw 'Missing direct observation.' }
         $script:stage = 'comparing reference line breaks, size, width and horizontal alignment'

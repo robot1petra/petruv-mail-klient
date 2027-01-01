@@ -7,32 +7,50 @@ use std::collections::BTreeMap;
 
 pub type Pictures = BTreeMap<String, inline::Picture>;
 
-pub(crate) fn ids(blocks: &[Block]) -> Vec<String> {
-    fn walk(blocks: &[Block], out: &mut Vec<String>) {
+pub(crate) const MAX_INLINE: usize = 10;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum InlineIds {
+    Absent,
+    TooMany,
+    Ready(Vec<String>),
+}
+
+// Each placement creates a separate native image, even for repeated IDs.
+pub(crate) fn ids(blocks: &[Block]) -> InlineIds {
+    fn walk(blocks: &[Block], out: &mut Vec<String>) -> Option<()> {
         for block in blocks {
             match block {
                 Block::Placeholder {
                     image: true,
                     cid: Some(id),
                     ..
-                } => out.push(id.clone()),
+                } => {
+                    if out.len() == MAX_INLINE {
+                        return None;
+                    }
+                    out.push(id.clone());
+                }
                 Block::Table { cells, .. } => {
                     for cell in cells {
-                        walk(&cell.content, out)
+                        walk(&cell.content, out)?;
                     }
                 }
                 _ => {}
             }
         }
+        Some(())
     }
     let mut out = vec![];
-    walk(blocks, &mut out);
-    if out.len() > 10 {
-        return vec![];
+    if walk(blocks, &mut out).is_none() {
+        return InlineIds::TooMany;
+    }
+    if out.is_empty() {
+        return InlineIds::Absent;
     }
     out.sort_unstable();
     out.dedup();
-    out
+    InlineIds::Ready(out)
 }
 
 #[derive(Deserialize)]
@@ -85,7 +103,7 @@ impl Row {
 }
 fn resolve<'a>(page: &'a Page, requested: &[String]) -> Result<Vec<&'a Row>, GraphError> {
     if requested.is_empty()
-        || requested.len() > 10
+        || requested.len() > MAX_INLINE
         || page.next.is_some()
         || page.value.len() > 50
         || page.value.iter().any(|r| r.content_bytes.is_some())
@@ -202,17 +220,36 @@ mod tests {
         assert!(bytes(&row(), detail).is_err());
     }
     #[test]
+    fn image_limit_counts_nested_placements_and_ignores_hidden_and_remote_images() {
+        let placed = "<table><tr><th>Title</th><td><img src='cid:a'></td></tr></table>";
+        for count in [0, 10, 11] {
+            let input = format!(
+                "{}<img hidden src='cid:b'><img src='https://images.example/a'>",
+                placed.repeat(count)
+            );
+            let mut blocks = crate::html::convert(&input, crate::language::Language::En);
+            assert!(crate::html::validate(&mut blocks));
+            let expected = match count {
+                0 => InlineIds::Absent,
+                10 => InlineIds::Ready(vec!["a".into()]),
+                _ => InlineIds::TooMany,
+            };
+            assert_eq!(ids(&blocks), expected);
+        }
+    }
+
+    #[test]
     fn collect_only_visible_cids_and_never_serialize_into_quotes() {
         let mut blocks = crate::html::convert(
             r#"<img src="cid:A%40demo"><img src="CID:A@demo"><img hidden src="cid:B"><img src="https://images.example/a"><img src="cid:../path"><img src="cid:%00">"#,
             crate::language::Language::En,
         );
         assert!(crate::html::validate(&mut blocks));
-        assert_eq!(ids(&blocks), ["A@demo"]);
+        assert_eq!(ids(&blocks), InlineIds::Ready(vec!["A@demo".into()]));
         let repeats = std::iter::repeat_n(blocks.clone(), 6)
             .flatten()
             .collect::<Vec<_>>();
-        assert!(ids(&repeats).is_empty());
+        assert_eq!(ids(&repeats), InlineIds::TooMany);
         assert!(!crate::html::citation(&blocks).contains("A@demo"));
     }
 }

@@ -857,7 +857,23 @@ impl Client {
                 );
             }
             let pictures = &self.connection.pictures;
-            if read_only && !crate::graph::images::ids(blocks).is_empty() {
+            use crate::graph::images::{InlineIds, MAX_INLINE};
+            let inline = if read_only {
+                crate::graph::images::ids(blocks)
+            } else {
+                InlineIds::Absent
+            };
+            if inline == InlineIds::TooMany {
+                let reason = l.pick(
+                    "Vložené obrázky se nezobrazí. Zpráva překračuje povolený počet vložených obrázků",
+                    "Inline images cannot be displayed. This message exceeds the inline image limit",
+                );
+                pieces.push(
+                    text(format!("{reason} ({MAX_INLINE})."))
+                        .automation_id("InlineLimit")
+                        .into(),
+                );
+            } else if matches!(inline, InlineIds::Ready(_)) {
                 // Retain the same slot through both the worker and native
                 // ImageOpened callbacks. Removing it for one frame remounts
                 // every following sibling, including the selected text.
