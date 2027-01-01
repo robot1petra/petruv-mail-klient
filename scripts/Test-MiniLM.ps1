@@ -25,7 +25,7 @@ function Find-PreviewControl([string]$Id,[string]$Name='') {
 }
 $info=[Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Exe).Path)
 $info.UseShellExecute=$false
-$info.Arguments="--minilm --lang $Lang"
+$info.Arguments="--self-test --lang $Lang"
 $source='Saved results'
 if ($Lang -eq 'cs') {$source='Uložené výsledky'}
 if ($Scores) {
@@ -36,11 +36,30 @@ if ($Scores) {
     $source='New local run'
     if ($Lang -eq 'cs') {$source='Nový místní výpočet'}
 }
+$mail=$null
 $app=[Diagnostics.Process]::Start($info)
 try {
     if ($Scores) {
         $app.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
         $app.StandardInput.Close()
+    } else {
+        (Find-PreviewControl PilotSignIn).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        (Find-PreviewControl MiniPreview).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $end=[DateTime]::UtcNow.AddSeconds(25)
+        do {
+            $children=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)" -Property ProcessId,ExecutablePath |
+                Where-Object { $_.ExecutablePath -eq $info.FileName }
+            foreach ($child in $children) {
+                $window=Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+                if ($window -and $window.Path -eq $info.FileName -and $window.MainWindowTitle -eq 'Petr Mail · MiniLM') {
+                    $mail=$app
+                    $app=$window
+                    break
+                }
+            }
+            if (!$mail) {Start-Sleep -Milliseconds 250}
+        } while (!$mail -and [DateTime]::UtcNow -lt $end)
+        if (!$mail) {throw 'No preview launched from the synthetic mailbox'}
     }
     if (!(Find-PreviewControl MiniSource).Current.Name.StartsWith($source)) {throw 'Wrong score source'}
     $cases=Get-Content -Raw -Encoding utf8 (Join-Path $PSScriptRoot '../experiments/examples.json') | ConvertFrom-Json
@@ -55,9 +74,12 @@ try {
     }
     Write-Output "PASS MiniLM $Lang - source, all examples, forward and reverse wrap"
 } finally {
-    if (!$app.HasExited) {
-        [void]$app.CloseMainWindow()
-        if (!$app.WaitForExit(5000)) {$app.Kill()}
+    foreach ($owned in $app,$mail) {
+        if (!$owned) {continue}
+        if (!$owned.HasExited) {
+            [void]$owned.CloseMainWindow()
+            if (!$owned.WaitForExit(5000)) {$owned.Kill()}
+        }
+        $owned.Dispose()
     }
-    $app.Dispose()
 }

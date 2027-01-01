@@ -1,6 +1,6 @@
 # MiniLM v Petr Mailu
 
-V nabídce Zobrazení vyberte **MiniLM · experiment**. Prohlížeč funguje i bez účtu přes `petr-mail.exe --minilm --lang cs`. V běžném balíčku jsou jen pevné ukázky a jejich skóre. Model a interpret se nespouštějí při čtení pošty.
+Ve schránce klikněte dole vedle upozornění na **MiniLM**. Prohlížeč funguje i bez účtu přes `petr-mail.exe --minilm --lang cs`. V běžném balíčku jsou jen pevné ukázky a jejich skóre. Model a interpret se nespouštějí při čtení pošty.
 
 ## Co skóre znamená
 
