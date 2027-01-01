@@ -1,7 +1,7 @@
 //! Windows boundary for the experimental local verdict database.
 use std::{
     ffi::c_void,
-    fs, io,
+    fs,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
         fs::MetadataExt,
@@ -11,10 +11,13 @@ use std::{
     ptr::null_mut,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, LocalFree},
+    Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, GetLastError, INVALID_HANDLE_VALUE,
+        LocalFree,
+    },
     Security::{Authorization::*, *},
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_ALL_ACCESS,
+        BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ALL_ACCESS,
         FILE_ATTRIBUTE_REPARSE_POINT, GetDriveTypeW, GetFileInformationByHandle,
     },
     System::Com::CoTaskMemFree,
@@ -61,7 +64,7 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
-fn directory(path: &[u16], sid: PSID) -> Option<()> {
+fn create_private(path: &[u16], sid: PSID, dir: bool) -> Option<()> {
     let mut text = null_mut();
     // SAFETY: sid is backed by the live TOKEN_USER buffer in prepare.
     if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
@@ -76,7 +79,10 @@ fn directory(path: &[u16], sid: PSID) -> Option<()> {
         }
         String::from_utf16(std::slice::from_raw_parts(text, len)).ok()?
     };
-    let sddl: Vec<_> = format!("O:{account}D:P(A;OICI;FA;;;{account})\0")
+    // Elevated tokens can default to the Administrators group as file owner.
+    // Assign the user explicitly on creation. Never repair an existing ACL.
+    let flags = if dir { "OICI" } else { "" };
+    let sddl: Vec<_> = format!("O:{account}D:P(A;{flags};FA;;;{account})\0")
         .encode_utf16()
         .collect();
     let mut sd = null_mut();
@@ -98,6 +104,17 @@ fn directory(path: &[u16], sid: PSID) -> Option<()> {
         lpSecurityDescriptor: sd,
         bInheritHandle: 0,
     };
+    if !dir {
+        // SAFETY: terminated path, live descriptor, no template handle.
+        let handle = unsafe { CreateFileW(path.as_ptr(), 0, 0, &attrs, CREATE_NEW, 0, null_mut()) };
+        if handle == INVALID_HANDLE_VALUE {
+            // SAFETY: read the calling thread's last error immediately.
+            return (unsafe { GetLastError() } == ERROR_FILE_EXISTS).then_some(());
+        }
+        // SAFETY: the unique successful creation handle is owned here.
+        unsafe { CloseHandle(handle) };
+        return Some(());
+    }
     // SAFETY: path is terminated and the descriptor lives through creation.
     if unsafe { CreateDirectoryW(path.as_ptr(), &attrs) } == 0
         && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
@@ -221,7 +238,7 @@ pub(crate) fn prepare(parent: &Path) -> Option<PathBuf> {
     // SAFETY: successful TokenUser returns the SID inside buf, live until return.
     let sid = unsafe { (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     let root = parent.join("PetrMail-Verdicts-v1");
-    directory(&wide(&root), sid)?;
+    create_private(&wide(&root), sid, true)?;
     verify(&root, sid, true)?;
     for item in fs::read_dir(&root).ok()? {
         let path = item.ok()?.path();
@@ -234,15 +251,7 @@ pub(crate) fn prepare(parent: &Path) -> Option<PathBuf> {
         verify(&path, sid, false)?;
     }
     let file = root.join("verdict.db");
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&file)
-    {
-        Ok(_) => (),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
-        Err(_) => return None,
-    }
+    create_private(&wide(&file), sid, false)?;
     verify(&file, sid, false)?;
     Some(file)
 }
