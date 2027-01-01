@@ -6,7 +6,7 @@
 
 V editoru zvolte **Automaticky ukládat do Outlooku** pouze u zprávy, kterou chcete uložit do schránky. Microsoft může vyžádat souhlas s oprávněním Mail.ReadWrite. To umožňuje také měnit a mazat poštu. Tato funkce pouze zakládá a upravuje vlastní textový koncept. Odeslání není součástí tohoto oprávnění. Přístup pro zápis se uchovává v paměti odděleně od přihlášení pro čtení. Pro každý nový koncept zapněte ukládání samostatně.
 
-Po zapnutí se uloží aktuální obsah a po třech sekundách od poslední úpravy další změny. Při konfliktu lze místní text uložit jako nový koncept. Pokud nelze ověřit výsledek zápisu, zkontrolujte složku Koncepty v Outlooku. Zavření místního konceptu nesmaže serverovou kopii. Pokračování v serverovém konceptu po restartu zatím vyžaduje Outlook. V režimu --self-test se ukládání pouze simuluje bez připojení k síti.
+Po zapnutí se uloží aktuální obsah a po třech sekundách od poslední úpravy další změny. Při konfliktu lze místní text uložit jako nový koncept. Pokud nelze ověřit výsledek zápisu, zkontrolujte složku Koncepty v Outlooku. Zavření místního konceptu nesmaže serverovou kopii. Po restartu otevřete zprávu ve složce Koncepty a zvolte **Upravit**. Klient načte text, předmět i adresáty včetně skryté kopie. Zápis zůstane vypnutý až do výslovného zapnutí. Při neověřeném formátu, HTML, přílohách, žádosti o potvrzení, jiné odesílací adrese nebo nepodporovaných adresátech upravte originál v Outlooku. V režimu --self-test se ukládání pouze simuluje bez připojení k síti.
 
 ## Samostatný test doručení
 

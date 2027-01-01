@@ -526,6 +526,31 @@ impl Client {
         let read_only = self.session.active().read_only;
         let bar = if read_only {
             let mut actions = Vec::new();
+            if item.folder == Folder::Drafts
+                && self.connection.writing.is_none()
+                && self
+                    .connection
+                    .account
+                    .as_ref()
+                    .is_some_and(|a| a.folder == Folder::Drafts && a.search.is_none())
+            {
+                actions.push(
+                    Button::new()
+                        .content(l.pick("Upravit", "Edit"))
+                        .automation_id("ResumeServerDraft")
+                        .is_enabled(
+                            self.connection.resume_task.is_none()
+                                && self.connection.task.is_none()
+                                && self.connection.body_task.is_none(),
+                        )
+                        .on_click(cx.message(Command::ResumeDraft(
+                            self.session.epoch,
+                            self.connection.body_request,
+                            i,
+                        )))
+                        .into(),
+                );
+            }
             if item.folder != Folder::Drafts && self.connection.writing.is_none() {
                 for (symbol, label, id, action) in [
                     (Symbol::MailReply, reply, "LocalReply", Action::Reply(i)),
@@ -716,6 +741,9 @@ impl Client {
                     reply_addresses(item, l)
                 ),
             ));
+        }
+        if item.folder == Folder::Drafts && self.connection.resume_failed {
+            pieces.push(text(l.pick("Koncept nelze bezpečně upravit. Ověřte v Outlooku formát, adresáty a přílohy. Originál se nezměnil.","Cannot safely edit this draft. Check its format, recipients and attachments in Outlook. The original is unchanged.")).automation_id("ResumeDraftError").into());
         }
         if m.read_receipt_requested == Some(true)
             && !matches!(item.folder, Folder::Sent | Folder::Drafts)

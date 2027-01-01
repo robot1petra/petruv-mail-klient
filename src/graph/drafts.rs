@@ -1,4 +1,4 @@
-//! Write only a draft created by this editor. No send, attachment, or deletion API.
+//! Create or resume a version-checked text draft. No send or deletion API.
 use super::{GraphError, IMMUTABLE, client, endpoint, get, read_json, validate_id, verify_renewed};
 use crate::mailbox::{Item, draft_recipients};
 use reqwest::{StatusCode, header};
@@ -87,6 +87,131 @@ pub(crate) fn content(item: &Item) -> Result<Value, Failure> {
         "body":{"contentType":"Text","content":body},
         "toRecipients":recipients(to),"ccRecipients":recipients(cc),"bccRecipients":recipients(bcc)
     }))
+}
+
+// A text preference alone would silently flatten HTML. Require the store's
+// native format too (MS-OXCMSG PidTagNativeBody) and inspect inline attachments.
+const NATIVE: &str = "Integer 0x1016";
+
+pub struct Resume {
+    version: Version,
+    subject: String,
+    body: String,
+    recipients: [String; 3],
+}
+
+impl Resume {
+    pub(crate) fn apply(&self, item: &mut Item) -> Option<Version> {
+        item.mail.subject.clone_from(&self.subject);
+        item.body.clone_from(&self.body);
+        [item.to, item.cc, item.bcc] = self.recipients.clone();
+        content(item).ok()?;
+        Some(self.version.clone())
+    }
+}
+
+fn decode(data: &Value, id: &str, owner: &str) -> Option<Resume> {
+    let version:Version=serde_json::from_value(json!({
+        "id":data["id"],"isDraft":data["isDraft"],"changeKey":data["changeKey"],"@odata.etag":data["@odata.etag"]
+    })).ok()?;
+    version.condition(&version).ok()?;
+    let native = data["singleValueExtendedProperties"].as_array()?;
+    if version.id != id
+        || native.len() != 1
+        || !native[0]["id"].as_str()?.eq_ignore_ascii_case(NATIVE)
+        || native[0]["value"] != "1"
+        || !data["body"]["contentType"]
+            .as_str()?
+            .eq_ignore_ascii_case("text")
+        || data["hasAttachments"] != false
+        || data["isReadReceiptRequested"] != false
+        || data["isDeliveryReceiptRequested"] != false
+        || !data["replyTo"].as_array()?.is_empty()
+    {
+        return None;
+    }
+    for key in ["from", "sender"] {
+        if !data[key].is_null()
+            && !data[key]["emailAddress"]["address"]
+                .as_str()?
+                .eq_ignore_ascii_case(owner)
+        {
+            return None;
+        }
+    }
+    let subject = data["subject"].as_str()?;
+    let body = data["body"]["content"].as_str()?;
+    if crate::inspection::mark(subject) != subject
+        || crate::inspection::mark(body) != body
+        || body
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
+    {
+        return None;
+    }
+    let group = |name: &str| -> Option<String> {
+        let mut result = Vec::new();
+        for r in data[name].as_array()? {
+            let address = r["emailAddress"]["address"].as_str()?;
+            if address.is_empty()
+                || address.trim() != address
+                || address.contains([',', ';'])
+                || crate::inspection::mark_identifier(address) != address
+            {
+                return None;
+            }
+            result.push(address);
+        }
+        Some(result.join("; "))
+    };
+    Some(Resume {
+        version,
+        subject: subject.into(),
+        body: body.replace("\r\n", "\n").replace('\r', "\n"),
+        recipients: [
+            group("toRecipients")?,
+            group("ccRecipients")?,
+            group("bccRecipients")?,
+        ],
+    })
+}
+
+pub(crate) fn resume(token: &str, id: &str, owner: &str) -> Result<Resume, GraphError> {
+    validate_id(id)?;
+    let http = client()?;
+    let mut url = endpoint(
+        &["mailFolders", "drafts", "messages", id],
+        "id,isDraft,changeKey,subject,body,from,sender,toRecipients,ccRecipients,bccRecipients,replyTo,hasAttachments,isReadReceiptRequested,isDeliveryReceiptRequested",
+    )?;
+    url.query_pairs_mut().append_pair(
+        "$expand",
+        &format!("singleValueExtendedProperties($filter=id eq '{NATIVE}')"),
+    );
+    let data: Value = get(&http, token, url, Some(super::TEXT_BODY), 5 * super::MIB)?;
+    let draft = decode(&data, id, owner).ok_or(GraphError::InvalidData)?;
+    let attachments: Value = get(
+        &http,
+        token,
+        endpoint(&["messages", id, "attachments"], "id")?,
+        Some(IMMUTABLE),
+        65536,
+    )?;
+    if attachments["value"] != json!([]) || attachments.get("@odata.nextLink").is_some() {
+        return Err(GraphError::InvalidData);
+    }
+    Ok(draft)
+}
+
+fn sample_data(id: &str) -> Value {
+    json!({"id":id,"changeKey":"1","isDraft":true,"@odata.etag":"W/\"1\"",
+        "singleValueExtendedProperties":[{"id":NATIVE,"value":"1"}],
+        "subject":"SAMPLE","body":{"contentType":"text","content":"RESUME-TEXT"},
+        "hasAttachments":false,"isReadReceiptRequested":false,"isDeliveryReceiptRequested":false,
+        "toRecipients":[],"ccRecipients":[],"bccRecipients":[{"emailAddress":{"address":"test@example.test"}}],"replyTo":[]})
+}
+
+pub(crate) fn sample(id: &str) -> Option<Resume> {
+    decode(&sample_data(id), id, "fixture@example.test")
 }
 
 pub struct Writer {
@@ -212,6 +337,35 @@ mod tests {
         ] {
             assert!(old.condition(&current).is_err());
         }
+    }
+
+    #[test]
+    fn resume_refuses_flattened_html_other_senders_and_incomplete_metadata() {
+        let owner = "fixture@example.test";
+        let data = sample_data("A");
+        assert!(decode(&data, "A", owner).is_some());
+        assert!(decode(&data, "B", owner).is_none());
+        for (path, value) in [
+            ("/isDraft", json!(false)),
+            ("/hasAttachments", json!(true)),
+            ("/isReadReceiptRequested", json!(true)),
+            ("/body/contentType", json!("html")),
+            ("/body/content", json!("a\u{202e}b")),
+            ("/singleValueExtendedProperties/0/value", json!("3")),
+            ("/singleValueExtendedProperties", Value::Null),
+            (
+                "/bccRecipients/0/emailAddress/address",
+                json!("x@example.test;y@example.test"),
+            ),
+            ("/@odata.etag", Value::Null),
+        ] {
+            let mut changed = data.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(decode(&changed, "A", owner).is_none(), "{path}");
+        }
+        let mut changed = data;
+        changed["from"] = json!({"emailAddress":{"address":"other@example.test"}});
+        assert!(decode(&changed, "A", owner).is_none());
     }
 
     #[test]

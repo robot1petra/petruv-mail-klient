@@ -162,6 +162,25 @@ impl Account {
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn resume_draft(&self, index: usize) -> Result<graph::drafts::Resume, GraphError> {
+        if self.folder != Folder::Drafts || self.search.is_some() || self.other.is_some() {
+            return Err(GraphError::InvalidData);
+        }
+        let id = &self
+            .data
+            .messages
+            .get(index)
+            .ok_or(GraphError::InvalidData)?
+            .id;
+        match &self.source {
+            Source::Graph(session) => session.get(&self.data, |token| {
+                graph::drafts::resume(token, id, &self.data.address)
+            }),
+            Source::Local => graph::drafts::sample(id).ok_or(GraphError::InvalidData),
+        }
+    }
+
     pub fn is_live(&self) -> bool {
         matches!(self.source, Source::Graph(_))
     }
@@ -384,7 +403,15 @@ impl Account {
         match &self.source {
             Source::Local => {
                 let mut a = Self::fixture();
-                if folder != Folder::Inbox {
+                if folder == Folder::Drafts {
+                    let messages = &mut Arc::make_mut(&mut a.data).messages;
+                    messages.truncate(1);
+                    if let Some(first) = messages.first_mut() {
+                        first.id = "fixture".into();
+                        first.subject = "SAMPLE".into();
+                        first.attachment = false;
+                    }
+                } else if folder != Folder::Inbox {
                     Arc::make_mut(&mut a.data).messages.clear();
                 }
                 a.folder = folder;

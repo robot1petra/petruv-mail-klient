@@ -46,6 +46,8 @@ pub(super) struct Connection {
     pub attachment_task: Option<ComponentTask>,
     pub body_task: Option<ComponentTask>,
     pub body_request: u64,
+    pub resume_task: Option<ComponentTask>,
+    pub resume_failed: bool,
     // A failed folder fetch must not replace the current document with
     // a reader error, or turn a failed body request into an empty message.
     pub body_error: Option<Failure>,
@@ -655,6 +657,8 @@ impl Client {
             let epoch = self.session.epoch;
             self.connection.pictures = Pictures::default();
             self.connection.body_request += 1;
+            self.connection.resume_task = None;
+            self.connection.resume_failed = false;
             let request = self.connection.body_request;
             let lang = self.lang;
             let offline = cx.input().offline_test;
