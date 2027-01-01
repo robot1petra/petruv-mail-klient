@@ -1,0 +1,75 @@
+pressure
+Objednávka;Uzávěrka;Rozpočet;Převod;Výběrové řízení|Vynucené rozhodnutí bez kontroly|Připomenutí dohodnutého termínu
+Rezervace;Smlouva;Pojištění;Změna služby;Splátka|Nátlak na okamžitý souhlas|Lhůta stanovená ve smlouvě
+Payroll;Transfer;Order;Refund;Annual review|Pressure to skip verification|Reminder of an agreed deadline
+Platba;Zmluva;Objednávka;Rozpočet;Rezervácia|Vynútený súhlas bez kontroly|Oznámenie o termíne
+fear
+Přístup;Schránka;Karta;Členství;Profil|Výhrůžka okamžitým zrušením|Plánovaný konec platnosti
+Faktura;Pojistka;Zásilka;Předplatné;Pronájem|Zastrašování smyšlenou pokutou|Vysvětlení podmínek ukončení
+Card;Membership;Subscription;Access;Service|Threat of arbitrary suspension|Scheduled renewal reminder
+Poistenie;Členstvo;Služba;Účet;Karta|Hrozba neodôvodneného trestu|Blížiaci sa koniec platnosti
+authority
+Vedení;Účtárna;Ředitelství;Představenstvo;Personální oddělení|Zneužití cizí funkce k vynucení výjimky|Zápis z pravidelné porady
+Úřad;Kontrolor;Správce;Právník;Auditor|Vydávání se za oprávněnou osobu|Ověřený zástupce popisuje postup
+Manager;Accountant;Director;Administrator;Auditor|Impersonation of a trusted official|Confirmed role in routine review
+Vedúci;Kontrolór;Účtovník;Riaditeľ;Právnik|Predstieraná právomoc|Zápis z rokovania
+secrecy
+Nákup;Výplata;Inventura;Výběr dodavatele;Vyúčtování|Požadavek na zamlčení před kontrolou|Důvěrný postup s evidencí
+Rozpočet;Porada;Projekt;Odškodnění;Personální změna|Vyloučení povinného dohledu|Omezený přístup podle pravidel
+Review;Purchase;Contract;Compensation;Audit|Deliberate concealment from reviewers|Confidential handling with oversight
+Nákup;Projekt;Rozpočet;Dohoda;Vyúčtovanie|Nátlak na utajenie pred kontrolou|Dôverné spracovanie so záznamom
+login
+Schránka;Portál;Fórum;Archiv;Intranet|Neoprávněné vyžadování hesla|Potvrzení úspěšného přihlášení
+Evidence;Objednávky;Úložiště;Rozvrh;Katalog|Napodobenina přihlašovacího formuláře|Historie přístupů uživatele
+Mailbox;Portal;Account;Workspace;Archive|Deceptive credential collection|Sign-in history notice
+Schránka;Portál;Archív;Účet;Katalóg|Neoprávnený zber hesiel|Záznam prihlásenia
+mfa
+Ověření;Přihlášení;Obnova přístupu;Nové zařízení;Registrace|Pokus získat soukromý ověřovací kód|Potvrzení nastavení druhého faktoru
+Mobil;Bezpečnostní klíč;Tablet;Aplikace;Účet|Nátlak na schválení cizího přístupu|Přehled použitých metod ověření
+Device;Authenticator;Identity check;Recovery;Sign-in|Attempt to obtain a private verification code|Two-factor enrollment confirmation
+Mobil;Prihlásenie;Obnova;Registrácia;Overenie|Vylákanie jednorazového kódu|Potvrdenie dvojstupňového overenia
+payment
+Převod;Vrácení peněz;Nákup;Vyúčtování;Záloha|Neoprávněný požadavek na peníze|Potvrzení přijaté platby
+Školné;Členství;Nájem;Doprava;Oprava|Smyšlený dodatečný poplatek|Rozpis dohodnutých splátek
+Order;Transfer;Rent;Deposit;Membership|Unjustified demand for payment|Receipt for a settled amount
+Prevod;Nájom;Záloha;Školné;Nákup|Vymyslený doplatok|Potvrdenie o úhrade
+account_change
+Dodavatel;Nájem;Odměna;Mzda;Vratka|Podvržená změna bankovního spojení|Ověření stávajících platebních údajů
+Přeplatek;Záloha;Pronájem;Fakturace;Smlouva|Přesměrování peněz bez souhlasu příjemce|Změna účtu potvrzená dvěma osobami
+Supplier;Payroll;Refund;Contract;Deposit|Unauthorized replacement of bank details|Bank details independently confirmed
+Dodávka;Nájom;Mzda;Záloha;Vratka|Neoprávnená zmena čísla účtu|Overené bankové spojenie
+invoice
+Doprava;Služba;Údržba;Materiál;Předplatné|Fiktivní faktura za neobjednanou položku|Kopie faktury k evidované objednávce
+Oprava;Pronájem;Zařízení;Školení;Licence|Podvržený daňový doklad|Párování faktury a dodacího listu
+Repairs;Equipment;Freight;Software;Training|Fabricated invoice for nonexistent work|Invoice matched to purchase order
+Doprava;Školenie;Služba;Nájom;Oprava|Falošný účtovný doklad|Faktúra za dodaný tovar
+voucher
+Odměna;Soutěž;Dárek;Nákup;Sbírka|Vylákání kódů dárkových karet|Potvrzení čerpání poukazu
+Benefity;Výročí;Prémie;Sleva;Poukázky|Zneužití kreditu cizího poukazu|Přehled platnosti kuponů
+Gift;Prize;Benefit;Donation;Bonus|Theft of voucher redemption codes|Voucher balance statement
+Darček;Odmena;Súťaž;Zľava;Nákup|Vylákanie kódu poukážky|Prehľad platnosti kupónov
+delivery
+Balík;Dopravce;Doručení;Vyzvednutí;Kurýr|Falešné oznámení o zadržení zásilky|Potvrzení doručení objednávky
+Zboží;Přeprava;Dobírka;Expedice;Výdejní místo|Neoprávněné dopravné za neexistující balík|Oznámení o změně času dodání
+Parcel;Shipment;Courier;Pickup;Delivery|Fabricated delivery charge|Confirmed delivery window
+Balík;Preprava;Kuriér;Výdajné miesto;Dobierka|Falošný oznam o zásielke|Potvrdenie doručenia
+document
+Příloha;Smlouva;Formulář;Dotazník;Žádost|Neoprávněný sběr kopií průkazů|Potvrzení převzetí dokumentu
+Složka;Sdílení;Výkaz;Zápis;Přehled|Podvržená výzva ke zpřístupnění souboru|Přehled oprávnění k dokumentu
+Record;Form;Attachment;Contract;Application|Unlawful collection of identity papers|Document filing receipt
+Príloha;Zmluva;Dotazník;Žiadosť;Formulár|Neoprávnený zber osobných dokladov|Potvrdenie prevzatia dokumentu
+prize
+Losování;Soutěž;Ceny;Festival;Turnaj|Smyšlená výhra spojená s poplatkem|Zveřejněné výsledky soutěže
+Ocenění;Bonus;Odměna;Tombola;Věrnostní program|Nečekaný příslib ceny za osobní údaje|Pravidla pro předávání cen
+Drawing;Competition;Award;Raffle;Bonus|Fictitious prize conditional on a fee|Published list of winners
+Súťaž;Žrebovanie;Turnaj;Odmena;Tombola|Vymyslená výhra za poplatok|Vyhlásenie výsledkov
+support
+Počítač;Tiskárna;Připojení;Aplikace;Úložiště|Nevyžádaný pokus o vzdálené ovládání|Potvrzení uzavření servisního požadavku
+Servis;Oprava;Diagnostika;Aktualizace;Porucha|Falešný technik bez objednané návštěvy|Plánovaný zásah podle servisního záznamu
+Computer;Connection;Printer;Application;Storage|Unsolicited remote assistance by an impostor|Resolved support ticket
+Servis;Údržba;Porucha;Oprava;Diagnostika|Neohlásený pokus o vzdialené ovládanie|Potvrdenie ukončenia opravy
+qr
+Jízdenka;Parkování;Vstupenka;Platba;Registrace|Podvržený QR kód s cizím cílem|QR kód na vydané stvrzence
+Pozvánka;Rezervace;Účtenka;Průkaz;Výstava|Záměna původního QR kódu za falešný|Vysvětlení významu QR kódu
+Ticket;Receipt;Registration;Booking;Parking|Fraudulent substitution of a QR code|QR code on an issued ticket
+Vstupenka;Parkovanie;Lístok;Rezervácia;Platba|Podvodná zámena QR kódu|QR kód na potvrdení

@@ -111,7 +111,7 @@ def run(exe,args,sid,timeout=120,payload=b"",stats=None):
         job=P(require(api(K,"CreateJobObjectW",P,P,W)(None,None)))
         stack.callback(close,job)
         # The full-precision comparison needs extra memory during graph initialization.
-        budget=2048 if args==["-I","-B","minilm_worker.py","fp32"] else 1024
+        budget=2048 if args[:4]==["-I","-B","minilm_worker.py","fp32"] else 1024
         limits=Limits(flags=0x2000|0x100|8,active=1,memory=budget*1024*1024)
         require(api(K,"SetInformationJobObject",w.BOOL,P,D,P,D)(
             job,9,c.byref(limits),c.sizeof(limits)))

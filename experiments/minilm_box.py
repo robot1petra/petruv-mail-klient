@@ -31,7 +31,8 @@ def stage(root,archives,models,identity,variant):
             raise ValueError("Invalid archive")
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             archive.extractall(root)
-    for name in ("minilm_worker.py","minilm_cpu.py","segments.py","models.json","assets.py"):
+    for name in ("minilm_worker.py","minilm_cpu.py","segments.py","models.json","assets.py",
+                 "bank.py","references-v1.txt"):
         shutil.copyfile(ROOT/name,root/name)
     runtime=sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
     total=0

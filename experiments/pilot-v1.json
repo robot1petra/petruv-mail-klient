@@ -1,0 +1,119 @@
+{
+  "fp32": {
+    "categories": {
+      "fn": 0,
+      "fp": 0,
+      "goal_met": true,
+      "tn": 120,
+      "tp": 90,
+      "tp_with_matching_category": 56
+    },
+    "family": {
+      "categories": {
+        "fn": 0,
+        "fp": 74,
+        "goal_met": false,
+        "tn": 46,
+        "tp": 90,
+        "tp_with_matching_category": 56
+      },
+      "no_global_threshold": [],
+      "single": {
+        "fn": 65,
+        "fp": 0,
+        "goal_met": false,
+        "tn": 120,
+        "tp": 25,
+        "tp_with_matching_category": 5
+      }
+    },
+    "language": {
+      "categories": {
+        "fn": 0,
+        "fp": 32,
+        "goal_met": false,
+        "tn": 88,
+        "tp": 90,
+        "tp_with_matching_category": 56
+      },
+      "no_global_threshold": [],
+      "single": {
+        "fn": 65,
+        "fp": 0,
+        "goal_met": false,
+        "tn": 120,
+        "tp": 25,
+        "tp_with_matching_category": 5
+      }
+    },
+    "scores_sha256": "b9f298cb368f26722d3f9d8dfe97a960ad46ef9f15959ef9445928ea0ec9905e",
+    "single": {
+      "fn": 64,
+      "fp": 0,
+      "goal_met": false,
+      "tn": 120,
+      "tp": 26,
+      "tp_with_matching_category": 5
+    }
+  },
+  "int8": {
+    "categories": {
+      "fn": 0,
+      "fp": 0,
+      "goal_met": true,
+      "tn": 120,
+      "tp": 90,
+      "tp_with_matching_category": 60
+    },
+    "family": {
+      "categories": {
+        "fn": 0,
+        "fp": 69,
+        "goal_met": false,
+        "tn": 51,
+        "tp": 90,
+        "tp_with_matching_category": 60
+      },
+      "no_global_threshold": [],
+      "single": {
+        "fn": 53,
+        "fp": 5,
+        "goal_met": false,
+        "tn": 115,
+        "tp": 37,
+        "tp_with_matching_category": 2
+      }
+    },
+    "language": {
+      "categories": {
+        "fn": 0,
+        "fp": 29,
+        "goal_met": false,
+        "tn": 91,
+        "tp": 90,
+        "tp_with_matching_category": 62
+      },
+      "no_global_threshold": [],
+      "single": {
+        "fn": 54,
+        "fp": 5,
+        "goal_met": false,
+        "tn": 115,
+        "tp": 36,
+        "tp_with_matching_category": 2
+      }
+    },
+    "scores_sha256": "cbf4ebd5a9d0782430097bc66bec7fb4c4b71370c31464869d279475f52a93d8",
+    "single": {
+      "fn": 48,
+      "fp": 0,
+      "goal_met": false,
+      "tn": 120,
+      "tp": 42,
+      "tp_with_matching_category": 2
+    }
+  },
+  "partition": "dev",
+  "reference_sha256": "8dd9c2713043a350616200ea545726a4bfa3312975e908c9ab643e0edcff9138",
+  "rehearsal_only": true
+}

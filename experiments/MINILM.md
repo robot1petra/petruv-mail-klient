@@ -46,3 +46,36 @@ Each INT8 run processed 1,000 synthetic cases in 3,289 chunks. Timing in ms, mem
 | 5 | 23678 | 12.87 | 29.97 | 200.99 | 452554752 | 540184576 |
 
 Staged runtime and helpers occupied 112,553,140 bytes. INT8 model and tokenizer added 127,535,388 bytes. FP32 added 479,383,128 bytes and peaked at 913,797,120 bytes working set on the four control cases alone. This rules out that FP32 configuration for the current disk budget. The INT8 working set was below 500 MB here but commit exceeded it. The comparison still needs full application measurements.
+
+## Development pilot with category references
+
+**Decision for this pilot: leave alerts disabled.** Neither method met both targets when whole families were held out. The synthetic training split has 210 rows but just seven families, three languages and repeated subject lines. Its rows are highly correlated. These figures are engineering diagnostics, unsuitable for estimating real-world accuracy or choosing a production threshold.
+
+The separate references-v1.txt contains fifteen groups. Each group has four paired descriptions (two Czech, one English, one Slovak) with five contexts per pair. This yields twenty distinct risky and twenty ordinary texts per category, with substantial wording reuse. They describe situations indirectly. They are separate from the rehearsal corpus and need independent review and more varied wording. The worker precomputes the 600 normalized vectors once per run in memory (921,600 bytes) and sends back only validated category margins. A pair of additional long controls checks that a Czech and an English reference at the end of a message still have positive margins. Neither is used in the fit.
+
+The single threshold maximizes recall with at most 1% false positives on the training rows. Category cutoffs share the same overall false-positive budget. With 120 negatives, at most one negative can trigger any alert. For each permitted exception, choose the largest remaining negative score for each category and require strictly higher scores. Choose the combination with the highest recall, then fewest false positives. Evaluate by refitting after holding out each family, then separately each language. All results below are on development data. No technical signals were combined. No final evaluation set was scored.
+
+| Model | Thresholds | Split | TP | FN | FP | TN |
+|---|---|---|---:|---:|---:|---:|
+| INT8 | Single | Fit | 42 | 48 | 0 | 120 |
+| INT8 | Single | Held-out family | 37 | 53 | 5 | 115 |
+| INT8 | Per category | Fit | 90 | 0 | 0 | 120 |
+| INT8 | Per category | Held-out family | 90 | 0 | 69 | 51 |
+| INT8 | Per category | Held-out language | 90 | 0 | 29 | 91 |
+| FP32 | Single | Fit | 26 | 64 | 0 | 120 |
+| FP32 | Single | Held-out family | 25 | 65 | 0 | 120 |
+| FP32 | Per category | Fit | 90 | 0 | 0 | 120 |
+| FP32 | Per category | Held-out family | 90 | 0 | 74 | 46 |
+| FP32 | Per category | Held-out language | 90 | 0 | 32 | 88 |
+
+In the INT8 held-out family check, per-category cutoffs flagged all 30 marketing examples and 25 of 30 urgent legitimate messages. Among the 90 true alerts, only 60 included a reference category from the label. With the single cutoff, only two of 37 matched the labeled category. Risk scores are insufficient evidence for explanations to users.
+
+Reproduce with fresh directories after generating the rehearsal corpus above. The replay verifies the development inputs and score hashes and runs both threshold strategies on the same scores.
+
+```powershell
+python -B experiments/calibrate.py .build/minilm-offline .build/ph-models .build/ph-rehearsal-v1 .build/dev-int8 --variant int8
+python -B experiments/calibrate.py .build/minilm-offline .build/ph-models .build/ph-rehearsal-v1 .build/dev-fp32 --variant fp32
+python -B experiments/replay_pilot.py .build/ph-rehearsal-v1 .build/dev-int8 .build/dev-fp32 .build/replay.json
+```
+
+Compare the resulting counts with pilot-v1.json. Exact floating-point results can vary across hardware. On this machine two runs per model produced identical hashes for the corresponding category scores.

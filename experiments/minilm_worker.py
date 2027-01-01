@@ -13,6 +13,19 @@ def analyze():
         raise ValueError()
     from minilm_cpu import Encoder, margins
     encoder=Encoder(".",sys.argv[1]=="int8")
+    if sys.argv[2:]==["bank-v1"]:
+        import numpy as np
+        from bank import bank,TAGS
+        started=time.perf_counter()
+        refs={tag:tuple(np.vstack([encoder.encode(phrase) for phrase in group])
+                        for group in groups) for tag,groups in bank().items()}
+        prepare_ms=round((time.perf_counter()-started)*1000,3)
+        rows=[]
+        for text in texts:
+            scores=margins(encoder.encode(text),refs)
+            rows.append([round(scores[tag],6) for tag in TAGS])
+        return dict(rows=rows,prepare_ms=prepare_ms,
+                    vector_bytes=sum(m.nbytes for pair in refs.values() for m in pair))
     refs={"example":(encoder.encode("Výukový příklad popisuje podvod při změně účtu."),
                      encoder.encode("Porada týmu je ve středu ve dvě hodiny."))}
     results=[]
