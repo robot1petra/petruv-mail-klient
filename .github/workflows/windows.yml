@@ -112,6 +112,11 @@ jobs:
         shell: powershell
         timeout-minutes: 6
         run: .\dist\Test-Mail.ps1 -Lang en -ExpectedBuild '${{ matrix.build }}'
+      - name: Check synthetic cache after restart and explicit disconnect
+        if: matrix.package != 'petr-mail-win11-x64'
+        shell: powershell
+        timeout-minutes: 5
+        run: .\dist\Test-Mail.ps1 -Lang cs -ExpectedBuild '${{ matrix.build }}' -CacheOnly
       - name: Capture native HTML fixtures at two widths
         if: matrix.package == 'petr-mail-win11-x64'
         shell: powershell

@@ -647,6 +647,22 @@ mod tests {
         }
     }
 
+    #[cfg(all(windows, feature = "phishing-cache"))]
+    #[test]
+    fn experimental_reader_rejects_graph_even_with_self_test_options() {
+        use crate::phishing::reader::Reader;
+        let mut account = Account::fixture();
+        let demo = Options::parse(&["--self-test".into()], Language::Cs).unwrap();
+        let ordinary = Options::parse(&[], Language::Cs).unwrap();
+        assert!(Reader::bind(&account, demo, false).is_some());
+        assert!(Reader::bind(&account, ordinary, true).is_none());
+        account.source = Source::Graph(Arc::new(synthetic(None)));
+        for remember in [false, true] {
+            assert!(Reader::bind(&account, demo, remember).is_none());
+            assert!(Reader::bind(&account, ordinary, remember).is_none());
+        }
+    }
+
     #[test]
     fn concurrent_unauthorized_reads_share_one_rotation() {
         use std::sync::{

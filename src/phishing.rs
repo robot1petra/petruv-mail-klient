@@ -24,6 +24,8 @@ pub mod persistent;
 mod pilot;
 #[cfg(feature = "phishing-qwen")]
 pub mod qwen;
+#[cfg(all(windows, feature = "phishing-cache"))]
+pub(crate) mod reader;
 #[cfg(any(test, windows))]
 pub mod rules;
 #[cfg(test)]
