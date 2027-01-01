@@ -95,6 +95,9 @@ public sealed class ReadingFrames : IDisposable {
     }
     public int[] Match(bool first){
         Capture();
+        return Compare(first);
+    }
+    public int[] Compare(bool first){
         int[] target=first?a:b;
         int[] result=new int[masks.Length];
         for(int i=0;i<masks.Length;i++){
@@ -179,7 +182,8 @@ try {
             $start=$timer.Elapsed.TotalMilliseconds
             $scores=$frames.Match($index -eq 3)
             $ms=$timer.Elapsed.TotalMilliseconds
-            $trace.Add([ordered]@{startMs=$start;endMs=$ms;matchPercent=$scores})
+            $previous=$frames.Compare($index -ne 3)
+            $trace.Add([ordered]@{startMs=$start;endMs=$ms;matchPercent=$scores;previousPercent=$previous})
             $calls++
             if ($null -eq $first -and ($scores[0] -ge 90 -or $scores[1] -ge 90 -or $scores[2] -ge 90)) {$first=$ms}
             if ($ms -gt 3000) {throw "Frame timeout at $n, scores $scores"}
@@ -201,7 +205,17 @@ try {
     if (!(Find-ReadingControl HtmlReady).Current.Name.StartsWith("HTML $($last+1) ") -or
         ($final[0..3]|Measure-Object -Minimum).Minimum -lt 95) {throw 'Rapid selection ended on the wrong content.'}
     $unstable=@($samples.trace|Where-Object {$_.matchPercent[4] -lt 90 -or $_.matchPercent[5] -lt 90}).Count
+    $unknown=@($samples.trace|Where-Object {
+        ($_.matchPercent[2] -lt 90 -and $_.previousPercent[2] -lt 90) -or
+        ($_.matchPercent[3] -lt 90 -and $_.previousPercent[3] -lt 90)
+    }).Count
+    $mixed=@($samples.trace|Where-Object {
+        ($_.matchPercent[2] -ge 90 -and $_.previousPercent[3] -ge 90) -or
+        ($_.previousPercent[2] -ge 90 -and $_.matchPercent[3] -ge 90)
+    }).Count
     $report=[ordered]@{
+        unrecognizedReaderFrames=$unknown
+        mixedReaderFrames=$mixed
         method='UIA Invoke to PrintWindow, local preloaded HTML 1 and 2, 1280 DIP, cs. Not display presentation timing.'
         environment=$machine
         regions='selection 1, selection 2, title, lower reader, invariant list, invariant list toolbar'
@@ -217,6 +231,8 @@ try {
     $report|ConvertTo-Json -Depth 9|Set-Content -LiteralPath $OutputPath -Encoding utf8
     Write-Host "Measured $Count transitions. Unstable list or toolbar samples: $unstable"
     if ($unstable) {throw 'List or toolbar changed. Inspect the trace.'}
+    Write-Host "Reader unrecognized: $unknown, mixed: $mixed"
+    if ($unknown -or $mixed) {throw 'Reader transition needs inspection.'}
 } finally {
     if ($frames) {$frames.Dispose()}
     if (!$app.HasExited) { [void]$app.CloseMainWindow(); [void]$app.WaitForExit(8000) }
