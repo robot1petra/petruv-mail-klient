@@ -18,7 +18,7 @@ Use only the blind JSONL as input. Keep labels separate. The generator produces 
 
 High and Critical count as alerts. Failures count as non-alerts including in the positive denominator. Report coverage alongside recall, FPR and simulations. A unit test simulates 1,000 timeouts and expects 300 misses. Never use these simulations to approve deployment.
 
-The split validator also compares body text after decoding HTML, removing formatting controls and ignoring punctuation and numbers. This catches simple relabeling across splits. It cannot rule out paraphrases, shared quoted threads or translated campaigns. Review family assignments independently.
+The split validator compares body text after decoding HTML, removing formatting controls and ignoring punctuation and numbers. It rejects exact template matches across splits. For bodies with at least six distinct consecutive word triples each, it also rejects overlap covering at least 80% of the smaller set. This catches copied paragraphs with changed greetings and signatures. Common footers can cause false positives. Short variants, paraphrases and translations can escape detection. Review family assignments independently.
 
 ## Offline reader integration (#102)
 
