@@ -16,8 +16,12 @@ pub const BUILD: &str = match (
 
 #[cfg(any(test, windows))]
 mod input;
+#[cfg(test)]
+mod pilot;
 #[cfg(any(test, windows))]
 pub mod rules;
+#[cfg(test)]
+mod scenarios;
 #[cfg(any(test, windows))]
 pub use input::Body;
 
@@ -33,6 +37,8 @@ pub struct AnalysisInput {
     pub attachments: Option<Vec<Attachment>>,
     pub authentication: Option<Authentication>,
     pub hidden: Option<bool>,
+    /// All hidden findings are informational newsletter previews.
+    pub preview_only: bool,
     pub disabled_form: Option<bool>,
     pub incomplete: bool,
     pub truncated: bool,

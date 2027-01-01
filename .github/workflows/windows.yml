@@ -27,6 +27,18 @@ jobs:
         run: cargo clippy --locked --all-features --all-targets -- -D warnings
       - name: Run local tests with synthetic data
         run: cargo test --locked --all-features
+      - name: Score pinned development fixtures with the native rule engine
+        shell: pwsh
+        run: |
+          $artifacts = cargo test --locked --all-features --lib --no-run --message-format=json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tests = @($artifacts | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+            $_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.target.name -eq 'petr_mail' -and $_.executable
+          })
+          if ($tests.Count -ne 1) { throw 'Expected the library test binary' }
+          python -B experiments/synthetic.py "$env:RUNNER_TEMP/ph-dev"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B experiments/technical_pilot.py ($tests[0].executable) "$env:RUNNER_TEMP/ph-dev" "$env:RUNNER_TEMP/ph-dev-rules.json"
   build:
     strategy:
       fail-fast: false
