@@ -20,6 +20,12 @@ High and Critical count as alerts. Failures count as non-alerts including in the
 
 The split validator also compares body text after decoding HTML, removing formatting controls and ignoring punctuation and numbers. This catches simple relabeling across splits. It cannot rule out paraphrases, shared quoted threads or translated campaigns. Review family assignments independently.
 
+## One-time Rust sessions (#102)
+
+The Rust development pilot now uses OneTimeSession with the technical rules on the worker thread. Every synthetic immutable ID is opened twice. The test requires 420 opens, 210 detector calls and identical shared results for both opens. Run the existing technical_pilot.py command in DEV-PILOT.md. The test covers the reader projection and the rules, without running a language model.
+
+Allocate one instance per account session and detector variant. Disconnect revokes queued jobs and drops pending replies without waiting for the worker. An existing detector call may finish after disconnect. No new job can use the revoked session. Failures and timeouts are terminal for each ID. After 50,000 IDs, new IDs return Busy instead of evicting old results. A fresh transient session starts empty. No live mailbox is connected to this experimental API. Remembered sessions still require client-side SQLite integration.
+
 ## SQLite rehearsal (#102, #111)
 
 Run `python -B experiments/cache_probe.py .build/cache-probe-1` with a fresh output directory. It records individual operations in cache.csv and summaries in cache.json. Each run uses a temporary database with synthetic IDs, a stub verdict and no model. Five clean runs cover 1,000 unique IDs and one covers 10,000. Each restarts and reopens every ID while checking the stub count.
