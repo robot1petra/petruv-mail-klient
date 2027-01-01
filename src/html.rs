@@ -10,6 +10,12 @@ use scraper::{ElementRef as Element, Html, Node};
 use serde::{Deserialize, Serialize};
 
 pub const PLAN_FIXTURE: usize = 7;
+pub(crate) fn disabled_form_label(l: Language) -> &'static str {
+    l.pick(
+        "Formulář je neaktivní, aby nemohl odeslat vaše údaje.",
+        "Form disabled to prevent sending your data.",
+    )
+}
 pub const FIXTURES: [(&str, &str); 12] = [
     (
         "Jarní ateliér",
@@ -800,10 +806,7 @@ impl Builder {
                     .iter()
                     .any(|t| kind.eq_ignore_ascii_case(t));
                 let label = if tag == "form" {
-                    l.pick(
-                        "Formulář je neaktivní, aby nemohl odeslat vaše údaje.",
-                        "Form disabled to prevent sending your data.",
-                    )
+                    disabled_form_label(l)
                 } else if tag == "button" || captioned || kind.eq_ignore_ascii_case("image") {
                     l.pick(
                         "Neaktivní tlačítko, akce ve zprávách jsou blokované",

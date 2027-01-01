@@ -17,6 +17,8 @@ pub const BUILD: &str = match (
 #[cfg(any(test, windows))]
 mod input;
 #[cfg(any(test, windows))]
+pub mod rules;
+#[cfg(any(test, windows))]
 pub use input::Body;
 
 #[derive(Default)]
@@ -31,6 +33,7 @@ pub struct AnalysisInput {
     pub attachments: Option<Vec<Attachment>>,
     pub authentication: Option<Authentication>,
     pub hidden: Option<bool>,
+    pub disabled_form: Option<bool>,
     pub incomplete: bool,
     pub truncated: bool,
 }
@@ -83,7 +86,11 @@ pub enum Reason {
     Lookalike,
     HiddenContent,
     Attachment,
-    AuthFailure,
+    SpfFailure,
+    DkimFailure,
+    DmarcFailure,
+    Impersonation,
+    DisabledForm,
     Semantic,
     RequestedAction,
 }

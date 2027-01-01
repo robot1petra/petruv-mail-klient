@@ -33,7 +33,7 @@ fn domain(address: &str) -> Option<&str> {
     .then_some(host)
 }
 
-fn normalized(name: &str) -> Option<String> {
+pub(crate) fn normalized(name: &str) -> Option<String> {
     let mut parts = name.split_whitespace();
     parts.next()?;
     parts.next()?;
@@ -53,7 +53,7 @@ fn one_edit(a: &str, b: &str) -> bool {
     a[i + usize::from(a.len() == b.len())..] == b[i + 1..]
 }
 
-fn caution(
+pub(crate) fn caution(
     name: &str,
     address: &str,
     organization: &str,
