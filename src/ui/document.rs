@@ -529,7 +529,7 @@ pub(super) fn render(
                             .line_height(if outlined {
                                 24.
                             } else if fine_print && caption {
-                                14.
+                                13.5
                             } else if fine_print {
                                 17.
                             } else {
@@ -914,7 +914,16 @@ pub(super) fn render(
                 .border_brush(ThemeBrush::CardStroke)
                 .border_thickness(1.)
                 .corner_radius(4.)
-                .padding(Thickness::xy(6., 2.))
+                // The native text line already supplies vertical leading. Keep
+                // the full warning between the legal note and the footer links.
+                .padding(Thickness::xy(
+                    6.,
+                    if newsletter && available >= 580. {
+                        0.
+                    } else {
+                        2.
+                    },
+                ))
                 .content(text(label).automation_id("HtmlNotice").font_size(13.))
                 .into(),
             Block::Placeholder { label, .. } => Border::new()
