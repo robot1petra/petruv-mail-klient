@@ -163,6 +163,7 @@ impl Client {
         };
         self.calendar = false;
         self.selected_event = None;
+        self.clear_spiral_mark();
     }
 
     pub(super) fn handle_request(&mut self, req: Request, cx: &ComponentContext<Self>) {
@@ -237,6 +238,8 @@ impl Client {
                         link.refreshed = refreshed;
                         link.error = None;
                         self.selected_event = None;
+                        self.spiral_mark = None;
+                        self.spiral_preview = None;
                         link.event_task = None;
                         link.event_notes = None;
                         if !refreshed {
