@@ -1,5 +1,34 @@
 # CPU probe B (#103, #108)
 
+## Native batch worker
+
+Use Windows x64, Python 3.11+, a trusted LLVM-MinGW x64 clang installation and the exact model and runtime listed below. The adapter links against the verified Windows DLLs using the C ABI for llama.cpp b13880. It checks the SHA-256 of each header at commit 2836c22f36f803f83b7bf6804f52f3d8ace96562. Only provisioning needs network access. From the repository root run
+
+```powershell
+.\experiments\Get-QwenHeaders.ps1
+$cc = (Get-Command clang.exe -CommandType Application).Source
+python -B experiments/synthetic.py .build/ph-rehearsal-v1
+python -B experiments/qwen_batch.py .build/ph-models .build/qwen-sdk $cc
+python -B experiments/qwen_batch.py .build/ph-models .build/qwen-sdk $cc --idle
+python -B experiments/qwen_batch.py .build/ph-models .build/qwen-sdk $cc --dev .build/ph-rehearsal-v1 --output .build/qwen-pilot-v1
+```
+
+Choose fresh destinations. The default control sequence repeats the first item after the other inputs. Compare risk, categories and action to detect context carry-over. The idle probe keeps the input pipe open after one result and checks process termination after five minutes. Normal batch runs send an explicit end frame and release the process immediately.
+
+The native worker accepts length-prefixed UTF-8 JSON on stdin. The command line contains no message data. The parent verifies the AppContainer and job before it starts transferring frames. The child checks confinement again before loading. A fixed tokenized system prefix is the only context shared between messages. Each request uses a fresh grammar and greedy sampler. Special-token parsing is disabled for message data. After inference remove all user and response positions from the attention cache and verify the last position. This is logical separation within a process. It does not guarantee erasure of all prior bytes from process memory.
+
+The parent validates each output independently. It refuses to overwrite a run, records failures as Unknown and does not retry failed batches. Inputs are restricted to controls and the checksum-pinned dev split, without labels. Do not use the probe for private data. It does not connect to the mailbox.
+
+The pilot runs five batches of 42 messages, CPU only, two threads, 4096 tokens including a maximum of 256 output tokens. Input and generation timings exclude process startup, model load, fixed prompt preparation and IPC. The telemetry uses Windows tick counters with coarse resolution. Model loading is measured separately from preparing the shared prefix.
+
+## Observed isolation checks
+
+The idle probe on this Windows machine measured 300.219 seconds from receiving the first answer to worker exit with stdin still open. Immediately after the answer, working set was 1,217,806,336 bytes and private bytes were 1,747,591,168. After exit the process handle reported 36,864 and 81,920 bytes respectively. Exit was voluntary with code zero. This single probe measures one isolated process. It does not imply a guarantee for combined client memory or operating system file caches.
+
+The six control requests completed in one worker. The initial appointment and its repetition returned the same Low, empty categories and no action. The long control reported truncation. The fraud control returned High with pressure and secrecy, missing the payment action. See the [development comparison](https://github.com/robot1petra/petruv-mail-klient/blob/ad0b230809aa712444f806da4ee940a2905f81c8/experiments/DEV-PILOT.md) for the earlier five-batch run and its limitations.
+
+## Earlier command-line smoke controls
+
 Use Windows x64, Python 3.11+ and the pinned Rust compiler. Provision qwen3-1.7b-q4_k_m.gguf and llama-b13880-bin-win-cpu-x64.zip from models.json. From the repository root run
 
 ```powershell

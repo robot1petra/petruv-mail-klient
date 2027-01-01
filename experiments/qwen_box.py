@@ -90,14 +90,28 @@ def verify_token(process,sid):
     finally:
         close(token)
 
-def run(exe,args,sid,timeout=120):
+class Memory(c.Structure):
+    _fields_=[("size",D),("faults",D),("peak_working_set",S),("working_set",S),
+              ("pool",S*4),("commit",S),("peak_commit",S),("private",S)]
+
+def metrics(handle):
+    mem=Memory(size=c.sizeof(Memory))
+    require(api(K,"K32GetProcessMemoryInfo",w.BOOL,P,P,D)(handle,c.byref(mem),mem.size))
+    times=[c.c_uint64() for _ in range(4)]
+    require(api(K,"GetProcessTimes",w.BOOL,P,P,P,P,P)(handle,*(c.byref(x) for x in times)))
+    return dict(peak_working_set=mem.peak_working_set,peak_commit=mem.peak_commit,
+                cpu_ms=round((times[2].value+times[3].value)/10000,3),working_set=mem.working_set,
+                private_bytes=mem.private)
+
+def run(exe,args,sid,timeout=120,payload=b"",stats=None,idle=False):
+    if not isinstance(payload,bytes) or len(payload)>524288:
+        raise ValueError("Invalid frame")
     with ExitStack() as stack:
         # Anonymous pipes only. No console, inherited files, shell or parent PATH.
         def pipe():
             r,wfd=os.pipe()
             return stack.enter_context(os.fdopen(r,"rb",0)),stack.enter_context(os.fdopen(wfd,"wb",0))
-        stdin,empty=pipe()
-        empty.close()
+        stdin,sender=pipe()
         out,stdout=pipe()
         err,stderr=pipe()
         handles=(P*3)(*(msvcrt.get_osfhandle(f.fileno()) for f in (stdin,stdout,stderr)))
@@ -136,6 +150,7 @@ def run(exe,args,sid,timeout=120):
         if not in_job.value:
             raise OSError("Job missing")
         streams={}
+        answered=[]
         def drain(key,reader,limit):
             data=bytearray()
             while len(data)<=limit:
@@ -144,13 +159,32 @@ def run(exe,args,sid,timeout=120):
                     streams[key]=bytes(data)
                     return
                 data.extend(chunk)
+                if idle and key=="out" and not answered and data.count(b"\n")>=2:
+                    answered.append(time.monotonic())
+                    stats["loaded"]=metrics(proc.process)
             reader.close()
         threads=[threading.Thread(target=drain,args=spec,daemon=True)
-                 for spec in (("out",out,8192),("err",err,131072))]
-        for t in threads:
-            t.start()
+                 for spec in (("out",out,65536),("err",err,131072))]
+
         if api(K,"ResumeThread",D,P)(proc.thread)!=1:
             raise OSError("Cannot resume")
+        def send():
+            with sender:
+                data=memoryview(payload)
+                try:
+                    while data:
+                        count=sender.write(data)
+                        if not count:
+                            return
+                        data=data[count:]
+                    if idle:
+                        wait(proc.process,int(timeout*1000))
+                    streams["sent"]=True
+                except OSError:
+                    return
+        threads.append(threading.Thread(target=send,daemon=True))
+        for t in threads:
+            t.start()
         status=wait(proc.process,int(timeout*1000))
         if status:
             require(api(K,"TerminateJobObject",w.BOOL,P,D)(job,1))
@@ -159,12 +193,16 @@ def run(exe,args,sid,timeout=120):
             t.join(2)
         if status==258:
             raise TimeoutError("Worker timeout")
-        if status or len(streams)!=2:
+        if status or len(streams)!=3:
             raise OSError("Worker failure")
         code=D()
         require(api(K,"GetExitCodeProcess",w.BOOL,P,P)(proc.process,c.byref(code)))
         if code.value:
             raise OSError("Worker exit",code.value)
+        if stats is not None:
+            stats.update(metrics(proc.process))
+            if idle and answered:
+                stats["after_response_s"]=round(time.monotonic()-answered[0],3)
         return streams["out"],streams["err"]
 
 def stage(directory,root,identity):
