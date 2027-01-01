@@ -846,8 +846,15 @@ pub(super) fn render(
             } if !compact_images && available >= 200. => {
                 // Only numeric geometry crosses from the message into this
                 // native card. Let long alternative text extend it vertically.
-                let height = if leading_image {
-                    leading_image = false;
+                let first = leading_image;
+                leading_image = false;
+                let cover = first
+                    && (size.1 != 0
+                        || (newsletter
+                            && !blocks[..position]
+                                .iter()
+                                .any(|b| matches!(b, Block::Paragraph { heading: true, .. }))));
+                let height = if cover {
                     let other = blocks[position + 1..]
                         .iter()
                         .filter_map(|b| match b {
@@ -879,7 +886,11 @@ pub(super) fn render(
                                 0.,
                                 0.,
                                 0.,
-                                if height > 320. { 38. } else { 0. },
+                                if height > 320. && size.1 != 0 {
+                                    38.
+                                } else {
+                                    0.
+                                },
                             ))
                             .vertical_alignment(VerticalAlignment::Center)
                             .children((

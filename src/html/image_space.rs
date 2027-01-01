@@ -2,7 +2,8 @@
 use super::Element;
 
 pub(super) fn allowed((width, height): (u16, u16)) -> bool {
-    (320..=4096).contains(&width) && (96..=4096).contains(&height)
+    (320..=4096).contains(&width)
+        && ((96..=4096).contains(&height) || (width >= 480 && height == 0))
 }
 
 fn pixels(raw: &str) -> Option<u16> {
@@ -27,10 +28,11 @@ pub(crate) fn hint(
     };
     let height = match style_height {
         "" | "auto" => match attr("height") {
-            "" | "auto" if width >= 480 => width / 2,
-            value => pixels(value)?,
+            // Zero is an internal marker only. Explicit zero-height pixels are rejected.
+            "" | "auto" if width >= 480 => 0,
+            value => pixels(value).filter(|n| *n != 0)?,
         },
-        value => pixels(value)?,
+        value => pixels(value).filter(|n| *n != 0)?,
     };
     allowed((width, height)).then_some((width, height))
 }
@@ -40,26 +42,29 @@ pub(crate) fn height((width, height): (u16, u16), available: f64) -> f64 {
     if !allowed((width, height)) || !available.is_finite() || available < 200. {
         return 0.;
     }
+    let height = if height == 0 { width / 2 } else { height };
     let width = f64::from(width);
     (f64::from(height) * available.min(width) / width).clamp(84., 320.)
 }
 
 // Keep the normal 320 DIP limit for secondary illustrations. A single
-// portrait cover can spend unused space from the five-slot budget. Do not
-// enlarge guessed heights, extreme aspect ratios or tracker-sized images.
+// portrait cover can spend unused space from the five-slot budget.
+// For a newsletter cover without a height, a square is a neutral fallback.
+// Leave the 2:1 fallback in place for all other unspecified illustrations.
 #[cfg(any(windows, test))]
 pub(crate) fn cover_height(size: (u16, u16), available: f64, other_slots: f64) -> f64 {
     let normal = height(size, available);
     let (width, h) = size;
     if normal == 0.
         || width < 480
-        || h <= width
+        || (h != 0 && h <= width)
         || u32::from(h) * 2 > u32::from(width) * 3
         || !other_slots.is_finite()
         || other_slots < 0.
     {
         return normal;
     }
+    let h = if h == 0 { width } else { h };
     let scaled = f64::from(h) * available.min(f64::from(width)) / f64::from(width);
     scaled.min(700.).min(5. * 320. - other_slots).max(normal)
 }
@@ -90,7 +95,7 @@ mod tests {
             <img class="hero" style="max-width:480px" src="//images.example/a">
             <img style="width:2px;width:560px;height:180PX" src="//images.example/b">"#
             ),
-            [(640, 320), (560, 180)]
+            [(640, 0), (560, 180)]
         );
         assert!(spaces(r#"<style>#tiny{height:1px!important}</style><img id="tiny" height="300" width="600" src="//images.example/c">"#).is_empty());
     }
@@ -101,7 +106,7 @@ mod tests {
             spaces(
                 r#"<img width="600" height="300" src="https://images.example/a"><img style="width:100%;max-width:640px;height:auto" src="//images.example/b">"#
             ),
-            [(600, 300), (640, 320)]
+            [(600, 300), (640, 0)]
         );
         assert_eq!(height((600, 300), 400.), 200.);
         assert_eq!(height((600, 300), 800.), 300.);
@@ -122,6 +127,20 @@ mod tests {
         assert_eq!(cover_height((600, 290), 600., 0.), 290.);
         assert_eq!(cover_height((600, 900), 600., 0.), 700.);
         assert_eq!(cover_height((600, 900), f64::NAN, 0.), 0.);
+    }
+    #[test]
+    fn only_a_missing_height_can_use_the_square_cover_fallback() {
+        assert_eq!(
+            spaces(
+                r#"<img width="600" src="//images.example/a"><img width="600" height="300" src="//images.example/b">"#
+            ),
+            [(600, 0), (600, 300)]
+        );
+        assert_eq!(cover_height((600, 0), 600., 900.), 600.);
+        assert_eq!(height((600, 0), 600.), 300.);
+        assert_eq!(cover_height((600, 300), 600., 900.), 300.);
+        assert_eq!(cover_height((600, 0), 600., 1250.), 350.);
+        assert!(spaces(r#"<img width="600" height="0" src="//images.example/a"><img width="600" style="height:0px" src="//images.example/b">"#).is_empty());
     }
     #[test]
     fn skip_tracking_pixels_unsupported_sources_and_untrusted_layout() {
