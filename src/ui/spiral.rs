@@ -1,7 +1,9 @@
 //! Read-only day and range navigation using local calendar dates.
 use super::*;
-use crate::calendar::layout::{day_label, lanes, on_day, point};
-use chrono::{Days, Local, TimeZone, Timelike};
+use crate::calendar::layout::{
+    ClockChange, day_label, dial_span, dial_tick, lanes, point, visible_arcs,
+};
+use chrono::{Days, Local, TimeZone};
 
 impl Client {
     pub(super) fn clear_spiral_mark(&mut self) {
@@ -13,11 +15,12 @@ impl Client {
         let lang = self.lang;
         let now = Local::now();
         let date = self.period.selected;
+        let change = ClockChange::find(date, |utc| Local.offset_from_utc_datetime(&utc));
         let active = self.session.active();
         let mut today = active
             .events
             .iter()
-            .filter_map(|e| Some((e, on_day(date, &e.start, &e.end)?)))
+            .filter_map(|e| Some((e, dial_span(date, change, &e.start, &e.end)?)))
             .collect::<Vec<_>>();
         today.sort_by_key(|(e, p)| (!e.all_day, p.start, e.start));
         let side = (if self.width < 810. {
@@ -70,6 +73,10 @@ impl Client {
                     .into()
             };
         for m in (0..1440).step_by(5) {
+            if change.is_some_and(|c| c.skipped() && (c.from..c.until).contains(&m) && m % 10 == 0)
+            {
+                continue;
+            }
             dial.push(stroke(
                 point(m as f64, side, 0.),
                 point((m + 5) as f64, side, 0.),
@@ -181,50 +188,56 @@ impl Client {
             let band = side * 0.055;
             let width = band / lane.count as f64;
             let offset = -band / 2. + (lane.index as f64 + 0.5) * width;
-            if selected {
-                marker = Some(point((p.start + p.end) as f64 / 2., side, offset));
+            if selected && let Some(part) = visible_arcs(p.clone(), change).max_by_key(|r| r.len())
+            {
+                marker = Some(point((part.start + part.end) as f64 / 4., side, offset));
             }
             // Cap line count even for a pathological number of simultaneous meetings.
-            let step = (timed.len() / 8 + 3).min(30);
-            for m in p.clone().step_by(step) {
-                if hits.len() >= 4096 {
-                    break;
-                }
-                let a = point(m as f64, side, offset);
-                let b = point((m + step).min(p.end) as f64, side, offset);
-                let brush = if lane.index % 2 == 0 {
-                    ThemeBrush::Accent
-                } else {
-                    ThemeBrush::PrimaryText
-                };
-                dial.push(stroke(
-                    a,
-                    b,
-                    (width - 1.).max(1.),
-                    brush,
-                    if selected {
-                        1.
-                    } else if e.end < now {
-                        0.52
-                    } else if marked.is_some() {
-                        0.72
+            let step = 2 * (timed.len() / 8 + 3).min(30);
+            for part in visible_arcs(p, change) {
+                for m in part.clone().step_by(step) {
+                    if hits.len() >= 4096 {
+                        break;
+                    }
+                    let a = point(m as f64 / 2., side, offset);
+                    let b = point((m + step).min(part.end) as f64 / 2., side, offset);
+                    let brush = if lane.index % 2 == 0 {
+                        ThemeBrush::Accent
                     } else {
-                        1.
-                    },
-                ));
-                hits.push((
-                    (a.0 + b.0) * 0.5,
-                    (a.1 + b.1) * 0.5,
-                    width * 0.5 + 3.,
-                    e.id.clone(),
-                ));
+                        ThemeBrush::PrimaryText
+                    };
+                    dial.push(stroke(
+                        a,
+                        b,
+                        (width - 1.).max(1.),
+                        brush,
+                        if selected {
+                            1.
+                        } else if e.end < now {
+                            0.52
+                        } else if marked.is_some() {
+                            0.72
+                        } else {
+                            1.
+                        },
+                    ));
+                    hits.push((
+                        (a.0 + b.0) * 0.5,
+                        (a.1 + b.1) * 0.5,
+                        width * 0.5 + 3.,
+                        e.id.clone(),
+                    ));
+                }
             }
         }
         if date == now.date_naive() {
-            let time = now.hour() * 60 + now.minute();
+            let time = dial_tick(change, &now, false) as f64 / 2.;
             let c = side / 2.;
-            let tip = point(time as f64, side, 0.);
-            dial.push(stroke((c, c), tip, 2., ThemeBrush::SystemCritical, 1.));
+            let tip = point(time, side, 0.);
+            let distance = (tip.0 - c).hypot(tip.1 - c);
+            let inset = (side * 0.105).min(35.) / distance;
+            let base = (c + (tip.0 - c) * inset, c + (tip.1 - c) * inset);
+            dial.push(stroke(base, tip, 2., ThemeBrush::SystemCritical, 1.));
             dial.push(
                 Ellipse::new()
                     .width(10.)
@@ -265,20 +278,35 @@ impl Client {
                     .into(),
             );
         }
-        for hour in 0..24 {
-            if let Some(t) = date.and_hms_opt(hour, 30, 0) {
-                let notice = match Local.from_local_datetime(&t) {
-                    chrono::LocalResult::None => format!(
-                        "{hour:02}:00 · {}",
-                        lang.pick("Vynechaná hodina", "Skipped hour")
-                    ),
-                    chrono::LocalResult::Ambiguous(a, b) => {
-                        format!("{hour:02}:00 · UTC{} / UTC{}", a.offset(), b.offset())
-                    }
-                    _ => continue,
-                };
-                page.push(text(notice).into())
-            }
+        if let Some(c) = change {
+            let clock = |m: usize| format!("{:02}:{:02}", m / 60, m % 60);
+            let description = if c.skipped() {
+                lang.pick("Vynechaný čas", "Skipped time")
+            } else {
+                let minute = (c.from + c.until) as f64 / 2.;
+                dial.push(stroke(
+                    point(minute, side, -side * 0.032),
+                    point(minute, side, side * 0.032),
+                    2.,
+                    ThemeBrush::PrimaryText,
+                    1.,
+                ));
+                lang.pick(
+                    "Opakovaný čas · první a druhá polovina",
+                    "Repeated time · first and second halves",
+                )
+            };
+            page.push(
+                text(format!(
+                    "{}–{} · {description} · UTC{} → UTC{}",
+                    clock(c.from),
+                    clock(c.until),
+                    c.before,
+                    c.after
+                ))
+                .automation_id("SpiralClockChange")
+                .into(),
+            );
         }
         if rows.is_empty() {
             rows.push(text(lang.pick("Žádné časované události", "No timed events")).into())
