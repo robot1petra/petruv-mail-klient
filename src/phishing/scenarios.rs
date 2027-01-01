@@ -17,8 +17,11 @@ fn fixture(lang: Language, content: &str, reply: &str) -> AnalysisInput {
     } else {
         vec![reply.into()]
     };
-    let mut blocks = html::convert(content, lang);
+    // Mirror the isolated reader boundary before validation and grouping.
+    let bytes = serde_json::to_vec(&html::convert(content, lang)).unwrap();
+    let mut blocks: Vec<html::Block> = serde_json::from_slice(&bytes).unwrap();
     assert!(html::validate(&mut blocks));
+    let blocks = html::newsletter(blocks, lang);
     AnalysisInput::prepare(&mail, Body::Document(&blocks), None)
 }
 
@@ -27,6 +30,68 @@ const HIDDEN: &str = "<p>Program</p><p style='background-color:#fff;color:#fff'>
 const VISIBLE: &str = "<p>Program</p><p style='background-color:#fff;color:#000'>CONTROL</p>";
 const MISMATCH: &str = "<a href='https://beta.test/day?fixture=1'>https://alpha.test/day</a>";
 const MATCH: &str = "<a href='https://alpha.test/day?fixture=1'>https://ALPHA.test/day</a>";
+
+#[test]
+fn grouped_http_labels_survive_without_creating_review_actions() {
+    for lang in [Language::Cs, Language::En] {
+        let html = concat!(
+            "<h1>One</h1><h2>Two</h2>",
+            "<a href='https://beta.test/a?opaque=1'>First</a>",
+            "<a href='http://beta.test/b?opaque=2'>https://alpha.test</a>",
+            "<a href='http://beta.test/c'>Third</a>",
+        );
+        let mut blocks = html::convert(html, lang);
+        assert!(html::validate(&mut blocks));
+        let blocks = html::newsletter(blocks, lang);
+        let destinations = html::domains::collect(&blocks);
+        assert_eq!(destinations.len(), 1);
+        assert_eq!(destinations[0].reviews.len(), 1);
+        assert_eq!(destinations[0].reviews[0].label, "First");
+        let input = fixture(lang, html, "");
+        assert_eq!(input.links.len(), 3);
+        assert!(
+            input.links.iter().all(|l| {
+                l.domain.as_deref() == Some("beta.test") && !l.label.contains("opaque")
+            })
+        );
+        assert_eq!(input.links[0].label, "First");
+        assert_eq!(input.links[1].label, "https://alpha.test");
+        assert_eq!(input.links[2].label, "Third");
+        assert_eq!(evaluate(&input, None).reasons, [LabelMismatch]);
+    }
+}
+
+#[test]
+fn long_single_node_label_cannot_silently_lose_its_tail() {
+    for len in [256, 257, 512, 513, 2048] {
+        let caption = "a".repeat(len);
+        let html = format!("<a href='https://beta.test'>{caption}</a>");
+        let input = fixture(Language::En, &html, "");
+        assert_eq!(input.truncated, len > 512);
+        if len <= 512 {
+            assert_eq!(input.links[0].label, caption);
+        } else {
+            assert_eq!(evaluate(&input, None).risk, Unknown);
+        }
+    }
+}
+
+#[test]
+fn capped_group_of_inert_labels_is_not_a_complete_analysis() {
+    for count in [128, 129] {
+        let html = format!(
+            "<h1>A</h1><h2>B</h2>{}",
+            "<p><a href='http://one.test/a'>Label</a></p>".repeat(count)
+        );
+        let input = fixture(Language::Cs, &html, "");
+        assert_eq!(input.links.len(), 128);
+        assert_eq!(input.truncated, count == 129);
+        assert_eq!(
+            evaluate(&input, None).risk,
+            if count == 129 { Unknown } else { Low }
+        );
+    }
+}
 
 #[test]
 fn incomplete_or_truncated_absence_of_evidence_is_unknown() {

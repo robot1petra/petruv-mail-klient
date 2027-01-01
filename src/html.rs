@@ -79,6 +79,12 @@ pub struct Cell {
 pub struct Link {
     pub target: String,
     pub label: String,
+    #[serde(default)]
+    pub label_truncated: bool,
+    // Preserve visible labels independently of permission to open a URL.
+    // Rebuilt only after IPC validation and grouped with the canonical host.
+    #[serde(skip)]
+    pub(crate) analysis_labels: Vec<String>,
     // Only the parent process can mint reviewable destinations.
     #[serde(skip)]
     pub reviews: Vec<Review>,
@@ -162,7 +168,7 @@ struct Joins {
 }
 struct Builder {
     marker_only: bool,
-    link_label: Option<String>,
+    link_label: Option<(String, bool)>,
     link_image_label: Option<String>,
     joins: std::rc::Rc<Joins>,
     pending_joins: Vec<(usize, usize)>,
@@ -460,10 +466,12 @@ impl Builder {
         {
             return;
         }
-        if let Some(label) = &mut self.link_label
-            && label.len() < 1024
+        if let Some((label, cut)) = &mut self.link_label
+            && !*cut
         {
-            label.extend(value.chars().take(256));
+            let bytes = value.floor_char_boundary(1024 - label.len());
+            label.push_str(&value[..bytes]);
+            *cut = bytes < value.len();
         }
         self.marker_only = false;
         self.quote = s.quote;
@@ -754,11 +762,12 @@ impl Builder {
             }
             "a" => {
                 self.finish_joins();
-                let previous = self.link_label.replace(String::new());
+                let previous = self.link_label.replace((String::new(), false));
                 let previous_image = self.link_image_label.take();
                 self.children(el, s);
                 self.finish_joins();
-                let label = std::mem::replace(&mut self.link_label, previous).unwrap_or_default();
+                let (label, label_truncated) =
+                    std::mem::replace(&mut self.link_label, previous).unwrap_or_default();
                 let image_label = std::mem::replace(&mut self.link_image_label, previous_image);
                 let label = if label.trim().is_empty() {
                     image_label.unwrap_or_default()
@@ -777,6 +786,8 @@ impl Builder {
                         self.pending_links.push(Link {
                             target: target.to_owned(),
                             label,
+                            label_truncated,
+                            analysis_labels: Vec::new(),
                             reviews: Vec::new(),
                         });
                     } else {
@@ -1196,6 +1207,7 @@ pub(crate) fn validate(blocks: &mut [Block]) -> bool {
                         return false;
                     }
                     let label = visible_text(&std::mem::take(&mut link.label));
+                    link.analysis_labels = vec![label.clone()];
                     if let Some(address) = domains::https(&link.target) {
                         link.reviews.push(Review { label, address });
                     }
@@ -1396,6 +1408,8 @@ pub(crate) fn newsletter(blocks: Vec<Block>, l: Language) -> Vec<Block> {
                 }
                 if let Some(&index) = hosts.get(&host.target) {
                     if let Block::Link(existing) = &mut result[index] {
+                        existing.label_truncated |= host.label_truncated;
+                        existing.analysis_labels.extend(host.analysis_labels);
                         existing.reviews.extend(host.reviews);
                     }
                 } else {
