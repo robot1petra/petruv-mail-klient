@@ -1237,6 +1237,23 @@ impl Client {
             ),
         };
         let mut actions = Vec::<View>::new();
+        if self.width >= 600. || !watch.is_some_and(|w| w.pending) {
+            let hint = l.pick(
+                "MiniLM · experiment na umělých zprávách",
+                "MiniLM · experiment on synthetic messages",
+            );
+            actions.push(
+                Button::new()
+                    .automation_id("MiniPreview")
+                    .automation_name(hint)
+                    .style(ButtonStyle::Subtle)
+                    .content(inline("MiniLM").font_size(12.))
+                    .min_height(24.)
+                    .padding(Thickness::xy(8., 2.))
+                    .on_click(cx.message(Command::MiniLm))
+                    .tooltip(hint),
+            );
+        }
         if let Some(w) = watch.filter(|w| w.pending) {
             let label = l.pick("Nová zpráva", "New message");
             actions.push(

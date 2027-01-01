@@ -14,6 +14,12 @@ Podívejte se, jak klient zobrazí HTML bez webového prohlížeče, odhalí skr
 
 Ukázka používá testovací data. V tomto sestavení je hlášení phishingu Microsoftu simulované a detekce skrytého obsahu zatím nepokrývá všechny případy.
 
+## Experiment s rozpoznáváním phishingu
+
+Tlačítkem **MiniLM** vedle upozornění ve schránce otevřete šest umělých zpráv a výsledky pro 15 témat. Stejnou ukázku spustí `petr-mail.exe --minilm --lang cs` i bez přihlášení. Klient zobrazuje uložené výsledky. [Návod pro nový místní výpočet](experiments/README.md) používá izolovaný MiniLM INT8 na CPU.
+
+Na vývojové sadě model zachytil 37 z 90 podvodů a chybně označil 5 ze 120 legitimních zpráv. Model nečte vaši poštu a nezasahuje do ní.
+
 ## Jednorázový test doručení
 
 Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sobě](docs/SIGNIN.md). Vyžaduje samostatný souhlas a po kliknutí na testovací tlačítko odešle dvě pevně dané zprávy a vytvoří jednu událost bez účastníků. Nepoužívá uložené přihlášení. Níže popsaná omezení platí pro běžný režim.

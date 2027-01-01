@@ -9,6 +9,7 @@ use crate::{
 use std::rc::Rc;
 mod connected;
 mod document;
+pub mod minilm;
 mod saving;
 mod spiral;
 mod unsaved;
@@ -48,6 +49,7 @@ pub enum Command {
     Fold,
     Addresses,
     Initials,
+    MiniLm,
     Theme(WindowTheme),
     Ignore,
 }
@@ -554,6 +556,13 @@ impl Component for Client {
             Command::Fold => self.folded = !self.folded,
             Command::Addresses => self.addresses = !self.addresses,
             Command::Initials => self.initials = !self.initials,
+            Command::MiniLm => {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe)
+                        .args(["--minilm", "--lang", self.lang.pick("cs", "en")])
+                        .spawn();
+                }
+            }
             Command::Theme(t) => self.theme = t,
             Command::FocusRow(epoch, revision, id) => {
                 if self.session.epoch == epoch
@@ -1028,6 +1037,11 @@ impl Client {
                 ),
             ]);
         }
+        entries.push(MenuItem::separator("mini-divider"));
+        entries.push(MenuItem::item(
+            "mini",
+            l.pick("MiniLM · experiment", "MiniLM · experiment"),
+        ));
         let label = l.pick("Zobrazení", "View");
         actions.push(
             tool(Symbol::Setting, label, self.width > 840.)
@@ -1039,6 +1053,7 @@ impl Client {
                         Some("dark") => Command::Theme(WindowTheme::Dark),
                         Some("addresses") => Command::Addresses,
                         Some("initials") => Command::Initials,
+                        Some("mini") => Command::MiniLm,
                         _ => Command::Ignore,
                     }),
                 ))
