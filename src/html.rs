@@ -2054,6 +2054,33 @@ mod tests {
         assert!(!citation(&doc).contains("docs.example"));
     }
     #[test]
+    fn mixed_meeting_label_keeps_one_verified_action_and_its_formatting() {
+        for lang in [Cs, En] {
+            let blocks = document(3, lang);
+            let mut labels = blocks.iter().filter_map(|block| match block {
+                Block::Paragraph {
+                    runs,
+                    action: Some(choice),
+                    ..
+                } if choice.label == "Připojit se ke schůzce" => Some((runs, choice)),
+                _ => None,
+            });
+            let (runs, choice) = labels.next().expect("meeting action");
+            assert!(labels.next().is_none());
+            assert_eq!(
+                choice.address,
+                "https://teams.example/l/meetup-join/mapa?lang=cs&region=cz"
+            );
+            assert!(runs.iter().any(|r| r.bold && r.text.contains("Připojit")));
+            assert!(
+                runs.iter()
+                    .any(|r| !r.bold && !r.italic && r.text.contains("se ke"))
+            );
+            assert!(runs.iter().any(|r| r.italic && r.text.contains("schůzce")));
+        }
+    }
+
+    #[test]
     fn each_message_has_a_start_middle_and_end_in_both_languages() {
         let checkpoints = [
             ["ruční tisk", "Odpoledne", "Spravovat odběr"],
