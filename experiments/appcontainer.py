@@ -153,7 +153,7 @@ def run(exe,args,sid,timeout=120,payload=b"",stats=None):
                 data.extend(chunk)
             reader.close()
         threads=[threading.Thread(target=drain,args=spec,daemon=True)
-                 for spec in (("out",out,65536),("err",err,131072))]
+                 for spec in (("out",out,921600 if args==["-I","-B","minilm_worker.py","int8","prepare-bank-v1"] else 65536),("err",err,131072))]
 
         if api(K,"ResumeThread",D,P)(proc.thread)!=1:
             raise OSError("Cannot resume")

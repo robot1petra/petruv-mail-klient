@@ -18,7 +18,7 @@ Ukázka používá testovací data. V tomto sestavení je hlášení phishingu M
 
 Tlačítkem **MiniLM** vedle upozornění ve schránce otevřete šest umělých zpráv a výsledky pro 15 témat. Stejnou ukázku spustí `petr-mail.exe --minilm --lang cs` i bez přihlášení. Klient zobrazuje uložené výsledky. [Návod pro nový místní výpočet](experiments/README.md) používá izolovaný MiniLM INT8 na CPU.
 
-Na vývojové sadě model zachytil 37 z 90 podvodů a chybně označil 5 ze 120 legitimních zpráv. Model nečte vaši poštu a nezasahuje do ní.
+Při ověřování po skupinách zachytila varianta A0 celkem 44 z 90 umělých podvodů a chybně označila 5 ze 120 legitimních zpráv. [Volitelná kontrola zpráv v místní čtečce](experiments/README.md#místní-kontrola-otevřené-zprávy) používá pevný práh 0,180238. Kontrolu spustíte sami. Výsledek nepotvrzuje bezpečnost a klient nic automaticky nepřesouvá.
 
 ## Jednorázový test doručení
 

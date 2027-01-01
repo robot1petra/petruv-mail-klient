@@ -67,6 +67,15 @@ try {
     foreach ($index in 1,2,3,4,5,6,1,6) {
         [void](Find-PreviewControl MiniIndex "$index / 6")
         [void](Find-PreviewControl MiniCase $cases[$index-1])
+        $decision = if ($index -in 2,6) {
+            if ($Lang -eq 'cs') {'Pozor na možný phishing'} else {'Possible phishing'}
+        } else {
+            if ($Lang -eq 'cs') {'Skóre pod prahem'} else {'Below threshold'}
+        }
+        [void](Find-PreviewControl MiniDecision $decision)
+        if (!(Find-PreviewControl MiniMargin).Current.Name.Replace(',','.').EndsWith('0.180238')) {
+            throw 'Unexpected A0 threshold'
+        }
         if ($index -eq 1 -and $wrapped) {$id='MiniPrev'} else {$id='MiniNext'}
         if ($index -eq 6 -and $wrapped) {break}
         if ($index -eq 6) {$wrapped=$true}

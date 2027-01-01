@@ -5,6 +5,143 @@ use std::io::Read;
 use windows_reactor::*;
 
 type Scores = [[f64; 15]; 6];
+// Frozen after maximizing recall subject to at most 5% false alarms on the
+// complete synthetic development split. The held-out estimate used seven fits.
+const THRESHOLD: f64 = 0.180238;
+pub(crate) type Row = [f64; 15];
+static READY: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+pub fn connect() -> bool {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileType(handle: *mut std::ffi::c_void) -> u32;
+    }
+    let mut hello = [0; 9];
+    // SAFETY: both borrowed standard handles remain open during this query.
+    let pipes = unsafe {
+        GetFileType(std::io::stdin().as_raw_handle()) == 3
+            && GetFileType(std::io::stdout().as_raw_handle()) == 3
+    };
+    pipes
+        && std::io::stdin().read_exact(&mut hello).is_ok()
+        && &hello == b"PM-A0-v1\n"
+        && READY.set(()).is_ok()
+}
+
+pub(super) fn enabled() -> bool {
+    READY.get().is_some()
+}
+
+pub(super) fn analyze(subject: &str, body: &str) -> Option<Row> {
+    use std::io::Write;
+    if !enabled() || body.trim().is_empty() || subject.len() + body.len() > 256 * 1024 {
+        return None;
+    }
+    let mut input = String::from(subject);
+    let mut has_body = false;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if matches!(
+            trimmed,
+            "-----Original Message-----" | "-----Původní zpráva-----" | "-----Pôvodná správa-----"
+        ) {
+            break;
+        }
+        if !trimmed.is_empty() && !trimmed.starts_with('>') {
+            input.push('\n');
+            input.push_str(line);
+            has_body = true;
+        }
+    }
+    if !has_body {
+        return None;
+    }
+    let data = serde_json::to_vec(&[input]).ok()?;
+    if data.len() > 524288 {
+        return None;
+    }
+    let mut out = std::io::stdout().lock();
+    out.write_all(&(data.len() as u32).to_le_bytes()).ok()?;
+    out.write_all(&data).ok()?;
+    out.flush().ok()?;
+    drop(out);
+    drop(data);
+    let mut stdin = std::io::stdin().lock();
+    let mut size = [0; 4];
+    stdin.read_exact(&mut size).ok()?;
+    let n = u32::from_le_bytes(size) as usize;
+    if !(1..=1024).contains(&n) {
+        return None;
+    }
+    let mut buf = vec![0; n];
+    stdin.read_exact(&mut buf).ok()?;
+    let row: Row = serde_json::from_slice(&buf).ok()?;
+    row.iter().all(|v| (-2.0..=2.0).contains(v)).then_some(row)
+}
+
+fn peak(row: &Row) -> (usize, f64) {
+    let n = (0..row.len())
+        .max_by(|&a, &b| row[a].total_cmp(&row[b]))
+        .unwrap();
+    (n, row[n])
+}
+
+pub(super) fn verdict(row: &Row, lang: Language) -> View {
+    let (n, score) = peak(row);
+    let flagged = score >= THRESHOLD;
+    let title = if flagged {
+        lang.pick("Pozor na možný phishing", "Possible phishing")
+    } else {
+        lang.pick("Skóre pod prahem", "Below threshold")
+    };
+    let help = if flagged {
+        lang.pick(
+            "Před další akcí ověřte odesílatele a skutečný cíl odkazu jinou cestou.",
+            "Verify the sender and actual link destination independently before acting.",
+        )
+    } else {
+        lang.pick(
+            "Model může podvod přehlédnout. Ověřte odesílatele a odkazy.",
+            "The model can miss fraud. Check the sender and links.",
+        )
+    };
+    let format_score = |v: f64| {
+        let s = format!("{v:.6}");
+        if lang == Language::Cs {
+            s.replace('.', ",")
+        } else {
+            s
+        }
+    };
+    let metrics = format!(
+        "{} · {} {} · {} {}",
+        lang.pick(TAGS[n].0, TAGS[n].1),
+        lang.pick("skóre", "score"),
+        format_score(score),
+        lang.pick("práh", "threshold"),
+        format_score(THRESHOLD)
+    );
+    Border::new()
+        .padding(12.)
+        .corner_radius(6.)
+        .background(if flagged {
+            ThemeBrush::SystemCriticalBackground
+        } else {
+            ThemeBrush::CardBackground
+        })
+        .content(
+            StackPanel::new().spacing(5.).children((
+                text(title)
+                    .automation_id("MiniDecision")
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .font_size(17.),
+                text(metrics).automation_id("MiniMargin"),
+                text(help),
+            )),
+        )
+        .into()
+}
 const CASES: &str = include_str!("../../experiments/examples.json");
 const SAVED: &[u8] = include_bytes!("../../experiments/scores.json");
 const TAGS: [(&str, &str); 15] = [
@@ -113,8 +250,9 @@ impl Component for Preview {
         let mut items:Vec<View>=vec![
             text(l.pick("Jak MiniLM čte zprávy","How MiniLM reads messages")).font_size(26.).font_weight(FontWeight::SEMI_BOLD).into(),
             text(format!("{source}   ·   MiniLM INT8   ·   600 {}",l.pick("vzorů","references"))).automation_id("MiniSource").into(),
-            text(l.pick("Experiment používá jen umělé zprávy. Vaši poštu nečte. Na vývojové sadě zachytil 37 z 90 podvodů a chybně označil 5 ze 120 legitimních zpráv.",
-                "This experiment uses only synthetic examples. It does not read your mail. On development data it detected 37 of 90 frauds and flagged 5 of 120 legitimate messages.")).into(),
+            text(l.pick("A0 · 15 témat. Na umělých zprávách zachytil při ověřování po skupinách 44 z 90 podvodů a chybně označil 5 ze 120 legitimních zpráv. Zde vidíte šest ukázek s pevným prahem.",
+                "A0 · 15 topics. Family-held-out validation detected 44 of 90 synthetic frauds and flagged 5 of 120 legitimate messages. These six examples use a fixed threshold.")).into(),
+
             hbox(12.).children((
                 Button::new().content(l.pick("Předchozí","Previous")).automation_id("MiniPrev").on_click(cx.message((i+5)%6)),
                 text(format!("{} / 6",i+1)).automation_id("MiniIndex"),
@@ -122,6 +260,7 @@ impl Component for Preview {
             )).into(),
             text(l.pick(LABELS[i].0,LABELS[i].1)).font_weight(FontWeight::SEMI_BOLD).font_size(19.).automation_id("MiniLabel").into(),
             text(&data.examples[i]).font_size(16.).automation_id("MiniCase").into(),
+            verdict(&row,l),
             text(l.pick("Skóre podle tématu","Score by topic")).font_size(18.).font_weight(FontWeight::SEMI_BOLD).into(),
             text(l.pick("Kladné skóre značí větší podobnost s podvodnými vzory, záporné s běžnými. Skóre není pravděpodobnost. Model se může splést i ve výběru tématu.",
             "Positive values indicate greater similarity to fraud examples, negative values to ordinary examples. Scores are not probabilities. The model can also choose the wrong topic.")).into()
@@ -158,6 +297,19 @@ impl Component for Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frozen_cutoff_includes_equality_and_checks_every_topic() {
+        let mut row = [-1.; 15];
+        row[14] = 0.180237;
+        assert!(peak(&row).1 < THRESHOLD);
+        row[14] = 0.180238;
+        assert!(peak(&row).1 >= THRESHOLD);
+        assert_eq!(
+            parse(SAVED).unwrap().map(|r| peak(&r).1 >= THRESHOLD),
+            [false, true, false, false, false, true]
+        );
+    }
+
     #[test]
     fn only_a_bounded_matrix_of_numbers_is_accepted() {
         let scores = parse(SAVED).unwrap();
