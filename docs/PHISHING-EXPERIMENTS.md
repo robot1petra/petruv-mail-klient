@@ -56,6 +56,29 @@ Zátěže, startovací režie i souběh další práce na počítači se lišily
 - [Windows CI](https://github.com/robot1petra/petruv-mail-klient/actions/runs/53145560306) ověřuje označení a GUI sestavení. Balíčky obsahují klienta se zvolenou funkcí sestavení. Samostatné modely a spouštěcí nástroje v nich zatím nejsou přibalené.
 - Testovací balíčky z revize ad0b230 jsou [základ](https://github.com/robot1petra/petruv-mail-klient/actions/runs/53145560306/artifacts/18405066015), [A](https://github.com/robot1petra/petruv-mail-klient/actions/runs/53145560306/artifacts/18404521612) a [B](https://github.com/robot1petra/petruv-mail-klient/actions/runs/53145560306/artifacts/18404403531). Dostupnost závisí na době uchování artefaktů GitHub Actions.
 
+## Následné měření rozhraní bez načtených modelů (#111)
+
+Na jednom počítači Windows se stejným napájecím profilem jsme vystřídali pětkrát tři sestavení release. Základ a A používají společné zdroje klienta f1cbb68, A s funkcí phishing-minilm. B používá ce20c5e s funkcí phishing-qwen. Všechny tři varianty potvrdily očekávaný název v samostatném režimu self-test. Otevření okna zahrnuje čas do dostupnosti první zprávy přes UI Automation. Start nového procesu nezaručuje studenou diskovou cache.
+
+| Klient | Start, medián z 5 | Přepnutí, medián z 50 | P95 přepnutí | Špička pracovní sady |
+|---|---:|---:|---:|---:|
+| Základ | 2 128 ms | 2 091 ms | 2 107 ms | 168,3 MB |
+| A | 2 006 ms | 2 095 ms | 2 114 ms | 168,1 MB |
+| B | 2 257 ms | 2 092 ms | 2 114 ms | 168,6 MB |
+
+U A trval nejpomalejší start 11 422 ms a nejpomalejší přepnutí 3 334 ms. Příčina není ověřená. Samostatná kalibrace základu naměřila v deseti pokusech medián 38,5 ms pro přečtení stávajícího stavu a 2 010 ms pro synchronní volání Invoke. To zahrnuje i čekání na aplikaci. Nelze z toho zjistit čas vykreslení na monitoru ani tvrdit, že model způsobil prodlevu. Testované klienty modely nespouštěly.
+
+Pro reprodukci vložte důvěryhodné release soubory Baseline.exe, MiniLM.exe a Qwen.exe do složky bin. V 64bitovém Windows PowerShellu 5.1 spusťte z kořene repozitáře
+
+```powershell
+.\scripts\benchmark.ps1 -Variant All -BinDir .\bin -OutputDir .\results
+.\scripts\benchmark.ps1 -Variant Baseline -Repeats 1 -Calibrate -BinDir .\bin -OutputDir .\calibration
+```
+
+[Benchmark](../scripts/benchmark.ps1) ukládá surová měření, kontrolní součty a souhrny do CSV a JSON. Používá výhradně umělé zprávy. Kontroluje deset postupných přepnutí v každém běhu, nikoli souběžnou dávku. Zbývá měření se zapojenými modely, při zátěži i delší nečinnosti.
+
+Samostatný test SQLite po opravě odpojení účtu zpracoval pět dávek po 1 000 a jednu po 10 000 umělých ID. Po restartu bylo při celkem 15 000 čteních nula opakovaných volání testovací funkce. Mediány čtení se pohybovaly mezi 0,30 a 0,34 ms. Testy pokrývají také odpojení z druhého procesu a zamítnutí opožděného výsledku po novém přihlášení. Databáze zatím běží mimo klienta.
+
 ## Následná kontrola pravidel
 
 Samostatné regresní testy nad syntetickým HTML kombinují barvu textu a pozadí, popis a cílovou doménu odkazu a adresu pro odpověď. Další ověřují, že běžný náhled newsletteru zůstává v rozboru a sám nezvyšuje riziko, že doména a jméno kolegy se vyhodnotí nezávisle a že SPF, DKIM a DMARC tvoří jednu skupinu důkazů. Tyto testy ověřují chování programu na zadaných příkladech. Nezvyšují počet nezávislých zpráv v tabulce přesnosti.
