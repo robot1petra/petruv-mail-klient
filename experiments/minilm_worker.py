@@ -21,10 +21,11 @@ def build_bank():
     return array.tobytes()
 
 
-def analyze():
+def analyze(encoder=None):
     from minilm_cpu import Encoder, margins
     # Load the model while the reader is idle, before consuming the single request.
-    encoder=Encoder(".",sys.argv[1]=="int8")
+    if encoder is None:
+        encoder=Encoder(".",sys.argv[1]=="int8")
     payload=sys.stdin.buffer.read(524289)
     if len(payload)>524288:
         raise ValueError()
@@ -69,6 +70,17 @@ if __name__=="__main__":
     try:
         if sys.argv[1:] == ["int8", "prepare-bank-v1"]:
             out = build_bank()
+        elif sys.argv[1:] == ["int8", "reader-v1"]:
+            # This job handles exactly one request. Preserve the encoder through
+            # the pipe flush and let Windows reclaim the private model mapping.
+            import os
+            from minilm_cpu import Encoder
+            model = Encoder(".", True)
+            out = json.dumps(analyze(model), allow_nan=False).encode("ascii")
+            if len(out) > 8192 or sys.stdout.buffer.write(out) != len(out):
+                raise ValueError()
+            sys.stdout.buffer.flush()
+            os._exit(0)
         else:
             out=json.dumps(analyze(),allow_nan=False).encode("ascii")
             if len(out)>65536:

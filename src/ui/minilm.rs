@@ -1,4 +1,4 @@
-//! Standalone experiment. No account, mailbox, message parser or network.
+//! Synthetic preview and opt-in isolated scoring of inspected message text.
 use super::{hbox, text};
 use crate::language::Language;
 use std::io::Read;
@@ -33,6 +33,40 @@ pub(super) fn enabled() -> bool {
     READY.get().is_some()
 }
 
+// Each Connection owns a separate cache. Only keyed fingerprints and numeric
+// scores survive a request. The mutex is used exclusively on background threads.
+#[derive(Default)]
+pub(super) struct Cache {
+    salt: std::collections::hash_map::RandomState,
+    entries: std::sync::Mutex<std::collections::HashMap<u64, Row>>,
+}
+
+impl Cache {
+    pub(super) fn check(
+        &self,
+        id: &str,
+        subject: &str,
+        body: &str,
+        compute: impl FnOnce(&str, &str) -> Option<Row>,
+    ) -> Option<Row> {
+        use std::hash::BuildHasher;
+        if id.is_empty() || id.len() > 4096 || subject.len() + body.len() > 256 * 1024 {
+            return None;
+        }
+        let key = self.salt.hash_one((id, subject, body));
+        let mut entries = self.entries.lock().ok()?;
+        if let Some(row) = entries.get(&key) {
+            return Some(*row);
+        }
+        let row = compute(subject, body)?;
+        if entries.len() >= 4096 {
+            entries.clear();
+        }
+        entries.insert(key, row);
+        Some(row)
+    }
+}
+
 pub(super) fn analyze(subject: &str, body: &str) -> Option<Row> {
     use std::io::Write;
     if !enabled() || body.trim().is_empty() || subject.len() + body.len() > 256 * 1024 {
@@ -61,6 +95,9 @@ pub(super) fn analyze(subject: &str, body: &str) -> Option<Row> {
     if data.len() > 524288 {
         return None;
     }
+    // A previous connection may still be draining a reply after cancellation.
+    static EXCHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = EXCHANGE.lock().ok()?;
     let mut out = std::io::stdout().lock();
     out.write_all(&(data.len() as u32).to_le_bytes()).ok()?;
     out.write_all(&data).ok()?;
@@ -297,6 +334,30 @@ impl Component for Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cache_deduplicates_concurrent_reads_per_account_and_visible_content() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let run = |_: &str, _: &str| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Some([0.1; 15])
+        };
+        let account = Cache::default();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| assert!(account.check("immutable", "a", "b", run).is_some()));
+            }
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(account.check("immutable", "a", "new", run).is_some());
+        assert!(account.check("other", "a", "b", run).is_some());
+        assert!(Cache::default().check("immutable", "a", "b", run).is_some());
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert!(account.check("failed", "a", "b", |_, _| None).is_none());
+        assert!(account.check("failed", "a", "b", run).is_some());
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
+    }
+
     #[test]
     fn frozen_cutoff_includes_equality_and_checks_every_topic() {
         let mut row = [-1.; 15];
