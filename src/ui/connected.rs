@@ -17,6 +17,7 @@ pub(super) struct Pictures {
 }
 
 pub(super) struct WorkingDraft {
+    pub sync: saving::State,
     pub item: Item,
     // Keep the original headers bound to this draft across list refreshes.
     pub original: Option<Rc<Item>>,
@@ -27,6 +28,7 @@ pub(super) struct WorkingDraft {
 
 #[derive(Default)]
 pub(super) struct Connection {
+    pub writer: Option<Arc<crate::graph::drafts::Writer>>,
     watch: Option<alerts::Watch>,
     pub writing: Option<WorkingDraft>,
     pub edit_version: u64,
@@ -258,6 +260,7 @@ impl Client {
                                     .eq_ignore_ascii_case(&account.data.address)
                         }) {
                             link.writing = None;
+                            link.writer = None;
                             link.watch = None;
                         }
                         link.body_task = None;

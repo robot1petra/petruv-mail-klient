@@ -4,6 +4,8 @@
 
 pub mod attachments;
 pub(crate) mod delivery;
+#[cfg(windows)]
+pub mod drafts;
 pub mod folders;
 #[cfg(any(test, windows))]
 pub(crate) mod images;

@@ -175,6 +175,10 @@ pub(crate) fn address_ok(raw: &str) -> bool {
 }
 
 fn recipients(item: &Item) -> Option<[Vec<String>; 3]> {
+    draft_recipients(item).filter(|lists| lists.iter().any(|l| !l.is_empty()))
+}
+
+pub(crate) fn draft_recipients(item: &Item) -> Option<[Vec<String>; 3]> {
     let mut seen = std::collections::HashSet::new();
     let mut lists: [Vec<String>; 3] = Default::default();
     for (field, raw) in lists.iter_mut().zip([&item.to, &item.cc, &item.bcc]) {
@@ -191,7 +195,7 @@ fn recipients(item: &Item) -> Option<[Vec<String>; 3]> {
             field.push(address.to_owned());
         }
     }
-    (!seen.is_empty() && seen.len() <= 500).then_some(lists)
+    (seen.len() <= 500).then_some(lists)
 }
 
 fn reply_targets(item: &Item, me: &str, aliases: &[String], all: bool) -> (String, String, bool) {
