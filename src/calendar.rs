@@ -92,6 +92,163 @@ pub(crate) mod layout {
     }
     pub(crate) const DAY: usize = 24 * 60;
 
+    // Keep the 24 clock labels fixed. Two dial ticks per minute let both
+    // occurrences of a repeated hour fit in that hour, in chronological order.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct ClockChange {
+        pub from: usize,
+        pub until: usize,
+        pub before: chrono::FixedOffset,
+        pub after: chrono::FixedOffset,
+    }
+
+    impl ClockChange {
+        pub fn skipped(self) -> bool {
+            self.after.local_minus_utc() > self.before.local_minus_utc()
+        }
+
+        // Probe unambiguous UTC instants, including zones east and west of UTC.
+        // Modern device zones have at most one transition in this three-day span.
+        pub fn find(
+            day: NaiveDate,
+            offset: impl Fn(chrono::NaiveDateTime) -> chrono::FixedOffset,
+        ) -> Option<Self> {
+            let midnight = day.and_time(NaiveTime::MIN);
+            let instant = |m| midnight + chrono::Duration::minutes(m);
+            let (mut lo, mut hi) = (-1440, 2880);
+            let before = offset(instant(lo));
+            let after = offset(instant(hi));
+            if before == after {
+                return None;
+            }
+            while hi - lo > 1 {
+                let mid = lo + (hi - lo) / 2;
+                if offset(instant(mid)) == before {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let local = |o: chrono::FixedOffset| {
+                (hi + i64::from(o.local_minus_utc()) / 60).clamp(0, DAY as i64) as usize
+            };
+            let (a, b) = (local(before), local(after));
+            (a != b).then_some(Self {
+                from: a.min(b),
+                until: a.max(b),
+                before,
+                after,
+            })
+        }
+    }
+
+    pub(crate) fn dial_tick<T: TimeZone>(
+        change: Option<ClockChange>,
+        t: &DateTime<T>,
+        round_up: bool,
+    ) -> usize {
+        let seconds = t.num_seconds_from_midnight();
+        let minute = (seconds / 60) as usize
+            + usize::from(round_up && (!seconds.is_multiple_of(60) || t.nanosecond() != 0));
+        if let Some(c) = change
+            && !c.skipped()
+            && (c.from..c.until).contains(&((seconds / 60) as usize))
+        {
+            let second = t.offset().fix() == c.after;
+            return c.from + minute + if second { c.until - c.from } else { 0 };
+        }
+        minute * 2
+    }
+
+    pub(crate) fn dial_span<T: TimeZone>(
+        day: NaiveDate,
+        change: Option<ClockChange>,
+        start: &DateTime<T>,
+        end: &DateTime<T>,
+    ) -> Option<Range<usize>> {
+        let ordinary = on_day(day, start, end)?;
+        if change.is_none() {
+            return Some(ordinary.start * 2..ordinary.end * 2);
+        }
+        let from = if start.date_naive() < day {
+            0
+        } else {
+            dial_tick(change, start, false)
+        };
+        let until = if end.date_naive() > day {
+            DAY * 2
+        } else {
+            dial_tick(change, end, true)
+        };
+        Some(from..until.max(from + 1).min(DAY * 2))
+    }
+
+    pub(crate) fn visible_arcs(
+        span: Range<usize>,
+        change: Option<ClockChange>,
+    ) -> impl Iterator<Item = Range<usize>> {
+        let gap = change
+            .filter(|c| c.skipped())
+            .map_or(DAY * 2..DAY * 2, |c| c.from * 2..c.until * 2);
+        [
+            span.start..span.end.min(gap.start),
+            span.start.max(gap.end)..span.end,
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+    }
+
+    #[test]
+    fn spring_transition_leaves_a_gap_and_no_phantom_arc() {
+        let parse = |s| DateTime::parse_from_rfc3339(s).unwrap();
+        let start = parse("2026-03-29T01:45:00+01:00");
+        let end = parse("2026-03-29T03:15:00+02:00");
+        let day = start.date_naive();
+        let boundary = parse("2026-03-29T01:00:00Z").naive_utc();
+        let zone = |utc| {
+            if utc < boundary {
+                *start.offset()
+            } else {
+                *end.offset()
+            }
+        };
+        let change = ClockChange::find(day, zone);
+        assert!(ClockChange::find(day.pred_opt().unwrap(), zone).is_none());
+        assert!(ClockChange::find(day.succ_opt().unwrap(), zone).is_none());
+        let parts = |end| {
+            visible_arcs(dial_span(day, change, &start, &end).unwrap(), change).collect::<Vec<_>>()
+        };
+        assert_eq!(parts(end), [210..240, 360..390]);
+        assert_eq!(parts(parse("2026-03-29T03:00:00+02:00")), vec![210..240; 1]);
+    }
+
+    #[test]
+    fn autumn_transition_orders_two_occurrences_and_preserves_real_overlap() {
+        let parse = |s| DateTime::parse_from_rfc3339(s).unwrap();
+        let start = parse("2026-10-25T02:55:00+02:00");
+        let end = parse("2026-10-25T02:05:00+01:00");
+        let day = start.date_naive();
+        let boundary = parse("2026-10-25T01:00:00Z").naive_utc();
+        let change = ClockChange::find(day, |utc| {
+            if utc < boundary {
+                *start.offset()
+            } else {
+                *end.offset()
+            }
+        });
+        assert_eq!(dial_span(day, change, &start, &end), Some(295..305));
+        let first = parse("2026-10-25T02:05:00+02:00");
+        let last = parse("2026-10-25T02:55:00+01:00");
+        assert_eq!(dial_tick(change, &first, false), 245);
+        assert_eq!(dial_tick(change, &end, false), 305);
+        let periods = [
+            dial_span(day, change, &first, &start).unwrap(),
+            dial_span(day, change, &end, &last).unwrap(),
+        ];
+        assert!(lanes(&periods).iter().all(|l| l.count == 1));
+        assert_eq!(lanes(&[245..300, 295..305])[0].count, 2);
+    }
+
     // Graph's end is exclusive. Clip at calendar dates, never at start + 24 hours.
     pub(crate) fn on_day<T: TimeZone>(
         day: NaiveDate,
