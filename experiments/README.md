@@ -18,11 +18,13 @@ Use only the blind JSONL as input. Keep labels separate. The generator produces 
 
 High and Critical count as alerts. Failures count as non-alerts including in the positive denominator. Report coverage alongside recall, FPR and simulations. A unit test simulates 1,000 timeouts and expects 300 misses. Never use these simulations to approve deployment.
 
+The split validator also compares body text after decoding HTML, removing formatting controls and ignoring punctuation and numbers. This catches simple relabeling across splits. It cannot rule out paraphrases, shared quoted threads or translated campaigns. Review family assignments independently.
+
 ## SQLite rehearsal (#102, #111)
 
 Run `python -B experiments/cache_probe.py .build/cache-probe-1` with a fresh output directory. It records individual operations in cache.csv and summaries in cache.json. Each run uses a temporary database with synthetic IDs, a stub verdict and no model. Five clean runs cover 1,000 unique IDs and one covers 10,000. Each restarts and reopens every ID while checking the stub count.
 
-Use only synthetic IDs. This prototype serializes work on one worker. Persistent rows keep digests of the account, immutable ID and model revision, variant, risk, status and truncation. An interrupted reservation stays Unknown. This is separate from the client. A Windows user-only directory, disconnect coordination with outstanding requests, client integration and independent process tests are still required.
+Use only synthetic IDs. This prototype serializes work on one worker. Persistent rows keep digests of the account, immutable ID and model revision, variant, risk, status and truncation. An interrupted reservation stays Unknown. A random generation per account prevents late results from overwriting new decisions after disconnect. Tests cover two connections and a disconnect from a separate process. The client must still stop queued tasks before their first reservation, use a Windows user-only directory and integrate the cache into its own worker.
 
 ## Model files
 
