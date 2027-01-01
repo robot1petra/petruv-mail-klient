@@ -21,8 +21,11 @@ class Cache:
     def __init__(self, path=":memory:"):
         self.lock=threading.RLock()
         self.blocked=set()
+        self.sessions={}
         self.db=sqlite3.connect(path,check_same_thread=False)
         self.db.execute("PRAGMA secure_delete=ON")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS sessions(
+          account BLOB PRIMARY KEY, generation BLOB NOT NULL) WITHOUT ROWID""")
         self.db.execute("""CREATE TABLE IF NOT EXISTS verdict(
           account BLOB NOT NULL, item BLOB NOT NULL, variant TEXT NOT NULL,
           revision BLOB NOT NULL, risk TEXT NOT NULL, status TEXT NOT NULL,
@@ -36,6 +39,19 @@ class Cache:
             if identity[0] in self.blocked:
                 return failed()
             with self.db:
+                # Take a write lock before checking the generation. Forgetting
+                # an account invalidates outstanding work across connections.
+                self.db.execute("BEGIN IMMEDIATE")
+                account_key=identity[0]
+                if account_key not in self.sessions:
+                    self.db.execute("INSERT OR IGNORE INTO sessions VALUES (?,randomblob(16))",
+                                    (account_key,))
+                    self.sessions[account_key]=self.db.execute(
+                        "SELECT generation FROM sessions WHERE account=?",(account_key,)).fetchone()[0]
+                generation=self.sessions[account_key]
+                if not self.db.execute("SELECT 1 FROM sessions WHERE account=? AND generation=?",
+                                       (account_key,generation)).fetchone():
+                    return failed()
                 inserted=self.db.execute("""INSERT OR IGNORE INTO verdict
                     VALUES (?,?,?,?,'Unknown','error',0)""",(*identity,key(revision))).rowcount
                 if not inserted:
@@ -50,14 +66,20 @@ class Cache:
             except Exception:
                 return failed()
             with self.db:
-                self.db.execute("""UPDATE verdict SET risk=?,status=?,truncated=?
-                    WHERE account=? AND item=? AND variant=?""",
-                    (result["risk"],result["status"],result["truncated"],*identity))
+                updated=self.db.execute("""UPDATE verdict SET risk=?,status=?,truncated=?
+                    WHERE account=? AND item=? AND variant=? AND EXISTS
+                    (SELECT 1 FROM sessions WHERE account=? AND generation=?)""",
+                    (result["risk"],result["status"],result["truncated"],*identity,
+                     account_key,generation)).rowcount
+                if updated!=1:
+                    return failed()
             return result
 
     def forget(self,account):
         with self.lock,self.db:
             self.blocked.add(key(account))
+            self.sessions.pop(key(account),None)
+            self.db.execute("DELETE FROM sessions WHERE account=?",(key(account),))
             self.db.execute("DELETE FROM verdict WHERE account=?",(key(account),))
 
     def close(self):
