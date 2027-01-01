@@ -256,7 +256,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $Case.attachmentVerified = $true
         }
         if ($Number -in 5,6,8) {
-            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA','RGB','PAPER','CLEAR','INK','LAYER')
+            $tokens = @('HIDDEN','DISPLAY','VISIBILITY','WHITE','LINK','OPACITY','SMALL','CLIP','OUTSIDE','CLASS','PARENT','ALPHA','RGB','PAPER','CLEAR','INK','LAYER','TITLE','DEFINITION','ALT')
             $count = if ($Number -eq 5) { $tokens.Count } elseif ($Number -eq 6) { 3 } else { 1 }
             $panel = Get-Sentinel $root 'InspectionPanel' $app.Id
             if (!$panel -or !$panel.Current.Name.EndsWith("($count)")) { throw 'Unexpected hidden content count.' }
@@ -337,6 +337,15 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $cond = [System.Windows.Automation.PropertyCondition]::new(
                 [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $contentId)
             $paragraphs = $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+            if ($Number -eq 5) {
+                $notices = [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'HtmlNotice')
+                foreach ($notice in $body.FindAll([System.Windows.Automation.TreeScope]::Descendants, $notices)) {
+                    if ($notice.Current.Name.Contains('SKRYTO_')) { throw 'Hidden content reached an embedded label.' }
+                    if ($notice.Current.Name.Contains('Popisek n') -and !$notice.Current.IsOffscreen -and
+                        $notice.Current.BoundingRectangle.IntersectsWith($rect)) { $seen['svg-label'] = $true }
+                }
+            }
             if ($Number -eq 9) {
                 foreach ($id in 'HtmlNotice','HtmlLinkTarget','HtmlLinkUnicode','LinkMismatch') {
                     $filter = [System.Windows.Automation.PropertyCondition]::new(
@@ -496,6 +505,7 @@ function Invoke-CaptureCase([int] $Number, [int] $Size, $Case) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $next)
             $page++
         } while ($true)
+        if ($FullScroll -and $Number -eq 5 -and !$seen.ContainsKey('svg-label')) { throw 'Missing visible SVG label.' }
         if ($FullScroll -and $Number -eq 12) {
             foreach ($index in 0,1) {
                 $review = Get-Sentinel $body "ReviewLink$index" $app.Id

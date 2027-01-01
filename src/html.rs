@@ -254,16 +254,40 @@ fn hidden(el: Element<'_>) -> bool {
     // Styles have already been resolved by inspection, including !important.
     el.attr("hidden").is_some()
 }
-fn attr_label(el: Element<'_>) -> String {
-    visible_text(
-        ["alt", "aria-label", "title", "placeholder", "name"]
-            .into_iter()
-            .filter_map(|k| el.attr(k))
-            .find(|v| !v.trim().is_empty())
-            .unwrap_or(""),
-    )
-}
 impl Builder {
+    // Read only inert text in an embedded label. Don't dispatch nested
+    // elements to the normal link, image or paragraph builders.
+    fn embedded_label(&self, el: Element<'_>) -> String {
+        let mut label = String::new();
+        for node in el.descendants() {
+            let Some(t) = node.value().as_text() else {
+                continue;
+            };
+            if self.suppression.contains(&std::ptr::from_ref(t).addr()) {
+                continue;
+            }
+            let mut allowed = false;
+            for ancestor in node.ancestors().filter_map(Element::wrap).take(80) {
+                if hidden(ancestor) || self.suppression.contains(&crate::inspection::key(ancestor))
+                {
+                    break;
+                }
+                if ancestor == el {
+                    allowed = true;
+                    break;
+                }
+                if !matches!(name(ancestor), "tspan" | "textPath" | "a") {
+                    break;
+                }
+            }
+            if allowed {
+                label.push_str(&visible_text(t));
+            } else if !label.is_empty() && !label.ends_with(' ') {
+                label.push(' ');
+            }
+        }
+        label.trim().to_owned()
+    }
     fn new(l: Language) -> Self {
         Self {
             l,
@@ -668,7 +692,9 @@ impl Builder {
         if block && !(self.marker_only && matches!(tag, "p" | "div")) {
             self.flush()
         }
-        let alt = attr_label(el);
+        let alt = crate::inspection::caption(el)
+            .map(visible_text)
+            .unwrap_or_default();
         match tag {
             "br" => {
                 self.add(
@@ -773,14 +799,6 @@ impl Builder {
                 let captioned = ["submit", "reset", "button"]
                     .iter()
                     .any(|t| kind.eq_ignore_ascii_case(t));
-                let caption = if captioned {
-                    el.attr("value")
-                        .filter(|v| !v.trim().is_empty())
-                        .map(visible_text)
-                        .unwrap_or(alt)
-                } else {
-                    alt
-                };
                 let label = if tag == "form" {
                     l.pick(
                         "Formulář je neaktivní, aby nemohl odeslat vaše údaje.",
@@ -797,14 +815,14 @@ impl Builder {
                         "Disabled field, data entry in messages is blocked",
                     )
                 };
-                self.note(label, &caption, None);
+                self.note(label, &alt, None);
                 self.children(el, s);
             }
             "iframe" | "object" | "embed" | "svg" | "audio" | "video" | "canvas" | "math" => {
                 let title = if alt.is_empty() {
                     el.child_elements()
                         .find(|e| name(*e) == "title")
-                        .map(|e| visible_text(&e.text().collect::<String>()))
+                        .map(|e| self.embedded_label(e))
                         .unwrap_or_default()
                 } else {
                     alt
@@ -824,7 +842,10 @@ impl Builder {
                             && !hidden(*e)
                             && !omitted.contains(&crate::inspection::key(*e))
                     }) {
-                        self.children(label, s);
+                        let description = self.embedded_label(label);
+                        if !description.is_empty() {
+                            self.note(l.pick("Popisek SVG", "SVG label"), &description, None);
+                        }
                     }
                 }
                 if matches!(tag, "iframe" | "video" | "audio" | "object" | "canvas") {
@@ -1677,6 +1698,11 @@ pub fn plain(blocks: &[Block]) -> String {
         .iter()
         .enumerate()
         .filter_map(|(i, block)| {
+            // The inspection panel is outside the message. Even its separator
+            // must not change the last line of the plain projection.
+            if matches!(block, Block::Inspection { .. }) {
+                return None;
+            }
             // Only the plain projection prints destinations alongside body text.
             if let Block::Link(link) = block
                 && link.label == link.target
@@ -2836,6 +2862,9 @@ mod tests {
                 "CLEAR",
                 "INK",
                 "LAYER",
+                "TITLE",
+                "DEFINITION",
+                "ALT",
             ];
             assert_eq!(entries.len(), names.len());
             for (e, name) in entries.iter().zip(names) {
@@ -2849,6 +2878,57 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn embedded_labels_are_inert_and_respect_suppressed_text() {
+        for lang in [Cs, En] {
+            let mut blocks = convert(
+                r#"<p>Before</p><svg>
+            <title hidden>PRIVATE-TITLE</title>
+            <defs><text>PRIVATE-DEFINITION</text></defs>
+            <text>12<tspan style="display:none">PRIVATE-HIDDEN</tspan>34<a href="https://unused.example"> EUR</a></text>
+            <desc>Diagram</desc></svg><p>After</p>"#,
+                lang,
+            );
+            assert!(validate(&mut blocks));
+            let body = plain(&blocks);
+            assert!(!body.contains("PRIVATE") && !body.contains("unused.example"));
+            assert!(body.contains("12 34 EUR") && body.contains("Diagram"));
+            assert!(!blocks.iter().any(|b| matches!(b, Block::Link(_))));
+            assert_eq!(citation(&blocks), "Before\nAfter");
+            assert!(
+                matches!(blocks.last(),Some(Block::Inspection{entries,..}) if entries.len()==3)
+            );
+        }
+    }
+
+    #[test]
+    fn captions_use_only_displayed_attributes_and_report_unicode() {
+        let mut blocks = convert(
+            r#"<p>Start</p><img hidden alt="PRIVATE-IMAGE">
+        <input type="password" name="PRIVATE-NAME" value="PRIVATE-VALUE">
+        <video title="Demo&#x202e; clip"></video><img aria-label="Logo&#x200b; label">
+        <input type="submit" value="Send&#x202e; now"><p>End</p>"#,
+            En,
+        );
+        assert!(validate(&mut blocks));
+        let body = plain(&blocks);
+        assert!(!body.contains("PRIVATE"));
+        assert_eq!(citation(&blocks), "Start\nEnd");
+        let Some(Block::Inspection { entries, .. }) = blocks.last() else {
+            panic!()
+        };
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].text, "PRIVATE-IMAGE");
+        for (entry, expected) in entries[1..].iter().zip([
+            "Demo[U+202E] clip",
+            "Logo[U+200B] label",
+            "Send[U+202E] now",
+        ]) {
+            assert_eq!(entry.text, expected);
+            assert!(body.contains(expected));
+        }
+    }
+
     #[test]
     fn inert_controls_keep_only_visible_button_values_and_separate_choices() {
         let input = r#"<form type="hidden"><select><option>First</option><option>Last</option></select>

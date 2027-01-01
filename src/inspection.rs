@@ -26,6 +26,48 @@ pub(crate) struct Report {
 pub(crate) fn key(el: Element<'_>) -> usize {
     std::ptr::from_ref(el.value()).addr()
 }
+// Share the label selection with the reader. A control's internal name and
+// ordinary input values are not captions and must never enter the report.
+pub(crate) fn caption(el: Element<'_>) -> Option<&str> {
+    let tag = el.value().name();
+    if tag == "input" {
+        let kind = el.attr("type").unwrap_or_default();
+        if kind.eq_ignore_ascii_case("hidden") {
+            return None;
+        }
+        if ["submit", "reset", "button"]
+            .iter()
+            .any(|t| kind.eq_ignore_ascii_case(t))
+            && let Some(value) = el.attr("value").filter(|v| !v.trim().is_empty())
+        {
+            return Some(value);
+        }
+    }
+    if !matches!(
+        tag,
+        "img"
+            | "a"
+            | "form"
+            | "button"
+            | "select"
+            | "textarea"
+            | "input"
+            | "iframe"
+            | "object"
+            | "embed"
+            | "svg"
+            | "audio"
+            | "video"
+            | "canvas"
+            | "math"
+    ) {
+        return None;
+    }
+    ["alt", "aria-label", "title", "placeholder"]
+        .into_iter()
+        .filter_map(|k| el.attr(k))
+        .find(|v| !v.trim().is_empty())
+}
 fn joining(c: char) -> bool {
     matches!(c,'\u{0600}'..='\u{08ff}'|'\u{0900}'..='\u{0dff}') && c.is_alphabetic()
 }
@@ -554,35 +596,43 @@ fn subtree_reason(el: Element<'_>, p: &Props, lang: Language) -> Option<&'static
             .parse::<f32>()
             .is_ok_and(|x| x <= -500.)
     };
-    Some(if el.attr("hidden").is_some() {
-        lang.pick("Prvek má nastavené skrytí", "Element marked as hidden")
-    } else if v("display") == "none" {
-        lang.pick(
-            "Styl vypíná zobrazení prvku",
-            "Style removes the element from view",
-        )
-    } else if matches!(v("visibility"), "hidden" | "collapse") {
-        lang.pick("Styl skrývá obsah prvku", "Style hides the content")
-    } else if v("mso-hide") == "all" {
-        lang.pick("Skryto pro Outlook", "Hidden in Outlook")
-    } else if zero(v("opacity")) {
-        lang.pick("Nulová neprůhlednost", "Zero opacity")
-    } else if (v("overflow") == "hidden"
-        && ["width", "height", "max-width", "max-height"]
-            .iter()
-            .any(|k| zero(v(k))))
-        || empty_rect(v("clip")) == Some(true)
-        || clipped(v("clip-path")) == Some(true)
-    {
-        lang.pick("Úplné oříznutí", "Fully clipped")
-    } else if far(v("text-indent"))
-        || (matches!(v("position"), "absolute" | "fixed" | "relative")
-            && (far(v("left")) || far(v("top"))))
-    {
-        lang.pick("Mimo viditelnou plochu", "Off screen")
-    } else {
-        return None;
-    })
+    Some(
+        if matches!(
+            el.value().name(),
+            "defs" | "symbol" | "clipPath" | "mask" | "pattern" | "marker" | "metadata"
+        ) && el.value().name.ns.as_ref() == "http://www.w3.org/2000/svg"
+        {
+            lang.pick("Interní definice SVG", "Internal SVG definition")
+        } else if el.attr("hidden").is_some() {
+            lang.pick("Prvek má nastavené skrytí", "Element marked as hidden")
+        } else if v("display") == "none" {
+            lang.pick(
+                "Styl vypíná zobrazení prvku",
+                "Style removes the element from view",
+            )
+        } else if matches!(v("visibility"), "hidden" | "collapse") {
+            lang.pick("Styl skrývá obsah prvku", "Style hides the content")
+        } else if v("mso-hide") == "all" {
+            lang.pick("Skryto pro Outlook", "Hidden in Outlook")
+        } else if zero(v("opacity")) {
+            lang.pick("Nulová neprůhlednost", "Zero opacity")
+        } else if (v("overflow") == "hidden"
+            && ["width", "height", "max-width", "max-height"]
+                .iter()
+                .any(|k| zero(v(k))))
+            || empty_rect(v("clip")) == Some(true)
+            || clipped(v("clip-path")) == Some(true)
+        {
+            lang.pick("Úplné oříznutí", "Fully clipped")
+        } else if far(v("text-indent"))
+            || (matches!(v("position"), "absolute" | "fixed" | "relative")
+                && (far(v("left")) || far(v("top"))))
+        {
+            lang.pick("Mimo viditelnou plochu", "Off screen")
+        } else {
+            return None;
+        },
+    )
 }
 // Colour can be overridden on a child. This is different from an
 // ancestor with opacity:0, clipping, or display:none.
@@ -721,6 +771,16 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         let parent = el.parent().and_then(Element::wrap).map(key);
         if parent.is_some_and(|p| report.suppressed.contains(&p)) {
             report.suppressed.insert(key(el));
+            if el.value().name() == "img"
+                && let Some(label) = caption(el)
+            {
+                report.add(
+                    pos + 1,
+                    lang.pick("Obrázek ve skrytém prvku", "Image in hidden element"),
+                    label,
+                    false,
+                );
+            }
             continue;
         }
         if matches!(el.value().name(), "script" | "style" | "head" | "template") {
@@ -884,6 +944,11 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         }
         if let Some(why) = subtree.or(hidden_text) {
             report.suppressed.insert(key(el));
+            if el.value().name() == "img"
+                && let Some(label) = caption(el)
+            {
+                report.add(pos + 1, why, label, false);
+            }
             let text = el.text().collect::<String>();
             if !text.trim().is_empty() {
                 let preview = !visible_body
@@ -922,7 +987,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                     .as_text()
                     .map(|t| (t.as_ref(), Some(std::ptr::from_ref(t).addr())))
             })
-            .chain(el.attr("alt").map(|v| (v, None)))
+            .chain(caption(el).map(|v| (v, None)))
         {
             if mark(raw) != raw {
                 let index = report.entries.len();
