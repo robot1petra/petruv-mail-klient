@@ -2131,9 +2131,18 @@ try {
         Assert-EventNotes
         Invoke-PilotButton 'PilotEventBack'
         $today = (Wait-PilotControl 'DayDate').Current.Name
+        $stage = 'checking the selected morning event after leaving its detail'
+        $selectedPrefix = if ($Lang -eq 'cs') { "Vybr$([char]225)no " } else { 'Selected ' }
+        $marked = @(Get-PilotElements 'SpiralEvent' | Where-Object { $_.Current.Name.StartsWith($selectedPrefix) })
+        if ($marked.Count -ne 1 -or $marked[0].Current.Name -notlike '*09:00*Demo*09*' -or
+            @(Get-PilotElements 'SpiralRowMark').Count -ne 1) {throw 'Expected one marked row.'}
+        Write-Host 'PASS  Spiral marks only the opened morning event on return.'
         Invoke-PilotButton 'DayNext'
         if ((Wait-PilotControl 'DayDate').Current.Name -eq $today) { throw 'Date unchanged.' }
         Assert-DayBoundary 'spiral-next'
+        if ((Get-PilotElements 'SpiralRowMark') -or
+            (Get-PilotElements 'SpiralEvent' | Where-Object { $_.Current.Name.StartsWith($selectedPrefix) })) {throw 'Stale selection on next day.'}
+        Write-Host 'PASS  Changing the spiral date clears selection.'
         Invoke-PilotButton 'DayToday'
         if ((Wait-PilotControl 'DayDate').Current.Name -ne $today) { throw 'Date mismatch.' }
         Invoke-PilotButton 'PilotAgenda'

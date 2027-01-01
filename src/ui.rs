@@ -27,6 +27,7 @@ pub enum Command {
     Period(i8),
     Clock,
     SelectEvent(Option<String>),
+    SpiralMark(u64, u64, Option<String>),
     Account(usize),
     Mail(u64, Action),
     RowMove(u64, u64, usize, Folder),
@@ -52,6 +53,8 @@ pub struct Client {
     spiral: bool,
     clock: Option<ComponentTask>,
     selected_event: Option<String>,
+    spiral_mark: Option<String>,
+    spiral_preview: Option<String>,
     folded: bool,
     addresses: bool,
     initials: bool,
@@ -177,6 +180,8 @@ impl Component for Client {
             spiral: false,
             clock: None,
             selected_event: None,
+            spiral_mark: None,
+            spiral_preview: None,
             folded: false,
             addresses: false,
             initials: true,
@@ -197,7 +202,11 @@ impl Component for Client {
     fn update(&mut self, cmd: Command, cx: &ComponentContext<Self>) {
         if !matches!(
             &cmd,
-            Command::Resize(_) | Command::ConfirmLink(_) | Command::Ignore | Command::Clock
+            Command::Resize(_)
+                | Command::ConfirmLink(_)
+                | Command::Ignore
+                | Command::Clock
+                | Command::SpiralMark(..)
         ) {
             self.review = None;
         }
@@ -268,6 +277,7 @@ impl Component for Client {
                 }
             }
             Command::Calendar(value) => {
+                self.clear_spiral_mark();
                 self.connection.refreshed = false;
                 if !value && self.connection.account.is_some() {
                     self.connection.body_task = None;
@@ -288,6 +298,9 @@ impl Component for Client {
                 }
             }
             Command::Day(day) => {
+                if self.period.selected != day {
+                    self.clear_spiral_mark();
+                }
                 self.spiral = true;
                 let first = self.period.first;
                 self.period = self.period.select(day);
@@ -298,6 +311,7 @@ impl Component for Client {
                 self.schedule_clock(cx);
             }
             Command::Period(direction) => {
+                self.clear_spiral_mark();
                 self.select_event(None, cx);
                 self.period = if direction == 0 {
                     calendar::Period::new(chrono::Local::now().date_naive(), self.period.week)
@@ -312,6 +326,7 @@ impl Component for Client {
                 }
             }
             Command::Week(value) => {
+                self.clear_spiral_mark();
                 self.spiral = false;
                 self.clock = None;
                 let first = self.period.first;
@@ -321,8 +336,26 @@ impl Component for Client {
                     self.load_period(cx);
                 }
             }
-            Command::SelectEvent(id) => self.select_event(id, cx),
+            Command::SelectEvent(id) => {
+                self.select_event(id, cx);
+                self.spiral_preview = None;
+                if self.spiral && self.selected_event.is_some() {
+                    self.spiral_mark.clone_from(&self.selected_event);
+                }
+            }
+            Command::SpiralMark(epoch, request, id) => {
+                if self.calendar
+                    && self.spiral
+                    && self.selected_event.is_none()
+                    && self.session.epoch == epoch
+                    && self.connection.event_request == request
+                    && self.connection.period_task.is_none()
+                {
+                    self.spiral_preview = id;
+                }
+            }
             Command::Account(i) => {
+                self.clear_spiral_mark();
                 self.connection.pictures = Default::default();
                 self.logo = false;
                 self.select_event(None, cx);

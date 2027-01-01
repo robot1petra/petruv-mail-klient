@@ -4,6 +4,11 @@ use crate::calendar::layout::{day_label, lanes, on_day, point};
 use chrono::{Days, Local, TimeZone, Timelike};
 
 impl Client {
+    pub(super) fn clear_spiral_mark(&mut self) {
+        self.spiral_mark = None;
+        self.spiral_preview = None;
+    }
+
     pub(super) fn day_view(&self, cx: &Ctx) -> View {
         let lang = self.lang;
         let now = Local::now();
@@ -100,6 +105,10 @@ impl Client {
             );
         }
         let mut hits = Vec::new();
+        let epoch = self.session.epoch;
+        let request = self.connection.event_request;
+        let marked = self.spiral_preview.as_ref().or(self.spiral_mark.as_ref());
+        let mut marker = None;
         let mut upcoming = false;
         for (e, p) in today {
             let title = if e.subject.is_empty() {
@@ -123,35 +132,58 @@ impl Client {
                 upcoming = true;
                 label = format!("{} · {label}", lang.pick("Další", "Next"))
             }
+            let selected = marked == Some(&e.id);
+            let announce = if selected {
+                format!("{} · {label}", lang.pick("Vybráno", "Selected"))
+            } else {
+                label.clone()
+            };
             let button = Button::new()
                 .automation_id("SpiralEvent")
-                .automation_name(&label)
+                .automation_name(&announce)
+                .style(if selected || (next && marked.is_none()) {
+                    ButtonStyle::Accent
+                } else {
+                    ButtonStyle::Default
+                })
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .horizontal_content_alignment(HorizontalAlignment::Left)
                 .padding(Thickness::xy(12., 10.))
                 .content(
-                    TextBlock::new()
-                        .text(&label)
-                        .text_wrapping(TextWrapping::Wrap),
+                    Grid::new().columns([G::Pixel(22.), G::STAR]).children((
+                        TextBlock::new()
+                            .text(if selected { "◎" } else { "" })
+                            .automation_id(if selected { "SpiralRowMark" } else { "" })
+                            .vertical_alignment(VerticalAlignment::Center),
+                        TextBlock::new()
+                            .grid_column(1)
+                            .text(&label)
+                            .text_wrapping(TextWrapping::Wrap),
+                    )),
                 )
                 .on_click(cx.message(Command::SelectEvent(Some(e.id.clone()))));
+            let focus = Command::SpiralMark(epoch, request, Some(e.id.clone()));
+            let hover = focus.clone();
+            let button =
+                Border::new()
+                    .on_got_focus(cx.callback(move |_: FocusEventInfo| focus.clone()))
+                    .on_pointer_entered(cx.callback(move |_: PointerEventInfo| hover.clone()))
+                    .on_pointer_exited(cx.callback(move |_: PointerEventInfo| {
+                        Command::SpiralMark(epoch, request, None)
+                    }))
+                    .content(button);
             if e.all_day {
                 page.push(button.into());
                 continue;
             }
-            rows.push(
-                button
-                    .style(if next {
-                        ButtonStyle::Accent
-                    } else {
-                        ButtonStyle::Default
-                    })
-                    .into(),
-            );
+            rows.push(button.into());
             let Some(lane) = tracks.next() else { continue };
             let band = side * 0.055;
             let width = band / lane.count as f64;
             let offset = -band / 2. + (lane.index as f64 + 0.5) * width;
+            if selected {
+                marker = Some(point((p.start + p.end) as f64 / 2., side, offset));
+            }
             // Cap line count even for a pathological number of simultaneous meetings.
             let step = (timed.len() / 8 + 3).min(30);
             for m in p.clone().step_by(step) {
@@ -170,7 +202,15 @@ impl Client {
                     b,
                     (width - 1.).max(1.),
                     brush,
-                    if e.end < now { 0.52 } else { 1. },
+                    if selected {
+                        1.
+                    } else if e.end < now {
+                        0.52
+                    } else if marked.is_some() {
+                        0.72
+                    } else {
+                        1.
+                    },
                 ));
                 hits.push((
                     (a.0 + b.0) * 0.5,
@@ -211,6 +251,20 @@ impl Client {
                     .into(),
             );
         }
+        if let Some((x, y)) = marker {
+            dial.push(
+                Ellipse::new()
+                    .width(14.)
+                    .height(14.)
+                    .automation_id("SpiralArcMark")
+                    .fill(ThemeBrush::SolidBackground)
+                    .stroke(ThemeBrush::PrimaryText)
+                    .stroke_thickness(3.)
+                    .canvas_left(x - 7.)
+                    .canvas_top(y - 7.)
+                    .into(),
+            );
+        }
         for hour in 0..24 {
             if let Some(t) = date.and_hms_opt(hour, 30, 0) {
                 let notice = match Local.from_local_datetime(&t) {
@@ -229,6 +283,21 @@ impl Client {
         if rows.is_empty() {
             rows.push(text(lang.pick("Žádné časované události", "No timed events")).into())
         }
+        // Hover and press must resolve the same lane at overlaps. Avoid sending
+        // a render request for every pixel while moving along a single arc.
+        let nearest = move |e: PointerEventInfo| {
+            hits.iter()
+                .filter_map(|(x, y, r, id)| {
+                    let d = (x - e.x).hypot(y - e.y);
+                    (d <= *r).then_some((d, id))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, id)| id.clone())
+        };
+        let nearest = Rc::new(nearest);
+        let hover = nearest.clone();
+        let sender = cx.sender();
+        let preview = self.spiral_preview.clone();
         let graph = Border::new()
             .width(side)
             .height(side)
@@ -242,17 +311,19 @@ impl Client {
                     .is_hit_test_visible(false)
                     .children(dial),
             )
+            .on_pointer_moved(RoutedCallback::new(move |e: PointerEventInfo| {
+                let id = hover(e);
+                if id != preview {
+                    // A preview can be dropped if the window is already closing.
+                    let _ = sender.send(Command::SpiralMark(epoch, request, id));
+                }
+                false
+            }))
+            .on_pointer_exited(
+                cx.callback(move |_: PointerEventInfo| Command::SpiralMark(epoch, request, None)),
+            )
             .on_pointer_pressed(cx.callback(move |e: PointerEventInfo| {
-                let nearest = hits
-                    .iter()
-                    .filter_map(|(x, y, r, id)| {
-                        let d = (x - e.x).hypot(y - e.y);
-                        (d <= *r).then_some((d, id))
-                    })
-                    .min_by(|a, b| a.0.total_cmp(&b.0));
-                nearest.map_or(Command::Ignore, |(_, id)| {
-                    Command::SelectEvent(Some(id.clone()))
-                })
+                nearest(e).map_or(Command::Ignore, |id| Command::SelectEvent(Some(id)))
             }));
         let schedule = StackPanel::new().spacing(8.).children(rows);
         if self.width >= 810. {
