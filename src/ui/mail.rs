@@ -796,42 +796,48 @@ impl Client {
             }
             let pictures = &self.connection.pictures;
             if read_only && !crate::graph::images::ids(blocks).is_empty() {
-                if pictures.failed {
-                    pieces.push(
-                        text(l.pick(
-                            "Vložené obrázky nelze bezpečně zobrazit.",
-                            "Inline images could not be displayed safely.",
-                        ))
-                        .automation_id("InlineError")
-                        .into(),
-                    );
+                // Retain the same slot through both the worker and native
+                // ImageOpened callbacks. Removing it for one frame remounts
+                // every following sibling, including the selected text.
+                let status: View = if pictures.failed {
+                    text(l.pick(
+                        "Vložené obrázky nelze bezpečně zobrazit.",
+                        "Inline images could not be displayed safely.",
+                    ))
+                    .automation_id("InlineError")
+                    .into()
                 } else if pictures.task.is_some() {
-                    pieces.push(
-                        text(l.pick("Kontroluji vložené obrázky…", "Checking inline images…"))
-                            .automation_id("InlineBusy")
-                            .into(),
-                    );
+                    text(l.pick("Kontroluji vložené obrázky…", "Checking inline images…"))
+                        .automation_id("InlineBusy")
+                        .into()
                 } else if pictures.data.is_empty() {
                     let caption = l.pick("Zobrazit vložené obrázky", "Show inline images");
-                    pieces.push(
-                        Button::new()
-                            .automation_id("ShowInline")
-                            .automation_name(caption)
-                            .content(text(caption).is_text_selection_enabled(false))
-                            .on_click(cx.message(Command::Network(connected::Request::ShowInline(
-                                self.session.epoch,
-                                self.connection.body_request,
-                                i,
-                            ))))
-                            .into(),
-                    );
-                } else if pictures.opened.len() == pictures.data.len() {
-                    pieces.push(
-                        text(l.pick("Vložené obrázky zobrazeny", "Inline images displayed"))
-                            .automation_id("InlineRendered")
-                            .into(),
-                    );
-                }
+                    Button::new()
+                        .automation_id("ShowInline")
+                        .automation_name(caption)
+                        .content(text(caption).is_text_selection_enabled(false))
+                        .on_click(cx.message(Command::Network(connected::Request::ShowInline(
+                            self.session.epoch,
+                            self.connection.body_request,
+                            i,
+                        ))))
+                        .into()
+                } else if pictures.opened.len() < pictures.data.len() {
+                    text(l.pick("Zobrazuji vložené obrázky…", "Displaying inline images…"))
+                        .automation_id("InlineBusy")
+                        .into()
+                } else {
+                    text(l.pick("Vložené obrázky zobrazeny", "Inline images displayed"))
+                        .automation_id("InlineRendered")
+                        .into()
+                };
+                pieces.push(
+                    Border::new()
+                        .min_height(36.)
+                        .horizontal_alignment(HorizontalAlignment::Left)
+                        .content(status)
+                        .into(),
+                );
             }
             // A 600 DIP newsletter column inside 18 DIP padding and a 1 DIP stroke.
             let column_limit = if document::is_newsletter(blocks) {
