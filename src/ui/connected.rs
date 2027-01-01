@@ -468,11 +468,11 @@ impl Client {
                 else {
                     return;
                 };
-                let ids = crate::graph::images::ids(doc);
-                if ids.is_empty() || ids.len() > 10 {
+                let crate::graph::images::InlineIds::Ready(ids) = crate::graph::images::ids(doc)
+                else {
                     link.pictures.failed = true;
                     return;
-                }
+                };
                 link.pictures.failed = false;
                 link.pictures.task = Some(cx.spawn_background(move |_| {
                     Command::Network(InlineReady(
