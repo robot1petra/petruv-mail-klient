@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory)][string]$Exe,
     [ValidateSet('cs','en')][string]$Lang='cs',
     [string]$Scores

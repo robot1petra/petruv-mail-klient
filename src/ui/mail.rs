@@ -942,34 +942,10 @@ impl Client {
             }
             let copy = crate::html::citation(blocks);
             if !copy.is_empty() {
-                let label = l.pick("Vybrat text pro kopírování", "Select text to copy");
-                let field = TextBox::new()
-                    .automation_id("SafeSelection")
-                    .automation_name(label)
-                    .text(&copy)
-                    .accepts_return(true)
-                    .is_read_only(true)
-                    .text_wrapping(TextWrapping::Wrap)
-                    .min_height(110.)
-                    .max_height(280.);
-                pieces.push(
-                    Expander::new()
-                        .automation_id("CopyPanel")
-                        .automation_name(label)
-                        .header(inline(label))
-                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
-                        .content(
-                            StackPanel::new().spacing(8.).children((
-                                text(l.pick(
-                                    "Označte část textu nebo stiskněte Ctrl+A a poté Ctrl+C.",
-                                    "Select a passage or press Ctrl+A, then Ctrl+C.",
-                                ))
-                                .font_size(13.),
-                                field,
-                            )),
-                        )
-                        .into(),
-                );
+                pieces.push(View::component::<ReaderPanel>(PanelInput::Copy(
+                    l,
+                    copy.into(),
+                )));
             }
         } else if read_only {
             if self.connection.body_task.is_some() {
@@ -1592,6 +1568,121 @@ fn plain_notices(locations: &crate::inspection::Locations, l: Language, pieces: 
     );
 }
 
+// Native TextBoxes are expensive even inside a collapsed Expander. Mount them
+// on first use and keep them stable through later updates of this message.
+// The reader's keyed scroll surface owns the lifetime of these components.
+#[derive(Clone, PartialEq)]
+enum PanelInput {
+    Copy(Language, Rc<str>),
+    Findings(Language, Rc<[crate::inspection::Finding]>),
+}
+
+#[derive(Default)]
+struct ReaderPanel {
+    opened: bool,
+}
+
+impl Component for ReaderPanel {
+    type Input = PanelInput;
+    type Message = bool;
+
+    fn create(_: &PanelInput, _: &ComponentContext<Self>) -> Self {
+        Self::default()
+    }
+
+    fn update(&mut self, expanded: bool, _: &ComponentContext<Self>) {
+        self.opened |= expanded;
+    }
+
+    fn view(&self, input: &PanelInput, cx: &mut ViewContext<Self>) -> View {
+        let expander = Expander::new()
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .on_is_expanded_changed(cx.callback(|expanded| expanded));
+        match input {
+            PanelInput::Copy(l, copy) => {
+                let label = l.pick("Vybrat text pro kopírování", "Select text to copy");
+                let panel = expander
+                    .automation_id("CopyPanel")
+                    .automation_name(label)
+                    .header(inline(label));
+                if !self.opened {
+                    return panel.content(StackPanel::new()).into();
+                }
+                let field = TextBox::new()
+                    .automation_id("SafeSelection")
+                    .automation_name(label)
+                    .text(copy.as_ref())
+                    .accepts_return(true)
+                    .is_read_only(true)
+                    .text_wrapping(TextWrapping::Wrap)
+                    .min_height(110.)
+                    .max_height(280.);
+                panel
+                    .content(
+                        StackPanel::new().spacing(8.).children((
+                            text(l.pick(
+                                "Označte část textu nebo stiskněte Ctrl+A a poté Ctrl+C.",
+                                "Select a passage or press Ctrl+A, then Ctrl+C.",
+                            ))
+                            .font_size(13.),
+                            field,
+                        )),
+                    )
+                    .into()
+            }
+            PanelInput::Findings(l, entries) => {
+                let label = format!(
+                    "{} ({})",
+                    l.pick("Zobrazit skrytý obsah", "Show hidden content"),
+                    entries.len()
+                );
+                let panel = expander
+                    .automation_id("InspectionPanel")
+                    .automation_name(&label)
+                    .header(text(&label).is_text_selection_enabled(false));
+                if !self.opened {
+                    return panel.content(StackPanel::new()).into();
+                }
+                let details = entries
+                    .iter()
+                    .map(|e| {
+                        let kind = if e.preview {
+                            l.pick("Informace · možný náhled", "Info · possible preview")
+                        } else {
+                            l.pick("Upozornění", "Warning")
+                        };
+                        let description = format!(
+                            "{kind} · {} {} · {}",
+                            l.pick("Prvek", "Element"),
+                            e.position,
+                            e.reason,
+                        );
+                        // Keep trusted metadata outside the selectable value.
+                        // TextBox supports keyboard navigation and plain copy.
+                        TextBox::new()
+                            .automation_id("InspectionFinding")
+                            .automation_name(&description)
+                            .header(
+                                text(&description)
+                                    .font_size(14.)
+                                    .is_text_selection_enabled(false),
+                            )
+                            .text(&e.text)
+                            .is_read_only(true)
+                            .accepts_return(true)
+                            .text_wrapping(TextWrapping::Wrap)
+                            .max_height(240.)
+                            .into()
+                    })
+                    .collect::<Vec<View>>();
+                panel
+                    .content(StackPanel::new().spacing(12.).children(details))
+                    .into()
+            }
+        }
+    }
+}
+
 fn reader_notices(blocks: &[crate::html::Block], l: Language, pieces: &mut Vec<View>) {
     if crate::html::images_without_text(blocks) {
         pieces.push(Border::new().background(ThemeBrush::CardBackground).padding(12.).corner_radius(6.)
@@ -1640,52 +1731,10 @@ fn reader_notices(blocks: &[crate::html::Block], l: Language, pieces: &mut Vec<V
                         .into(),
                     );
                 }
-                let label = format!(
-                    "{} ({})",
-                    l.pick("Zobrazit skrytý obsah", "Show hidden content"),
-                    entries.len()
-                );
-                let details = entries
-                    .iter()
-                    .map(|e| {
-                        let kind = if e.preview {
-                            l.pick("Informace · možný náhled", "Info · possible preview")
-                        } else {
-                            l.pick("Upozornění", "Warning")
-                        };
-                        let description = format!(
-                            "{kind} · {} {} · {}",
-                            l.pick("Prvek", "Element"),
-                            e.position,
-                            e.reason,
-                        );
-                        // Keep trusted metadata outside the selectable value.
-                        // TextBox supports keyboard navigation and plain copy.
-                        TextBox::new()
-                            .automation_id("InspectionFinding")
-                            .automation_name(&description)
-                            .header(
-                                text(&description)
-                                    .font_size(14.)
-                                    .is_text_selection_enabled(false),
-                            )
-                            .text(&e.text)
-                            .is_read_only(true)
-                            .accepts_return(true)
-                            .text_wrapping(TextWrapping::Wrap)
-                            .max_height(240.)
-                            .into()
-                    })
-                    .collect::<Vec<View>>();
-                pieces.push(
-                    Expander::new()
-                        .automation_id("InspectionPanel")
-                        .automation_name(&label)
-                        .header(text(&label).is_text_selection_enabled(false))
-                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
-                        .content(StackPanel::new().spacing(12.).children(details))
-                        .into(),
-                );
+                pieces.push(View::component::<ReaderPanel>(PanelInput::Findings(
+                    l,
+                    entries.as_slice().into(),
+                )));
             }
         }
     }
