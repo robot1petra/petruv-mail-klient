@@ -54,6 +54,55 @@ class CacheTest(unittest.TestCase):
             self.assertEqual(c.decide("a","i","A","v2",interrupted),failed())
             c.close()
 
+    def test_reservation_visible_to_second_connection(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"test.sqlite"
+            owner=Cache(path)
+            reader=Cache(path)
+            calls=[]
+            result=dict(risk="Medium",status="complete",truncated=False)
+            def unexpected():
+                calls.append("reader")
+                return result
+            def analyze():
+                calls.append("owner")
+                self.assertEqual(reader.decide("a","i","B","v2",unexpected),failed())
+                return result
+            try:
+                self.assertEqual(owner.decide("a","i","B","v1",analyze),result)
+                self.assertEqual(reader.decide("a","i","B","v2",unexpected),result)
+                self.assertEqual(calls,["owner"])
+                reader.forget("a")
+                for table in ("sessions","verdict"):
+                    self.assertEqual(owner.db.execute("SELECT COUNT(*) FROM "+table).fetchone()[0],0)
+            finally:
+                owner.close()
+                reader.close()
+
+    def test_disconnect_during_inference(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"test.sqlite"
+            old=Cache(path)
+            fresh=Cache(path)
+            current=dict(risk="High",status="complete",truncated=False)
+            def switch_session():
+                disconnect=Cache(path)
+                try:
+                    disconnect.forget("a")
+                finally:
+                    disconnect.close()
+                self.assertEqual(fresh.decide("a","i","A","v",lambda:current),current)
+                return dict(risk="Low",status="complete",truncated=False)
+            try:
+                stale=old.decide("a","i","A","v",switch_session)
+                self.assertEqual(fresh.decide("a","i","A","v",failed),current)
+                self.assertEqual(stale,failed())
+                self.assertEqual(old.decide("a","new","A","v",lambda:current),failed())
+                self.assertEqual(fresh.db.execute("SELECT COUNT(*) FROM verdict").fetchone()[0],1)
+            finally:
+                old.close()
+                fresh.close()
+
     def test_ephemeral_failure(self):
         calls=[]
         def throwing():
