@@ -53,26 +53,46 @@ fn one_edit(a: &str, b: &str) -> bool {
     a[i + usize::from(a.len() == b.len())..] == b[i + 1..]
 }
 
-pub(crate) fn caution(
+// The UI displays one warning. The detector must retain every independent signal.
+pub(crate) struct SenderEvidence {
+    pub similar_domain: bool,
+    pub claims_domain: bool,
+    pub same_name: bool,
+}
+pub(crate) fn sender_evidence(
     name: &str,
-    address: &str,
+    host: &str,
     organization: &str,
     colleagues: &HashSet<String>,
-) -> Option<Caution> {
-    let host = domain(address)?.to_ascii_lowercase();
-    if host != organization
+) -> SenderEvidence {
+    let claims_domain = host != organization
         && name
             .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-'))
             .any(|token| {
                 token
                     .trim_end_matches('.')
                     .eq_ignore_ascii_case(organization)
-            })
-    {
+            });
+    SenderEvidence {
+        claims_domain,
+        similar_domain: one_edit(host, organization),
+        same_name: normalized(name).is_some_and(|n| colleagues.contains(&n)),
+    }
+}
+
+fn caution(
+    name: &str,
+    address: &str,
+    organization: &str,
+    colleagues: &HashSet<String>,
+) -> Option<Caution> {
+    let host = domain(address)?.to_ascii_lowercase();
+    let evidence = sender_evidence(name, &host, organization, colleagues);
+    if evidence.claims_domain {
         Some(Caution::Address)
-    } else if one_edit(&host, organization) {
+    } else if evidence.similar_domain {
         Some(Caution::SimilarDomain)
-    } else if normalized(name).is_some_and(|n| colleagues.contains(&n)) {
+    } else if evidence.same_name {
         Some(Caution::SameName)
     } else {
         None

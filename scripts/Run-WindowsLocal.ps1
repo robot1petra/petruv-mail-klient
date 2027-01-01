@@ -62,7 +62,9 @@ try {
         $hostTarget = 'x86_64-pc-windows-gnu'
         $env:PATH = "$tools\gnu\bin;$tools\bin;$tools\msys\mingw64\bin;$env:PATH"
         $env:CARGO_HOME = Join-Path $tools 'cargo'
-        $env:CARGO_TARGET_DIR = Join-Path $tools 'target'
+        # Do not reuse stale executables between sibling checkouts.
+        $checkoutId = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($root))).Substring(0,16)
+        $env:CARGO_TARGET_DIR = Join-Path $tools "target-$checkoutId"
         $linker = (Get-Item -LiteralPath "$tools\gnu\lib\rustlib\$hostTarget\bin\rust-lld.exe").FullName
         $dlltool = @(Get-Item -Path "$tools\llvm-mingw-*\bin\llvm-dlltool.exe")
         if ($dlltool.Count -ne 1) { throw 'Expected one LLVM dlltool.' }

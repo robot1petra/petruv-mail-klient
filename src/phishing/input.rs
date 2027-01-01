@@ -108,6 +108,8 @@ impl AnalysisInput {
                 } => {
                     self.incomplete |= *incomplete;
                     if !entries.is_empty() {
+                        self.preview_only = (self.hidden != Some(true) || self.preview_only)
+                            && entries.iter().all(|finding| finding.preview);
                         self.hidden = Some(true);
                     }
                 }
