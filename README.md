@@ -1,7 +1,3 @@
-
-
-https://github.com/user-attachments/assets/6ef3d89f-a958-4421-ad4d-723357068c33
-
 # Pošta a kalendář pro Windows 11
 
 Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101.0 a WinUI 3. Při běžném spuštění se přihlašuje přes Microsoft. Testy rozhraní a sedm HTML vzorů používají stejný program bez účtu.
@@ -10,9 +6,9 @@ Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101
 
 ## Jak klient chrání vaši poštu
 
-[![Přehrát video o bezpečném čtení e-mailů v aplikaci Pošta a kalendář](docs/media/mail-security-poster.png)](docs/media/mail-security-cs.mp4)
+https://github.com/user-attachments/assets/6ef3d89f-a958-4421-ad4d-723357068c33
 
-**[▶ Přehrát video s českým komentářem](docs/media/mail-security-cs.mp4)** · 40 sekund · MP4 · 8,4 MB
+Český komentář · 40 sekund · [Soubor MP4 ke stažení (8,4 MB)](docs/media/mail-security-cs.mp4?raw=true)
 
 Podívejte se, jak klient zobrazí HTML bez webového prohlížeče, odhalí skrytý pokyn pro umělou inteligenci a ukáže skutečný cíl odkazu ještě před kliknutím.
 
