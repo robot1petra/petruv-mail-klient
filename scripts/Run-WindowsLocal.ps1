@@ -68,7 +68,9 @@ try {
         $linker = (Get-Item -LiteralPath "$tools\gnu\lib\rustlib\$hostTarget\bin\rust-lld.exe").FullName
         $dlltool = @(Get-Item -Path "$tools\llvm-mingw-*\bin\llvm-dlltool.exe")
         if ($dlltool.Count -ne 1) { throw 'Expected one LLVM dlltool.' }
+        $env:PATH = "$($dlltool[0].DirectoryName);$env:PATH"
         $flags = @('-C',"linker=$linker",'-C','linker-flavor=ld.lld','-C','link-self-contained=yes')
+        $env:CARGO_ENCODED_RUSTFLAGS = ($flags + @('-C',"dlltool=$($dlltool[0].FullName)")) -join [char]31
         $lock = '--frozen'
     }
     $version = & rustc.exe -vV
@@ -97,7 +99,6 @@ try {
     Confirm-LocalStep $LASTEXITCODE
     Set-LocalStage 'release'
     if ($PortableTools) {
-        $env:CARGO_ENCODED_RUSTFLAGS = "-C$([char]31)dlltool=$($dlltool[0].FullName)"
         & cargo.exe rustc $lock --bin petr-mail --release -- @flags
     } else {
         & cargo.exe build $lock --release --bin petr-mail

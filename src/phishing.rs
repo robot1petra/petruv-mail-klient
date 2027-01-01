@@ -14,8 +14,12 @@ pub const BUILD: &str = match (
     (true, true) => "Petr Mail (combined contract tests only)",
 };
 
+#[cfg(all(windows, test, feature = "phishing-cache"))]
+mod cache_tests;
 #[cfg(any(test, windows))]
 mod input;
+#[cfg(all(windows, feature = "phishing-cache"))]
+pub mod persistent;
 #[cfg(test)]
 mod pilot;
 #[cfg(feature = "phishing-qwen")]
@@ -63,7 +67,10 @@ pub struct Authentication {
     pub dmarc: Option<bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "phishing-qwen", derive(serde::Deserialize))]
+#[cfg_attr(
+    feature = "phishing-cache",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Risk {
     Unknown,
     Low,
@@ -72,8 +79,11 @@ pub enum Risk {
     Critical,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "phishing-qwen", derive(serde::Deserialize))]
-#[cfg_attr(feature = "phishing-qwen", serde(rename_all = "snake_case"))]
+#[cfg_attr(
+    feature = "phishing-cache",
+    derive(serde::Serialize, serde::Deserialize)
+)]
+#[cfg_attr(feature = "phishing-cache", serde(rename_all = "snake_case"))]
 pub enum Category {
     Pressure,
     Fear,
@@ -92,6 +102,10 @@ pub enum Category {
     Qr,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "phishing-cache",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Reason {
     ReplyMismatch,
     LabelMismatch,
@@ -107,6 +121,10 @@ pub enum Reason {
     RequestedAction,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "phishing-cache",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum AnalysisError {
     Busy,
     Unavailable,
@@ -116,6 +134,10 @@ pub enum AnalysisError {
     Invalid,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "phishing-cache",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub enum Status {
     Complete,
     Unknown(AnalysisError),

@@ -19,6 +19,8 @@ mod inline;
 pub mod isolated;
 pub mod options;
 pub mod phishing;
+#[cfg(all(windows, feature = "phishing-cache"))]
+mod private_cache;
 
 pub mod inspection;
 
