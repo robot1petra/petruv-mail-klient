@@ -10,6 +10,7 @@ use std::rc::Rc;
 mod connected;
 mod document;
 mod spiral;
+mod unsaved;
 use windows_reactor::{GridLength as G, *};
 
 #[derive(Clone)]
@@ -32,6 +33,7 @@ pub enum Command {
     Mail(u64, Action),
     Prepare(u64, Action),
     Working(u64, u64, Action),
+    UnsavedClose,
     RowMove(u64, u64, usize, Folder),
     FocusRow(u64, u64, usize),
     Fold,
@@ -214,12 +216,30 @@ impl Component for Client {
         }
         match cmd {
             Command::Resize(size) => self.width = size.width.max(360.),
+            Command::UnsavedClose | Command::Network(connected::Request::Disconnect)
+                if self
+                    .connection
+                    .writing
+                    .as_ref()
+                    .is_some_and(|d| d.guard.dirty.get()) =>
+            {
+                let link = &mut self.connection;
+                if let Some(draft) = link.writing.as_mut().filter(|d| d.confirming.is_none()) {
+                    draft.confirming = Some(if matches!(cmd, Command::UnsavedClose) {
+                        unsaved::Intent::Exit
+                    } else {
+                        unsaved::Intent::Disconnect
+                    });
+                    draft.visible = true;
+                    link.edit_version += 1;
+                }
+            }
+            Command::UnsavedClose => {}
             Command::Network(request) => {
                 if cx.input().fixture.is_none() {
                     self.handle_request(request, cx);
                 }
             }
-            _ if self.session.accounts.is_empty() || self.connection.task.is_some() => {}
             Command::Working(epoch, version, action) => {
                 let link = &mut self.connection;
                 if epoch != self.session.epoch || version != link.edit_version {
@@ -229,22 +249,43 @@ impl Component for Client {
                     return;
                 };
                 match action {
-                    Action::Confirm(_, discard) if draft.confirming => {
+                    Action::Confirm(_, discard) if draft.confirming.is_some() => {
+                        let intent = draft.confirming.take();
                         if discard {
                             link.writing = None;
-                        } else {
-                            draft.confirming = false;
+                            match intent {
+                                Some(unsaved::Intent::Exit) => {
+                                    let _ = cx.close_window();
+                                }
+                                Some(unsaved::Intent::Disconnect) => {
+                                    self.handle_request(connected::Request::Disconnect, cx)
+                                }
+                                _ => {}
+                            }
                         }
                     }
-                    Action::Cancel => draft.confirming = true,
+                    _ if draft.confirming.is_some() => {}
+                    Action::Cancel => draft.confirming = Some(unsaved::Intent::Discard),
                     Action::Close => draft.visible = false,
-                    Action::Edit(_, field, value) if !draft.confirming => {
+                    Action::Edit(_, field, value) => {
+                        let prior = match field {
+                            Field::To => &draft.item.to,
+                            Field::Cc => &draft.item.cc,
+                            Field::Bcc => &draft.item.bcc,
+                            Field::Subject => &draft.item.mail.subject,
+                            Field::Body => &draft.item.body,
+                        };
+                        if prior == &value {
+                            return;
+                        }
+                        draft.guard.dirty.set(true);
                         draft.item.edit(field, value)
                     }
                     Action::ApproveRecipients(_) if draft.item.review => draft.item.approved = true,
                     _ => {}
                 }
             }
+            _ if self.session.accounts.is_empty() || self.connection.task.is_some() => {}
             _ if self.connection.writing.as_ref().is_some_and(|d| d.visible) => {}
             Command::Prepare(epoch, action) => {
                 let link = &mut self.connection;
@@ -260,7 +301,7 @@ impl Component for Client {
                         return;
                     }
                     draft.visible = true;
-                    draft.confirming = false;
+                    draft.confirming = None;
                 } else {
                     if !matches!(action, Action::Write)
                         && (link.body_task.is_some() || link.body_error.is_some())
@@ -276,7 +317,8 @@ impl Component for Client {
                         item,
                         original,
                         visible: true,
-                        confirming: false,
+                        confirming: None,
+                        guard: unsaved::watch(cx),
                     });
                 }
                 link.edit_version += 1;

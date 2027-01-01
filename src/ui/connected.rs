@@ -20,7 +20,8 @@ pub(super) struct WorkingDraft {
     // Keep the original headers bound to this draft across list refreshes.
     pub original: Option<Rc<Item>>,
     pub visible: bool,
-    pub confirming: bool,
+    pub confirming: Option<unsaved::Intent>,
+    pub guard: Rc<unsaved::Guard>,
 }
 
 #[derive(Default)]
