@@ -6,6 +6,11 @@ rust-version = "1.99"
 publish = false
 
 [dependencies]
+getrandom = "=0.4.4"
+imap-proto = "=0.16.7"
+imap = { version = "=3.0.0-alpha.15", default-features = false }
+mail-parser = { version = "=1.1.2", features = ["full_encoding"] }
+native-tls = "=0.2.18"
 base64 = "=0.22.1"
 png = "=0.18.1"
 zune-core = "=0.5.6"

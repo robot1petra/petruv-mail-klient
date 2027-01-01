@@ -527,12 +527,11 @@ impl Client {
         let bar = if read_only {
             let mut actions = Vec::new();
             if item.folder == Folder::Drafts
+                && !self.parked_draft()
                 && self.connection.writing.is_none()
-                && self
-                    .connection
-                    .account
-                    .as_ref()
-                    .is_some_and(|a| a.folder == Folder::Drafts && a.search.is_none())
+                && self.connection.account.as_ref().is_some_and(|a| {
+                    !a.is_proton() && a.folder == Folder::Drafts && a.search.is_none()
+                })
             {
                 actions.push(
                     Button::new()
@@ -551,7 +550,10 @@ impl Client {
                         .into(),
                 );
             }
-            if item.folder != Folder::Drafts && self.connection.writing.is_none() {
+            if item.folder != Folder::Drafts
+                && self.connection.writing.is_none()
+                && !self.parked_draft()
+            {
                 for (symbol, label, id, action) in [
                     (Symbol::MailReply, reply, "LocalReply", Action::Reply(i)),
                     (
@@ -829,17 +831,13 @@ impl Client {
             reader_notices(blocks, l, &mut pieces);
             if minilm::enabled() {
                 let key = self.analysis_key(i);
-                let heading = l.pick(
-                    "MiniLM A0 · Místní experiment",
-                    "MiniLM A0 · Local experiment",
+                let hint = l.pick(
+                    "Místní experiment MiniLM A0 kontroluje předmět a viditelný text. Neověřuje přílohy ani původ zprávy.",
+                    "Local MiniLM A0 experiment checks the subject and visible text. It cannot verify attachments or sender identity.",
                 );
-                let mut controls: Vec<View> = vec![
-                    text(heading).font_weight(FontWeight::SEMI_BOLD).into(),
-                    text(l.pick("Kontroluje předmět a viditelný text bez citované historie. Neověřuje přílohy ani původ zprávy.",
-                                "Checks the subject and visible text excluding quoted history. Does not verify attachments or sender identity.")).into(),
-                ];
+                let mut controls: Vec<View> = Vec::new();
                 if let Some((_, Some(row))) = self.a0_result.filter(|(k, _)| *k == key) {
-                    controls.push(minilm::verdict(&row, l));
+                    controls.push(minilm::reader_verdict(&row, l));
                 } else if self.a0_task.is_some() {
                     controls.push(
                         text(l.pick("Probíhá místní analýza…", "Local analysis in progress…"))
@@ -854,19 +852,18 @@ impl Client {
                         Button::new()
                             .automation_id("A0Check")
                             .horizontal_alignment(HorizontalAlignment::Left)
-                            .content(l.pick("Zkontrolovat phishing", "Check for phishing"))
+                            .content(
+                                text(
+                                    l.pick("Zkontrolovat phishing · A0", "Check for phishing · A0"),
+                                )
+                                .is_text_selection_enabled(false),
+                            )
                             .on_click(cx.message(Command::CheckA0(key)))
-                            .into(),
+                            .tooltip(hint),
                     );
                 }
-                pieces.push(
-                    Border::new()
-                        .background(ThemeBrush::CardBackground)
-                        .corner_radius(8.)
-                        .padding(12.)
-                        .content(StackPanel::new().spacing(8.).children(controls))
-                        .into(),
-                );
+                // One stable reader slot, including during pending and error states.
+                pieces.push(StackPanel::new().spacing(4.).children(controls).into());
             }
             if blocks.iter().any(|b| {
                 matches!(
@@ -1061,7 +1058,7 @@ impl Client {
             );
         }
         let content = StackPanel::new()
-            .spacing(16.)
+            .spacing(if minilm::enabled() { 10. } else { 16. })
             .margin(Thickness::xy((width * 0.05).clamp(14., 26.), 21.))
             .children(pieces);
         pane(bar, content, &m.id)
@@ -1080,12 +1077,57 @@ impl Client {
             .rows([G::Auto, G::STAR])
             .margin(Thickness::new(12., 38., 12., 8.))
             .children((
-                draft
-                    .sync
-                    .controls(cx, options, epoch, version, draft.guard.installed.get()),
+                if let Some(account) = self.connection.account.as_ref().filter(|a| a.is_proton()) {
+                    let label = if draft.sending.is_some() {
+                        l.pick("Odesílám…", "Sending…")
+                    } else {
+                        l.pick("Odeslat", "Send")
+                    };
+                    let status = match draft.send_error {
+                        Some(crate::bridge::Error::Configuration) => l.pick(
+                            "Zkontrolujte adresáty, předmět a text.",
+                            "Check recipients, subject and message.",
+                        ),
+                        Some(error) => {
+                            connected::explain(crate::connection::Failure::Bridge(error), l)
+                        }
+                        None => l.pick("Koncept je pouze v paměti.", "Draft held in memory only."),
+                    };
+                    StackPanel::new()
+                        .spacing(4.)
+                        .children((
+                            hbox(8.).children((
+                                tool(Symbol::Send, label, true)
+                                    .automation_id("BridgeSend")
+                                    .style(ButtonStyle::Accent)
+                                    .is_enabled(
+                                        draft.sending.is_none()
+                                            && draft.send_error
+                                                != Some(crate::bridge::Error::Uncertain)
+                                            && (!draft.item.review || draft.item.approved),
+                                    )
+                                    .on_click(cx.message(Command::SendBridge(epoch, version))),
+                                text(format!("Proton Mail · {}", account.data.address)),
+                            )),
+                            text(status).automation_id("BridgeSendStatus"),
+                        ))
+                        .into()
+                } else {
+                    draft
+                        .sync
+                        .controls(cx, options, epoch, version, draft.guard.installed.get())
+                },
                 Border::new()
                     .grid_row(1)
-                    .content(self.editor(cx, 0, &draft.item)),
+                    .content(if draft.sending.is_some() {
+                        text(l.pick(
+                            "Čekám na potvrzení od Bridge…",
+                            "Waiting for Bridge confirmation…",
+                        ))
+                        .into()
+                    } else {
+                        self.editor(cx, 0, &draft.item)
+                    }),
             ));
         if let Some(intent) = draft.confirming {
             let (question, accept) = match intent {

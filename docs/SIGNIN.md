@@ -1,4 +1,14 @@
-# Připojení účtu Microsoft pro čtení
+# Připojení účtu
+
+## Proton Mail Bridge na Windows
+
+1. Spusťte [Proton Mail Bridge](https://proton.me/mail/bridge) a přihlaste se přímo v něm. V Bridge vyhledejte připojovací údaje schránky a exportujte veřejný certifikát na místní disk. Soukromý klíč do klienta nevkládejte.
+2. V Petr Mail zvolte **Proton Mail Bridge** nebo **+ Proton Mail** ve stavovém řádku Microsoftu. Zadejte uživatelské jméno a heslo vygenerované v Bridge. Nikdy nezadávejte hlavní heslo účtu Proton.
+3. Zkontrolujte porty IMAP a SMTP. Tlačítko vedle každého portu přepíná STARTTLS a implicitní TLS. Hostitel je pevně 127.0.0.1. Vložte úplnou cestu k veřejnému certifikátu PEM nebo DER získanému přímo z Bridge. Při změně certifikátu se připojení zastaví.
+4. Jednorázové připojení nezapíše heslo do úložiště. Při volbě zapamatovat klient ověří obě služby a uloží přihlašovací údaje odděleně od Microsoftu do Správce pověření Windows. Odpojit odstraní uložený přístup právě otevřeného účtu. Odpojení neruší službu Bridge.
+5. K přepínání použijte tlačítko se jménem druhého poskytovatele dole. Před odesláním zkontrolujte adresu odesílatele a všechny příjemce. Klient odesílá text včetně zobrazené citace bez příloh. Po nejasném výsledku zkontrolujte odeslanou poštu přímo v Protonu.
+
+## Microsoft pro čtení
 
 > Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro čtení zadejte adresu Outlook.com nebo adresu či přihlašovací jméno (UPN) pracovního nebo školního účtu Microsoft 365. Před načtením pošty a kalendáře se musí shodovat s mail nebo userPrincipalName v profilu Microsoft Graph. Klient používá jako primární adresu mail, při chybějící hodnotě UPN. Přístup k organizační schránce vyžaduje ověření na testovacím tenantu.
 

@@ -68,6 +68,9 @@ impl State {
             || self.task.is_some() && self.enabled
     }
 
+    pub(super) fn idle(&self) -> bool {
+        self.task.is_none() && self.timer.is_none()
+    }
     fn can_start(&self) -> bool {
         self.task.is_none()
             && self.error != Some(Failure::Unknown)

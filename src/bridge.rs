@@ -1,0 +1,257 @@
+//! Local Proton Mail Bridge. No configurable host, TLS fallback or protocol logging.
+mod inbox;
+mod outgoing;
+pub use outgoing::Outgoing;
+#[cfg(test)]
+mod tests;
+pub use inbox::Page;
+use native_tls::{Certificate, Protocol, TlsConnector, TlsStream};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::time::Duration;
+use zeroize::Zeroizing;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    Configuration,
+    Offline,
+    Certificate,
+    Protocol,
+    Authentication,
+    Changed,
+    Size,
+    Uncertain,
+}
+
+impl From<io::Error> for Error {
+    fn from(_: io::Error) -> Self {
+        Self::Offline
+    }
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Mode {
+    StartTls,
+    Implicit,
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct Endpoint {
+    pub port: u16,
+    pub mode: Mode,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Config {
+    pub username: String,
+    pub imap: Endpoint,
+    pub smtp: Endpoint,
+    pub certificate: Vec<u8>,
+}
+
+pub struct Bridge {
+    pub(crate) config: Config,
+    pub(crate) secret: Zeroizing<String>,
+    tls: TlsConnector,
+}
+
+#[derive(Clone, Copy)]
+enum Service {
+    Imap,
+    Smtp,
+}
+
+fn line(stream: &mut impl Read) -> Result<String> {
+    // Do not buffer across the plaintext/TLS boundary.
+    let mut bytes = Vec::new();
+    for _ in 0..4096 {
+        let mut b = [0];
+        stream.read_exact(&mut b)?;
+        bytes.push(b[0]);
+        if bytes.ends_with(b"\r\n") {
+            bytes.truncate(bytes.len() - 2);
+            if bytes.iter().any(|b| b.is_ascii_control()) {
+                return Err(Error::Protocol);
+            }
+            return String::from_utf8(bytes).map_err(|_| Error::Protocol);
+        }
+    }
+    Err(Error::Size)
+}
+
+fn smtp_response(stream: &mut impl Read, expected: &str) -> Result<Vec<String>> {
+    let mut capabilities = Vec::new();
+    for _ in 0..64 {
+        let answer = line(stream)?;
+        let tail = answer.strip_prefix(expected).ok_or(Error::Protocol)?;
+        if let Some(value) = tail.strip_prefix('-') {
+            capabilities.push(value.to_ascii_uppercase());
+        } else if tail.is_empty() || tail.starts_with(' ') {
+            capabilities.push(tail.trim().to_ascii_uppercase());
+            return Ok(capabilities);
+        } else {
+            return Err(Error::Protocol);
+        }
+    }
+    Err(Error::Protocol)
+}
+
+fn hello(stream: &mut (impl Read + Write)) -> Result<Vec<String>> {
+    stream.write_all(b"EHLO [127.0.0.1]\r\n")?;
+    smtp_response(stream, "250")
+}
+
+fn start_tls(stream: &mut (impl Read + Write), service: Service) -> Result<()> {
+    match service {
+        Service::Imap => {
+            if !line(stream)?.to_ascii_uppercase().starts_with("* OK ") {
+                return Err(Error::Protocol);
+            }
+            stream.write_all(b"pm1 STARTTLS\r\n")?;
+            let reply = line(stream)?;
+            let mut fields = reply.split_ascii_whitespace();
+            if fields.next() != Some("pm1")
+                || !fields.next().is_some_and(|s| s.eq_ignore_ascii_case("OK"))
+            {
+                return Err(Error::Protocol);
+            }
+        }
+        Service::Smtp => {
+            smtp_response(stream, "220")?;
+            if !hello(stream)?.iter().any(|v| v == "STARTTLS") {
+                return Err(Error::Protocol);
+            }
+            stream.write_all(b"STARTTLS\r\n")?;
+            smtp_response(stream, "220")?;
+        }
+    }
+    Ok(())
+}
+
+impl Bridge {
+    pub fn new(mut config: Config, secret: Zeroizing<String>) -> Result<Self> {
+        if config.imap.port == 0
+            || config.smtp.port == 0
+            || config.imap.port == config.smtp.port
+            || !crate::connection::valid_address(&config.username)
+            || config.username.len() > 254
+            || secret.is_empty()
+            || secret.len() > 512
+            || secret.chars().any(char::is_control)
+            || config.certificate.len() > 16384
+        {
+            return Err(Error::Configuration);
+        }
+        let bytes = &config.certificate;
+        let cert = if bytes.starts_with(b"-----BEGIN CERTIFICATE-----") {
+            Certificate::from_pem(bytes)
+        } else {
+            Certificate::from_der(bytes)
+        }
+        .map_err(|_| Error::Certificate)?;
+        config.certificate = cert.to_der().map_err(|_| Error::Certificate)?;
+        let tls = TlsConnector::builder()
+            .disable_built_in_roots(true)
+            .min_protocol_version(Some(Protocol::Tlsv12))
+            .add_root_certificate(cert)
+            .build()
+            .map_err(|_| Error::Certificate)?;
+        Ok(Self {
+            config,
+            secret,
+            tls,
+        })
+    }
+
+    fn connect(&self, service: Service) -> Result<TlsStream<TcpStream>> {
+        let endpoint = match service {
+            Service::Imap => self.config.imap,
+            Service::Smtp => self.config.smtp,
+        };
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port));
+        let mut tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
+        tcp.set_read_timeout(Some(Duration::from_secs(15)))?;
+        tcp.set_write_timeout(Some(Duration::from_secs(15)))?;
+        if endpoint.mode == Mode::StartTls {
+            start_tls(&mut tcp, service)?;
+        }
+        let stream = self
+            .tls
+            .connect("localhost", tcp)
+            .map_err(|_| Error::Certificate)?;
+        let peer = stream
+            .peer_certificate()
+            .ok()
+            .flatten()
+            .ok_or(Error::Certificate)?;
+        if peer.to_der().map_err(|_| Error::Certificate)? != self.config.certificate {
+            return Err(Error::Certificate);
+        }
+        Ok(stream)
+    }
+
+    fn smtp(&self) -> Result<TlsStream<TcpStream>> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let mut stream = self.connect(Service::Smtp)?;
+        if self.config.smtp.mode == Mode::Implicit {
+            smtp_response(&mut stream, "220")?;
+        }
+        if !hello(&mut stream)?.iter().any(|v| {
+            v.strip_prefix("AUTH ")
+                .is_some_and(|methods| methods.split_ascii_whitespace().any(|m| m == "PLAIN"))
+        }) {
+            return Err(Error::Protocol);
+        }
+        let auth = Zeroizing::new(format!(
+            "\0{}\0{}",
+            self.config.username,
+            self.secret.as_str()
+        ));
+        let blob = Zeroizing::new(STANDARD.encode(auth.as_bytes()));
+        stream.write_all(b"AUTH PLAIN ")?;
+        stream.write_all(blob.as_bytes())?;
+        stream.write_all(b"\r\n")?;
+        smtp_response(&mut stream, "235").map_err(|_| Error::Authentication)?;
+        Ok(stream)
+    }
+
+    pub fn verify(&self) -> Result<()> {
+        self.session()?.logout().map_err(|_| Error::Protocol)?;
+        self.smtp()?.write_all(b"QUIT\r\n")?;
+        Ok(())
+    }
+
+    fn session(&self) -> Result<imap::Session<Bounded>> {
+        let mut client = imap::Client::new(Bounded(self.connect(Service::Imap)?, 24 * 1024 * 1024));
+        if self.config.imap.mode == Mode::Implicit {
+            client.read_greeting().map_err(|_| Error::Protocol)?;
+        }
+        client
+            .login(&self.config.username, self.secret.as_str())
+            .map_err(|_| Error::Authentication)
+    }
+}
+
+// Limit cumulative server input across a single operation, including IMAP literals.
+struct Bounded(TlsStream<TcpStream>, usize);
+impl Read for Bounded {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.1 == 0 {
+            return Err(io::Error::other("Bridge response limit"));
+        }
+        let len = buf.len().min(self.1);
+        let count = self.0.read(&mut buf[..len])?;
+        self.1 -= count;
+        Ok(count)
+    }
+}
+impl Write for Bounded {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}

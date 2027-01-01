@@ -124,7 +124,15 @@ fn peak(row: &Row) -> (usize, f64) {
     (n, row[n])
 }
 
-pub(super) fn verdict(row: &Row, lang: Language) -> View {
+pub(super) fn reader_verdict(row: &Row, lang: Language) -> View {
+    decision(row, lang, true)
+}
+
+fn verdict(row: &Row, lang: Language) -> View {
+    decision(row, lang, false)
+}
+
+fn decision(row: &Row, lang: Language, compact: bool) -> View {
     let (n, score) = peak(row);
     let flagged = score >= THRESHOLD;
     let title = if flagged {
@@ -159,8 +167,26 @@ pub(super) fn verdict(row: &Row, lang: Language) -> View {
         lang.pick("práh", "threshold"),
         format_score(THRESHOLD)
     );
+    let title = if compact {
+        format!("{} · {title}", lang.pick("Experiment A0", "A0 experiment"))
+    } else {
+        title.to_owned()
+    };
+    let help = if !compact {
+        help
+    } else if flagged {
+        lang.pick(
+            "Ověřte odesílatele a cíl odkazu jinou cestou.",
+            "Verify the sender and link destination independently.",
+        )
+    } else {
+        lang.pick(
+            "Model může podvod přehlédnout. Ověřte odkazy.",
+            "The model can miss fraud. Check the links.",
+        )
+    };
     Border::new()
-        .padding(12.)
+        .padding(if compact { 8. } else { 12. })
         .corner_radius(6.)
         .background(if flagged {
             ThemeBrush::SystemCriticalBackground
@@ -168,14 +194,18 @@ pub(super) fn verdict(row: &Row, lang: Language) -> View {
             ThemeBrush::CardBackground
         })
         .content(
-            StackPanel::new().spacing(5.).children((
-                text(title)
-                    .automation_id("MiniDecision")
-                    .font_weight(FontWeight::SEMI_BOLD)
-                    .font_size(17.),
-                text(metrics).automation_id("MiniMargin"),
-                text(help),
-            )),
+            StackPanel::new()
+                .spacing(if compact { 2. } else { 5. })
+                .children((
+                    text(title)
+                        .automation_id("MiniDecision")
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .font_size(if compact { 15. } else { 17. }),
+                    text(metrics)
+                        .automation_id("MiniMargin")
+                        .font_size(if compact { 12. } else { 14. }),
+                    text(help).font_size(if compact { 13. } else { 14. }),
+                )),
         )
         .into()
 }

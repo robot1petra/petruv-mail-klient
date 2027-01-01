@@ -41,6 +41,8 @@ pub enum Command {
         Option<std::sync::Arc<crate::graph::drafts::Resume>>,
     ),
     Prepare(u64, Action),
+    SendBridge(u64, u64),
+    BridgeSent(u64, u64, Result<(), crate::bridge::Error>),
     Working(u64, u64, Action),
     UnsavedClose,
     Draft(saving::Job),
@@ -89,6 +91,9 @@ pub struct Client {
     a0_task: Option<ComponentTask>,
     a0_result: Option<(AnalysisKey, Option<minilm::Row>)>,
     connection: connected::Connection,
+    parked: Option<Box<(connected::Connection, Session)>>,
+    bridge_restore: Option<ComponentTask>,
+    bridge_error: Option<crate::connection::Failure>,
     lang: Language,
     session: Session,
     width: f64,
@@ -216,6 +221,18 @@ impl Component for Client {
         }
         Self {
             connection,
+            parked: None,
+            bridge_error: None,
+            bridge_restore: (!options.offline_test
+                && !options.delivery
+                && options.fixture.is_none())
+            .then(|| {
+                cx.spawn_background(move |_| {
+                    Command::Network(connected::Request::BridgeRestored(
+                        crate::credentials::proton::restore(),
+                    ))
+                })
+            }),
             a0_task: None,
             a0_result: None,
             lang: options.lang,
@@ -266,8 +283,30 @@ impl Component for Client {
         }
         match cmd {
             Command::Draft(saving::Job::Enable(epoch, _)) if epoch != self.session.epoch => {}
+            Command::Draft(_)
+                if self
+                    .connection
+                    .account
+                    .as_ref()
+                    .is_some_and(crate::connection::Account::is_proton) => {}
             Command::Draft(job) => self.connection.save_job(job, cx),
             Command::Resize(size) => self.width = size.width.max(360.),
+            Command::UnsavedClose
+                if self
+                    .connection
+                    .writing
+                    .as_ref()
+                    .is_some_and(|d| d.sending.is_some()) => {}
+            Command::UnsavedClose if self.parked_draft() => {
+                if self.can_switch() {
+                    self.switch_mailbox();
+                    if let Some(draft) = self.connection.writing.as_mut() {
+                        draft.visible = true;
+                        draft.confirming = Some(unsaved::Intent::Exit);
+                        self.connection.edit_version += 1;
+                    }
+                }
+            }
             Command::UnsavedClose | Command::Network(connected::Request::Disconnect)
                 if self
                     .connection
@@ -292,6 +331,65 @@ impl Component for Client {
                     self.handle_request(request, cx);
                 }
             }
+            Command::SendBridge(epoch, version)
+                if self.session.epoch == epoch && self.connection.edit_version == version =>
+            {
+                let link = &mut self.connection;
+                let Some(account) = link.account.clone().filter(|a| a.is_proton()) else {
+                    return;
+                };
+                let Some(draft) = link.writing.as_mut().filter(|d| {
+                    d.visible
+                        && d.sending.is_none()
+                        && d.confirming.is_none()
+                        && d.send_error != Some(crate::bridge::Error::Uncertain)
+                }) else {
+                    return;
+                };
+                let item = &draft.item;
+                if item.review && !item.approved {
+                    return;
+                }
+                let Some(recipients) = crate::mailbox::draft_recipients(item)
+                    .filter(|r| r.iter().any(|v| !v.is_empty()))
+                else {
+                    draft.send_error = Some(crate::bridge::Error::Configuration);
+                    return;
+                };
+                let msg = crate::bridge::Outgoing {
+                    sender: account.data.address.clone(),
+                    recipients,
+                    subject: item.mail.subject.clone(),
+                    text: crate::graph::drafts::visible_body(item),
+                };
+                draft.send_error = None;
+                draft.sending = Some(cx.spawn_background(move |_| {
+                    Command::BridgeSent(epoch, version, account.send_bridge(&msg))
+                }));
+            }
+            Command::BridgeSent(epoch, version, result)
+                if self.session.epoch == epoch && self.connection.edit_version == version =>
+            {
+                let link = &mut self.connection;
+                if let Some(draft) = link.writing.as_mut().filter(|d| d.sending.is_some()) {
+                    draft.sending = None;
+                    match result {
+                        Ok(()) => {
+                            draft.guard.dirty.set(false);
+                            link.writing = None;
+                            link.sent = true;
+                            link.error = None;
+                        }
+                        Err(error) => draft.send_error = Some(error),
+                    }
+                }
+            }
+            Command::Working(..)
+                if self
+                    .connection
+                    .writing
+                    .as_ref()
+                    .is_some_and(|d| d.sending.is_some()) => {}
             Command::Working(epoch, version, action) => {
                 let link = &mut self.connection;
                 if epoch != self.session.epoch || version != link.edit_version {
@@ -340,6 +438,8 @@ impl Component for Client {
             }
             _ if self.session.accounts.is_empty() || self.connection.task.is_some() => {}
             _ if self.connection.writing.as_ref().is_some_and(|d| d.visible) => {}
+            Command::ResumeDraft(..) | Command::Prepare(..) | Command::DraftLoaded(..)
+                if self.parked_draft() => {}
             Command::ResumeDraft(epoch, request, i)
             | Command::DraftLoaded(epoch, request, i, _) => {
                 let link = &mut self.connection;
@@ -379,6 +479,8 @@ impl Component for Client {
                     };
                     link.resume_failed = false;
                     link.writing = Some(connected::WorkingDraft {
+                        sending: None,
+                        send_error: None,
                         sync: saving::State::resumed(version),
                         item,
                         original: None,
@@ -430,6 +532,8 @@ impl Component for Client {
                     };
                     let original = item.source.map(|i| a.items[i].clone());
                     link.writing = Some(connected::WorkingDraft {
+                        sending: None,
+                        send_error: None,
                         sync: Default::default(),
                         item,
                         original,
@@ -685,7 +789,7 @@ impl Component for Client {
                     self.logo = false;
                 }
             }
-            Command::Ignore => {}
+            Command::Ignore | Command::SendBridge(..) | Command::BridgeSent(..) => {}
         }
     }
 

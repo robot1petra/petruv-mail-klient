@@ -13,7 +13,7 @@
 | Platforma | Desktopová aplikace v Rustu pouze pro Windows 11 na AMD64 (x64). Výběr technologií musí ponechat možnost budoucího rozšíření o Windows ARM64. |
 | Rozhraní | Nativní WinUI 3 bez WebView. Výchozí knihovnou pro ověření je Windows Reactor. Platí [dodatek B09–B11 a T15–T18](https://github.com/robot1petra/petruv-mail-klient/blob/main/PRD-navrh-GUI-Windows.md) a [DESIGN.md](https://github.com/robot1petra/petruv-mail-klient/blob/main/DESIGN.md). |
 | Jazyk | Čeština a angličtina podle J01. |
-| Účty | Pouze Microsoft. Osobní Outlook.com a pracovní Microsoft 365 mohou být přihlášené současně. Každý má oddělenou poštu i kalendář. |
+| Účty | Osobní Outlook.com, pracovní Microsoft 365 a Proton Mail přes místní Bridge mohou být přihlášené současně. Každý účet má oddělenou poštu. Kalendář poskytují jen účty Microsoft. |
 | Pošta | Číst zprávy, psát a odpovídat, hlásit spam. Zachovat základní formátování a zobrazit vložené obrázky na požádání. Chránit uživatele před nebezpečným obsahem. |
 | Skrytý obsah | Povinně odhalit skrytý text v HTML a podezřelé neviditelné znaky Unicode, umožnit jejich bezpečné zobrazení a chránit kopírování i citace (B12–B15). |
 | Kalendář | Prohlížet program i jako spirálu vybraného dne. Vytvářet vlastní události, odpovídat na pozvánky, pořádat i opakované schůzky s účastníky a přidat odkaz Teams, pokud to kalendář umožňuje. |
@@ -290,7 +290,7 @@ Denně posunout okno, doplnit nové období a vyřadit stará data. Pro nové ka
 
 ## Účty, oprávnění a místní data
 
-### U01  ·  Přihlášení bez hesla v aplikaci
+### U01  ·  Přihlášení k Microsoftu bez hesla v aplikaci
 
 Klient používá přímo Microsoft Graph v1.0 a přihlášení Microsoftu. Podporuje osobní účet s funkční schránkou Outlook.com a pracovní či školní účet s Exchange Online ve veřejném cloudu. Aplikace nepoužívá vlastní server pro poštu ani vložené klientské tajemství. [17]
 
@@ -312,6 +312,10 @@ Při přihlášení v prohlížeči požadovat `openid` a pro obnovu relace `off
 ### U03  ·  Spravované prostředí
 
 Rozlišit „Je potřeba schválení IT“, „Zařízení nesplňuje požadavky“, „Přihlaste se znovu“ a „Schránka není dostupná“. Pokud důvod nelze určit, zobrazit neutrální chybu s ID požadavku. Při výzvě Entra k novému ověření či zákazu přístupu k účtu zastavit jeho požadavky a skrýt obsah, včetně otevřených pohledů. Uzamčení trvá i po restartu bez sítě až do obnovení přístupu. [20]
+
+### Proton Mail přes Bridge
+
+Poskytovatele vybírá uživatel i při vlastní doméně. IMAP a SMTP se připojují pouze k 127.0.0.1 přes STARTTLS nebo implicitní TLS. Před odesláním hesla vygenerovaného v Bridge musí klient ověřit certifikát a jeho shodu s důvěryhodným exportem. Hlavní heslo Protonu klient nikdy nevyžaduje. Jen při výslovné volbě zapamatovat ukládá heslo Bridge pro konkrétní účet do Správce pověření Windows. Vyžadují se U04 a T01 i mezi poskytovateli. Rozsah a přejímací kritéria popisuje [#97](https://github.com/robot1petra/petruv-mail-klient/issues/97).
 
 ### U04  ·  Oddělení účtů a klíčů
 

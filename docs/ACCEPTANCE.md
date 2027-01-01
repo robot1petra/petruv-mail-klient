@@ -4,6 +4,9 @@ Větev je určena pro vývojové ověření. Zelený běh sestavení nezastupuje
 
 ## Doložené dílčí výsledky
 
+- [Revize 98ca4ef](https://github.com/robot1petra/petruv-mail-klient/commit/98ca4ef8c8a65885dc0a62aef6f5c007192b424d) prošla místním testem `Test-BridgeUI.ps1` v češtině a angličtině. Microsoft obnovil testovací relaci. Připojení k simulovanému Bridge, otevření HTML a přepnutí účtů s rozepsanou odpovědí prošly bez odeslání. Integrační test `cargo test --locked --test bridge` prověřil i SMTP v místním simulátoru a odmítnutí jiného certifikátu. Doručení v Protonu nebylo ověřeno.
+- U stejné revize prošla kontrola A0 na umělých zprávách v obou jazycích, bez přenosu pošty do cloudu AI. Vizuálně bylo ověřeno světlé české rozhraní a tmavé anglické rozhraní při šířce 465 DIP. Po změně na neověřený prostý text zmizel předchozí výsledek. Po návratu ke zdrojové zprávě se skóre nezměnilo. Vývojový záchyt 48,9 % nesplňuje 60% cíl, proto zůstává analýza experimentální a ruční.
+
 - [Běh 52849133589](https://github.com/robot1petra/petruv-mail-klient/actions/runs/52849133589) obsahuje české snímky sedmi syntetických zpráv při šířkách 465 a 1024 DIP. Ve všech 14 případech se našlo tělo i předmět. Vzor 5 má panel se třemi nálezy. Snímky zahrnují posun na konec.
 - [Běh 52849721496](https://github.com/robot1petra/petruv-mail-klient/actions/runs/52849721496) prošel 51 jednotkovými testy. Na Windows byla zkontrolována shoda SHA-256 a v samostatné schránce proběhla kontrola doručených i odeslaných zpráv, kalendáře, obnovení účtu a předvyplnění adresy. V referenční zprávě zůstalo 28 nativních odstavců a 14 obsahových kontrol.
 - Kontroly čtení neodesílají zprávy. Pouze explicitní režim `--test-delivery` po uživatelském souhlasu vytváří testovací data podle [návodu](SIGNIN.md). Opakovaně kontrolujte stejný identifikátor.
@@ -12,7 +15,7 @@ Větev je určena pro vývojové ověření. Zelený běh sestavení nezastupuje
 
 | Test | Aktuální pokrytí a zbývající práce |
 |---|---|
-| T01 | Lokální model odděluje účty. Zbývá práce se dvěma skutečnými schránkami, koncepty a návratem ke správnému odesílateli. |
+| T01 | Částečně. Ověřen návrat k odpovědi po přepnutí mezi Microsoftem a simulovaným Bridge. Zbývají dvě skutečné schránky, kontrola aliasů, adresátů a oddělení výsledků hledání. |
 | T02 | Ověřeno osobní přihlášení a automatická obnova. Chybí Exchange Online, WAM, MFA, passkey a podnikové zásady. |
 | T03 | Odeslání sobě je samostatný test. Ověřit skutečné koncepty, odpovědi, odlišné Reply-To, souběh a výpadky. |
 | T04 | Hlášení funguje jen v místní simulaci. Ověřit skutečnou klasifikaci a opravy. |

@@ -1,5 +1,6 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 pub mod auth;
+pub mod bridge;
 pub mod calendar;
 pub mod connection;
 #[cfg(windows)]

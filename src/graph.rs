@@ -871,7 +871,7 @@ impl EventRow {
 
 // Keep headers on one line and make direction overrides and invisible
 // separators conspicuous.
-fn display_text(raw: &str) -> String {
+pub(crate) fn display_text(raw: &str) -> String {
     let mut text = String::with_capacity(raw.len());
     let marked = crate::inspection::mark(raw);
     let mut chars = marked.chars().peekable();

@@ -1,6 +1,10 @@
 # Pošta a kalendář pro Windows 11
 
-Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101.0 a WinUI 3. Při běžném spuštění se přihlašuje přes Microsoft. Testy rozhraní a sedm HTML vzorů používají stejný program bez účtu.
+Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101.0 a WinUI 3. Vedle Microsoftu nabízí zkušební připojení k Proton Mail přes místní Bridge. Testy rozhraní a sedm HTML vzorů používají stejný program bez účtu.
+
+## Proton Mail Bridge · zkušební verze
+
+Postup najdete v [návodu k přihlášení](docs/SIGNIN.md). K jednomu účtu Microsoft lze připojit jeden účet Bridge. Nabízí seznam složek, hledání v aktuální složce, čtení a odesílání prostého textu pod přihlašovací adresou. Koncept zůstává v paměti. Po návratu z editoru do pošty lze přepnout na druhý připojený účet a později pokračovat v původním konceptu. Současně lze mít rozepsaný jeden koncept. Přílohy, výběr aliasu, kalendář Protonu a změny příznaků nejsou dostupné. Úplná přejímka na skutečném Bridge dosud neproběhla.
 
 [Spuštění a ověření na PC](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/WINDOWS-TEST.md) · [Přihlášení](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/SIGNIN.md) · [Testy čtečky](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/TESTING.md)
 
@@ -24,7 +28,7 @@ Při ověřování po skupinách zachytila varianta A0 celkem 44 z 90 umělých 
 
 Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sobě](docs/SIGNIN.md). Vyžaduje samostatný souhlas a po kliknutí na testovací tlačítko odešle dvě pevně dané zprávy a vytvoří jednu událost bez účastníků. Nepoužívá uložené přihlášení. Níže popsaná omezení platí pro běžný režim.
 
-## Co lze vyzkoušet
+## Co lze vyzkoušet u Microsoftu
 
 - Pro čtení zadejte adresu Outlook.com nebo adresu či přihlašovací jméno Microsoft 365. Podpora organizačních účtů čeká na ověření v testovacím tenantu. Po ověření profilu se načte nejvýše 50 nejnovějších zpráv v Doručené poště a sedm místních dní hlavního kalendáře včetně dneška. Test doručení zůstává omezený na primární adresu @outlook.com.
 - Seznam lze řadit a filtrovat podle přečtení. Tlačítko hledání ve schránce odešle dotaz na Graph a prohledá odesílatele, předmět a obsah. Další stránka načítá až 50 zpráv. Při 1 000 výsledcích zpřesněte dotaz. Tělo se vyžádá až po otevření zprávy. Otevření ponechá stav přečtení beze změny. Tlačítko Obnovit načte data znovu.
@@ -36,9 +40,11 @@ Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sob�
 
 ## Omezení testovacího sestavení
 
-Používejte pouze testovací schránku s umělými daty. Balíček je nepodepsaný. Podporuje jednu relaci pro čtení a uchovává zprávy a schůzky pouze v paměti. Při zapamatování ukládá adresu a obnovovací token ve Správci pověření Windows. Chybí zápis, odesílání, skutečné hlášení spamu, práce s přílohami, ukládání offline a správa schůzek. Přepnutí účtu a simulované změny lze zkoušet jen na vzorech.
+Používejte pouze testovací schránky s umělými daty. Balíček je nepodepsaný. Lze připojit jeden účet Microsoft a jeden účet Proton Mail. Zprávy a schůzky zůstávají v paměti. Při zapamatování se přihlašovací údaje obou poskytovatelů ukládají odděleně do Správce pověření Windows.
 
-Čtečka převádí HTML v odděleném procesu AppContainer na nativní odstavce, nadpisy a tabulky. Při selhání převodu žádá Graph o prostý text. Úplná detekce skrytého obsahu B12–B15 zatím chybí. Původní styly, přílohy ani vzdálené obrázky se neotevírají. Vstupy z pošty a kalendáře vždy považujte za nedůvěryhodné. Velké či nepodporované odpovědi klient odmítne. Při chybě kalendáře se zobrazí důvod místo prázdného týdne.
+U Microsoftu lze po dalším souhlasu ukládat textové koncepty. Odesílání běžných zpráv je v této verzi dostupné jen přes SMTP služby Bridge. Zatím chybí skutečné hlášení spamu, přidávání příloh, ukládání pošty offline a správa schůzek.
+
+Čtečka převádí HTML v odděleném procesu AppContainer na nativní odstavce, nadpisy a tabulky. Při selhání převodu může u Microsoftu požádat Graph o prostý text. U Protonu oznámí chybu čtení. Úplná detekce skrytého obsahu B12–B15 zatím chybí. Původní styly, přílohy ani vzdálené obrázky se neotevírají. Vstupy z pošty a kalendáře vždy považujte za nedůvěryhodné. Velké či nepodporované odpovědi klient odmítne. Při chybě kalendáře se zobrazí důvod místo prázdného týdne.
 
 ## Spuštění
 

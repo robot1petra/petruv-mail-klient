@@ -1,0 +1,104 @@
+# Requires an already remembered Microsoft test account. Never opens Microsoft mail or sends.
+param([Parameter(Mandatory)][string]$Exe,[ValidateSet("cs","en")][string]$Lang="cs",[switch]$Live)
+if(!$Live){throw "Specify -Live to test switching with an existing Microsoft test session."}
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName WindowsBase, UIAutomationTypes, UIAutomationClient
+function Find-PreviewControl([string]$Id,[string]$Name='') {
+    $end=[DateTime]::UtcNow.AddSeconds(50)
+    $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$Id)
+    do {
+        $app.Refresh()
+        if ($app.HasExited) {throw 'Unexpected preview exit'}
+        if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+            try {
+                $window=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+                if ($window.Current.ProcessId -ne $app.Id) {throw 'Wrong preview process'}
+                $control=$window.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+                if ($control -and (!$Name -or $control.Current.Name -eq $Name)) {return $control}
+            } catch [Windows.Automation.ElementNotAvailableException] {}
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $end)
+    throw "Preview timeout $Id"
+}
+
+function Invoke-A0Control([string]$Id) {
+    (Find-PreviewControl $Id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+$path=(Resolve-Path -LiteralPath $Exe).Path
+$app=Start-Process -FilePath $path -ArgumentList @('--lang',$Lang) -WindowStyle Hidden -PassThru
+try {
+    [void](Find-PreviewControl PilotLive)
+    Write-Output "PASS $Lang - automatic Microsoft restore"
+    Invoke-A0Control SwitchProvider
+    foreach($id in 'BackMicrosoft','BridgeUser','BridgeCert','IMAP','SMTP','BridgeRemember','BridgeOnce'){
+        [void](Find-PreviewControl $id)
+    }
+    if(!(Find-PreviewControl BridgePassword).Current.IsPassword){throw "Unprotected password field"}
+    Write-Output "PASS $Lang - Bridge setup and protected password control"
+    Invoke-A0Control BridgeOnce
+    [void](Find-PreviewControl BridgeError)
+    Write-Output "PASS $Lang - incomplete setup rejected"
+    Invoke-A0Control BackMicrosoft
+    [void](Find-PreviewControl PilotLive)
+    [void](Find-PreviewControl SwitchProvider)
+    Write-Output "PASS $Lang - original account available after failed setup"
+    Invoke-A0Control SwitchProvider
+    [void](Find-PreviewControl BridgeUser)
+    function Set-TestField([string]$id,[string]$value){
+        $field=Find-PreviewControl $id
+        if($field.Current.ProcessId -ne $app.Id){throw 'Wrong target'}
+        $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+    }
+    $info=[Diagnostics.ProcessStartInfo]::new((Get-Command pwsh.exe).Source)
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardOutput=$true
+    $info.RedirectStandardError=$true
+    $info.Arguments='-NoProfile -NonInteractive -File "' + (Join-Path $PSScriptRoot 'Mock-Bridge.ps1') + '" -ReaderOnly'
+    $mock=[Diagnostics.Process]::Start($info)
+    $line=$mock.StandardOutput.ReadLine()
+    if($line -notmatch '^\d+ \d+ [a-zA-Z0-9+/=]+$'){throw 'Invalid simulator response'}
+    $imap,$smtp,$public=$line.Split(' ')
+    $certPath=Join-Path ([IO.Path]::GetTempPath()) ("bridge-test-"+[guid]::NewGuid().ToString('N')+'.der')
+    $file=[IO.FileStream]::new($certPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite,4096,[IO.FileOptions]::DeleteOnClose)
+    $bytes=[Convert]::FromBase64String($public)
+    $file.Write($bytes,0,$bytes.Length)
+    $file.Flush()
+    if($imap -eq $smtp -or [int]$imap -le 0 -or [int]$smtp -le 0){throw 'Unexpected simulation ports'}
+    Set-TestField BridgeUser 'test@example.org'
+    Set-TestField BridgeCert $certPath
+    Set-TestField IMAP $imap
+    Set-TestField SMTP $smtp
+    $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    $cond=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,('SMTP '+[char]183+' STARTTLS'))
+    $toggle=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$cond)
+    if(!$toggle){throw 'Expected SMTP toggle'}
+    $toggle.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Set-TestField BridgePassword 'synthetic'
+    Invoke-A0Control BridgeOnce
+    [void](Find-PreviewControl PilotLive)
+    [void](Find-PreviewControl SwitchProvider)
+    if((Find-PreviewControl PilotLive).Current.Name -notlike 'Proton Mail*test@example.org*'){throw 'Wrong active account'}
+    Write-Output "PASS $Lang - one-time connection to simulated Bridge"
+    if($mock.HasExited){throw "Simulator stopped"}
+    Invoke-A0Control PilotMessage0
+    [void](Find-PreviewControl PilotBody)
+    Write-Output "PASS $Lang - simulated Bridge HTML in isolated reader"
+    Invoke-A0Control LocalReply
+    [void](Find-PreviewControl BridgeSend)
+    Invoke-A0Control KeepLocalDraft
+    Invoke-A0Control SwitchProvider
+    [void](Find-PreviewControl PilotLive)
+    if((Find-PreviewControl PilotLive).Current.Name -like 'Proton Mail*'){throw 'Switch to Microsoft failed'}
+    Invoke-A0Control SwitchProvider
+    [void](Find-PreviewControl ResumeLocalDraft)
+    Invoke-A0Control ResumeLocalDraft
+    [void](Find-PreviewControl BridgeSend)
+    Write-Output "PASS $Lang - draft remained bound to simulated Bridge"
+    Invoke-A0Control KeepLocalDraft
+} finally {
+    if ($file){$file.Dispose()}
+    if ($mock -and !$mock.HasExited) { [void]$mock.WaitForExit(22000) }
+    if (!$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(9000)){throw "Close timeout"}}
+}
