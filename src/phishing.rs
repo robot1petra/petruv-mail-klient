@@ -24,6 +24,7 @@ pub mod qwen;
 pub mod rules;
 #[cfg(test)]
 mod scenarios;
+pub mod session;
 #[cfg(any(test, windows))]
 pub use input::Body;
 
@@ -136,13 +137,19 @@ pub trait PhishingDetector: Send + 'static {
 // Only a local IPC adapter belongs here in production. A bounded mailbox
 // prevents slow analysis from retaining an unbounded queue of messages.
 type Identity = (&'static str, &'static str);
-type Job = (AnalysisInput, SyncSender<AnalysisResult>);
+type Response = (Instant, AnalysisResult);
+struct Job {
+    input: AnalysisInput,
+    response: SyncSender<Response>,
+    active: Option<std::sync::Weak<()>>,
+    deadline: Option<Instant>,
+}
 pub struct Worker {
     sender: SyncSender<Job>,
     model: Identity,
 }
 pub struct Pending {
-    response: Receiver<AnalysisResult>,
+    response: Receiver<Response>,
     model: Identity,
     start: Instant,
 }
@@ -164,10 +171,23 @@ impl Worker {
         std::thread::Builder::new()
             .name("local-detection".into())
             .spawn(move || {
-                while let Ok((message, response)) = requests.recv() {
+                while let Ok(job) = requests.recv() {
+                    if job
+                        .active
+                        .is_some_and(|session| session.upgrade().is_none())
+                    {
+                        continue;
+                    }
+                    if job.deadline.is_some_and(|end| Instant::now() >= end) {
+                        let _ = job.response.send((
+                            Instant::now(),
+                            unknown(model, AnalysisError::Timeout, Duration::ZERO),
+                        ));
+                        continue;
+                    }
                     let start = Instant::now();
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        detector.analyze(&message)
+                        detector.analyze(&job.input)
                     }));
                     let elapsed = start.elapsed();
                     let crashed = result.is_err();
@@ -191,7 +211,7 @@ impl Worker {
                         Ok(Err(e)) => unknown(model, e, elapsed),
                         Err(_) => unknown(model, AnalysisError::Crashed, elapsed),
                     };
-                    let _ = response.send(report);
+                    let _ = job.response.send((Instant::now(), report));
                     if crashed {
                         break;
                     }
@@ -201,30 +221,48 @@ impl Worker {
         Ok(Self { sender, model })
     }
     pub fn submit(&self, message: AnalysisInput) -> Result<Pending, AnalysisError> {
+        self.enqueue(message, None, None)
+    }
+    fn enqueue(
+        &self,
+        input: AnalysisInput,
+        active: Option<std::sync::Weak<()>>,
+        limit: Option<Duration>,
+    ) -> Result<Pending, AnalysisError> {
+        let start = Instant::now();
         let (tx, response) = mpsc::sync_channel(1);
-        self.sender.try_send((message, tx)).map_err(|e| match e {
+        let job = Job {
+            input,
+            response: tx,
+            active,
+            deadline: limit.and_then(|d| start.checked_add(d)),
+        };
+        self.sender.try_send(job).map_err(|e| match e {
             TrySendError::Full(_) => AnalysisError::Busy,
             TrySendError::Disconnected(_) => AnalysisError::Unavailable,
         })?;
         Ok(Pending {
             response,
             model: self.model,
-            start: Instant::now(),
+            start,
         })
     }
 }
 impl Pending {
     /// One-shot poll. Discarding the handle never joins the worker.
     pub fn poll(self, limit: Duration) -> Result<AnalysisResult, Self> {
+        self.try_finish(limit).ok_or(self)
+    }
+    fn try_finish(&self, limit: Duration) -> Option<AnalysisResult> {
         let elapsed = self.start.elapsed();
-        if elapsed >= limit {
-            return Ok(unknown(self.model, AnalysisError::Timeout, elapsed));
-        }
         match self.response.try_recv() {
-            Ok(report) => Ok(report),
-            Err(TryRecvError::Empty) => Err(self),
+            Ok((finished, report)) if finished.duration_since(self.start) < limit => Some(report),
+            Err(TryRecvError::Empty) if elapsed < limit => None,
+            Ok(_) | Err(TryRecvError::Empty) => {
+                Some(unknown(self.model, AnalysisError::Timeout, elapsed))
+            }
             Err(TryRecvError::Disconnected) => {
-                Ok(unknown(self.model, AnalysisError::Crashed, elapsed))
+                Some(unknown(self.model, AnalysisError::Crashed, elapsed))
             }
         }
     }
@@ -258,7 +296,7 @@ mod tests {
             let doc = crate::html::convert("<p>Čtení pokračuje</p>", crate::language::Language::Cs);
             assert!(crate::html::plain(&doc).contains("Čtení pokračuje"));
             tx.send(()).unwrap();
-            let r = p.response.recv_timeout(Duration::from_secs(5)).unwrap();
+            let (_, r) = p.response.recv_timeout(Duration::from_secs(5)).unwrap();
             assert_eq!(r.risk, Risk::Unknown);
             assert_eq!(
                 r.status,
@@ -270,6 +308,27 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn delayed_ui_poll_uses_finish_time_not_poll_time() {
+        let start = Instant::now() - Duration::from_secs(10);
+        let model = ("sim", "1");
+        for (seconds, expected) in [(1, AnalysisError::Failed), (6, AnalysisError::Timeout)] {
+            let (tx, response) = mpsc::sync_channel(1);
+            let report = unknown(model, AnalysisError::Failed, Duration::from_secs(seconds));
+            tx.send((start + Duration::from_secs(seconds), report))
+                .unwrap();
+            let pending = Pending {
+                response,
+                model,
+                start,
+            };
+            let Ok(result) = pending.poll(Duration::from_secs(5)) else {
+                panic!("ready result was missed");
+            };
+            assert_eq!(result.status, Status::Unknown(expected));
+        }
+    }
+
     #[test]
     fn timeout_is_never_a_safe_verdict() {
         let (tx, rx) = mpsc::channel();
