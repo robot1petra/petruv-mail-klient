@@ -1,5 +1,5 @@
 //! Inert geometry hints for blocked illustrations. Never retain a source URL.
-use super::{Element, style_value};
+use super::Element;
 
 pub(super) fn allowed((width, height): (u16, u16)) -> bool {
     (320..=4096).contains(&width) && (96..=4096).contains(&height)
@@ -14,14 +14,15 @@ fn pixels(raw: &str) -> Option<u16> {
     n.parse().ok()
 }
 
-pub(super) fn hint(el: Element<'_>) -> Option<(u16, u16)> {
+pub(crate) fn hint(
+    el: Element<'_>,
+    style_width: &str,
+    style_height: &str,
+    max_width: &str,
+) -> Option<(u16, u16)> {
     let attr = |key| el.attr(key).unwrap_or("").trim();
-    let style_width = style_value(el, "width");
-    let style_height = style_value(el, "height");
     let width = match style_width {
-        "" | "auto" | "100%" => {
-            pixels(attr("width")).or_else(|| pixels(style_value(el, "max-width")))?
-        }
+        "" | "auto" | "100%" => pixels(attr("width")).or_else(|| pixels(max_width))?,
         value => pixels(value)?,
     };
     let height = match style_height {
@@ -61,6 +62,19 @@ mod tests {
             })
             .collect()
     }
+    #[test]
+    fn image_slots_use_resolved_sizes_without_fetching_images() {
+        assert_eq!(
+            spaces(
+                r#"<style>.hero{width:100%;max-width:640PX ! Important;height:auto}</style>
+            <img class="hero" style="max-width:480px" src="//images.example/a">
+            <img style="width:2px;width:560px;height:180PX" src="//images.example/b">"#
+            ),
+            [(640, 320), (560, 180)]
+        );
+        assert!(spaces(r#"<style>#tiny{height:1px!important}</style><img id="tiny" height="300" width="600" src="//images.example/c">"#).is_empty());
+    }
+
     #[test]
     fn scale_only_bounded_numeric_hints() {
         assert_eq!(

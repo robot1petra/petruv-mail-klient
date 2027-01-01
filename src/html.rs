@@ -128,14 +128,7 @@ pub enum Block {
     Rule,
 }
 
-// Preserve textual boundaries only. Native controls still wrap to the viewport.
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Spacing {
-    #[default]
-    Collapse,
-    Lines,
-    Preserve,
-}
+use crate::inspection::Spacing;
 
 #[derive(Clone, Copy, Default)]
 struct Style {
@@ -231,18 +224,6 @@ fn list_marker(n: i64, kind: Option<&str>) -> String {
     }
     label.push('.');
     label
-}
-fn style_value<'a>(el: Element<'a>, key: &str) -> &'a str {
-    el.attr("style")
-        .unwrap_or_default()
-        .split(';')
-        .filter_map(|line| line.split_once(':'))
-        .find_map(|(k, v)| {
-            k.trim()
-                .eq_ignore_ascii_case(key)
-                .then(|| v.split('!').next().unwrap_or("").trim())
-        })
-        .unwrap_or("")
 }
 pub(crate) fn valid_cid(value: &str) -> bool {
     !value.is_empty()
@@ -599,6 +580,19 @@ impl Builder {
         } else if matches!(tag, "footer" | "small") {
             s.small = true;
         }
+        s.heavy_face = hints.heavy_face.unwrap_or(s.heavy_face);
+        s.spacing = match hints.spacing {
+            Some(Spacing::Inherit) => s.spacing,
+            Some(mode) => mode,
+            None if tag == "pre" => Spacing::Preserve,
+            None => s.spacing,
+        };
+        s.secondary |= tag == "a" && hints.underline;
+        s.emphasis |= hints.emphasis
+            && (tag == "a"
+                || (tag == "td"
+                    && el.child_elements().any(|e| name(e) == "a")
+                    && el.text().map(str::len).sum::<usize>() < 110));
         s.title_tag |= tag == "h1";
         s.heading_tag |= matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
         s.large |= s.title_tag;
@@ -628,49 +622,6 @@ impl Builder {
         }
         s.depth += 1;
         s = self.typography_for(el, s);
-        // Some email generators select a named font face instead of a numeric weight.
-        // Project the hint only. The renderer never loads a font from a message.
-        if let Some(face) = style_value(el, "font-family")
-            .split(',')
-            .next()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| el.attr("face"))
-        {
-            let face = face.trim().trim_matches(['\'', '"']).to_ascii_lowercase();
-            s.heavy_face = [
-                " semibold",
-                " semi bold",
-                " semi-bold",
-                " bold",
-                " demi bold",
-            ]
-            .iter()
-            .any(|suffix| face.ends_with(suffix));
-        }
-        if tag == "a"
-            && (style_value(el, "text-decoration").contains("underline")
-                || style_value(el, "text-decoration-line").contains("underline"))
-        {
-            s.secondary = true;
-        }
-        s.emphasis |= matches!(tag, "a" | "td")
-            && (!style_value(el, "background-color").is_empty()
-                || (tag == "a"
-                    && style_value(el, "display").eq_ignore_ascii_case("inline-block")
-                    && crate::inspection::opaque_colour(style_value(el, "background")))
-                || el.attr("bgcolor").is_some()
-                || style_value(el, "border").contains("solid"))
-            && (tag == "a"
-                || (el.child_elements().any(|e| name(e) == "a")
-                    && el.text().map(str::len).sum::<usize>() < 110));
-        s.spacing = match style_value(el, "white-space").to_ascii_lowercase().as_str() {
-            "pre" | "pre-wrap" | "break-spaces" => Spacing::Preserve,
-            "pre-line" => Spacing::Lines,
-            "normal" | "nowrap" | "initial" => Spacing::Collapse,
-            "inherit" | "unset" => s.spacing,
-            _ if tag == "pre" => Spacing::Preserve,
-            _ => s.spacing,
-        };
         if tag == "blockquote" {
             s.quote += 1;
         }
@@ -762,7 +713,10 @@ impl Builder {
                     *cid = Some(id);
                 }
                 if remote && let Some(Block::Placeholder { space, .. }) = self.blocks.last_mut() {
-                    *space = image_space::hint(el);
+                    *space = self
+                        .typography
+                        .get(&crate::inspection::key(el))
+                        .and_then(|hint| hint.image_space);
                 }
             }
             "a" => {
@@ -2598,9 +2552,62 @@ mod tests {
         }
     }
     #[test]
+    fn newsletter_styles_resolve_before_native_rendering() {
+        for lang in [Cs, En] {
+            let blocks = convert(
+                r#"<style>.price{font-family:'Segoe UI Semibold',sans-serif ! important}
+            .buy{border:1px SOLID navy !important}.terms{text-decoration:UNDERLINE solid}
+            #quiet{text-decoration-line:none;border-style:none}</style>
+            <p class="price" style="font-family:Arial">25<span style="font-family:Arial"> per year</span></p>
+            <p><a class="buy" style="border:none" href="https://example.test/a">Annual</a></p>
+            <p><a class="terms" href="https://example.test/b">Monthly</a></p>
+            <p><a id="quiet" class="terms" style="border:1px solid;border:none" href="https://example.test/c">Other</a></p>"#,
+                lang,
+            );
+            assert!(
+                matches!(&blocks[0],Block::Paragraph{runs,..} if runs[0].bold && !runs[1].bold)
+            );
+            assert!(matches!(
+                &blocks[1],
+                Block::Paragraph { emphasis: true, .. }
+            ));
+            assert!(matches!(&blocks[2], Block::Link(link) if link.label == "Annual"));
+            assert!(matches!(
+                &blocks[3],
+                Block::Paragraph {
+                    secondary: true,
+                    ..
+                }
+            ));
+            assert!(matches!(&blocks[4], Block::Link(link) if link.label == "Monthly"));
+            assert!(matches!(
+                &blocks[5],
+                Block::Paragraph {
+                    secondary: false,
+                    emphasis: false,
+                    ..
+                }
+            ));
+            assert!(matches!(&blocks[6], Block::Link(link) if link.label == "Other"));
+        }
+    }
+
+    #[test]
     fn formatted_lines_survive_conversion_and_citation() {
         for lang in [Cs, En] {
             for (html, expected) in [
+                (
+                    "<style>.note{white-space:pre-wrap ! Important}</style><div class='note' style='white-space:normal'><p>A  B\n C</p></div>",
+                    "A  B\n C",
+                ),
+                (
+                    "<p style='white-space:pre;white-space:normal'>A   B</p>",
+                    "A B",
+                ),
+                (
+                    "<style>pre{white-space:inherit}</style><pre>A   B</pre>",
+                    "A B",
+                ),
                 (
                     "<p style='white-space:PRE-wrap !important'>A  B\n  <b>C</b>   D</p>",
                     "A  B\n  C   D",

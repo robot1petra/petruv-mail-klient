@@ -136,6 +136,53 @@ pub(crate) struct Typography {
     pub italic: Option<bool>,
     pub centered: Option<bool>,
     pub size: Option<TextSize>,
+    pub spacing: Option<Spacing>,
+    pub heavy_face: Option<bool>,
+    pub underline: bool,
+    pub emphasis: bool,
+    pub image_space: Option<(u16, u16)>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Spacing {
+    #[default]
+    Collapse,
+    Lines,
+    Preserve,
+    Inherit,
+}
+
+#[derive(Clone, Copy)]
+enum Hint {
+    Flag(bool),
+    Space(Spacing),
+}
+
+fn priority(raw: &str) -> (&str, bool) {
+    match raw.rsplit_once('!') {
+        Some((v, flag)) if flag.trim().eq_ignore_ascii_case("important") => (v.trim(), true),
+        _ => (raw.trim(), false),
+    }
+}
+
+// Keep a weight hint only. The client never loads a font from a message.
+fn heavy_face(value: &str) -> bool {
+    let first = value
+        .split(',')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .trim_matches(['\'', '"'])
+        .to_ascii_lowercase();
+    [
+        " semibold",
+        " semi bold",
+        " semi-bold",
+        " bold",
+        " demi bold",
+    ]
+    .iter()
+    .any(|suffix| first.ends_with(suffix))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -159,26 +206,52 @@ impl TextSize {
     }
 }
 
-fn typography_rules(css: &str, order: usize) -> Rules<bool> {
-    let mut result = Rules::<bool>::new();
+fn typography_rules(css: &str, order: usize) -> Rules<Hint> {
+    use Hint::{Flag, Space};
+    let mut result = Rules::<Hint>::new();
     for (name, raw) in css.split(';').filter_map(|s| s.split_once(':')) {
         let name = name.trim().to_ascii_lowercase();
-        if !matches!(name.as_str(), "font-weight" | "font-style" | "text-align") {
+        if !matches!(
+            name.as_str(),
+            "font-weight"
+                | "font-style"
+                | "text-align"
+                | "white-space"
+                | "font-family"
+                | "text-decoration"
+                | "text-decoration-line"
+                | "border"
+                | "border-style"
+        ) {
             continue;
         }
-        let (raw, important) = match raw.split_once('!') {
-            Some((v, flag)) if flag.trim().eq_ignore_ascii_case("important") => (v, true),
-            Some(_) => continue,
-            None => (raw, false),
+        let (raw, important) = priority(raw);
+        if raw.is_empty() || raw.len() > 1024 || raw.contains('!') {
+            continue;
+        }
+        let value = raw.to_ascii_lowercase();
+        let name = match name.as_str() {
+            "text-decoration" => "text-decoration-line".to_owned(),
+            "border" => "border-style".to_owned(),
+            _ => name,
         };
-        let value = raw.trim().to_ascii_lowercase();
         let on = match (name.as_str(), value.as_str()) {
             ("font-weight", "bold" | "bolder" | "600" | "700" | "800" | "900")
             | ("font-style", "italic" | "oblique")
-            | ("text-align", "center") => true,
+            | ("text-align", "center") => Flag(true),
             ("font-weight", "normal" | "lighter" | "100" | "200" | "300" | "400" | "500")
             | ("font-style", "normal")
-            | ("text-align", "left" | "start" | "right" | "end" | "justify") => false,
+            | ("text-align", "left" | "start" | "right" | "end" | "justify") => Flag(false),
+            ("white-space", "pre" | "pre-wrap" | "break-spaces") => Space(Spacing::Preserve),
+            ("white-space", "pre-line") => Space(Spacing::Lines),
+            ("white-space", "normal" | "nowrap" | "initial") => Space(Spacing::Collapse),
+            ("white-space", "inherit" | "unset") => Space(Spacing::Inherit),
+            ("font-family", "inherit" | "unset") => continue,
+            ("font-family", v) => Flag(heavy_face(v)),
+            ("text-decoration-line", v) => {
+                Flag(v.split_ascii_whitespace().any(|w| w == "underline"))
+            }
+            ("border-style", v) => Flag(v.split_ascii_whitespace().any(|w| w == "solid")),
             _ => continue,
         };
         if result
@@ -227,6 +300,7 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
                     | "overflow"
                     | "mso-hide"
             ) {
+                let (value, important) = priority(value);
                 let value = if matches!(
                     k.as_str(),
                     "clip"
@@ -243,11 +317,6 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
                         .collect::<String>()
                         .to_ascii_lowercase()
                 };
-                let important = value.ends_with("!important");
-                let value = value
-                    .strip_suffix("!important")
-                    .unwrap_or(&value)
-                    .trim_end();
                 let key = if k == "background" {
                     "background-color".to_string()
                 } else {
@@ -262,7 +331,7 @@ fn declarations(css: &str, map: &mut Rules, order: usize, incomplete: &mut bool)
                         .get(&key)
                         .is_none_or(|((old, _, _), _)| important || !*old)
                 {
-                    map.insert(key, ((important, 0, order), value.to_string()));
+                    map.insert(key, ((important, 0, order), value));
                 }
             }
         }
@@ -584,7 +653,7 @@ impl Report {
 pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
     let mut report = Report::default();
     let mut rules = HashMap::<String, Rules>::new();
-    let mut typography = HashMap::<String, Rules<bool>>::new();
+    let mut typography = HashMap::<String, Rules<Hint>>::new();
     let mut order = 0usize;
     for el in html.root_element().descendent_elements() {
         if el.value().name() == "link" {
@@ -669,7 +738,7 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             props.insert("color".into(), fg.to_ascii_lowercase());
         }
         let mut selected = Rules::new();
-        let mut hints = Rules::<bool>::new();
+        let mut hints = Rules::<Hint>::new();
         let mut apply = |s: &str, specificity| {
             if let Some(values) = typography.get(s) {
                 cascade(&mut hints, values, specificity);
@@ -708,8 +777,32 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
         }
         font_sizes.insert(key(el), computed);
         let size = size.and_then(TextSize::classify);
-        if !hints.is_empty() || size.is_some() {
-            let flag = |name: &str| hints.get(name).map(|(_, v)| *v);
+        let face = el.attr("face");
+        let background = matches!(el.value().name(), "a" | "td")
+            && selected
+                .get("background-color")
+                .map_or_else(|| el.attr("bgcolor").is_some(), |(_, v)| opaque_colour(v));
+        let image_space = if el.value().name() == "img" {
+            let dimension = |key: &str| selected.get(key).map_or("", |(_, v)| v.as_str());
+            crate::html::image_space::hint(
+                el,
+                dimension("width"),
+                dimension("height"),
+                dimension("max-width"),
+            )
+        } else {
+            None
+        };
+        if !hints.is_empty()
+            || size.is_some()
+            || face.is_some()
+            || background
+            || image_space.is_some()
+        {
+            let flag = |name: &str| match hints.get(name) {
+                Some((_, Hint::Flag(value))) => Some(*value),
+                _ => None,
+            };
             report.typography.insert(
                 key(el),
                 Typography {
@@ -717,6 +810,14 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
                     italic: flag("font-style"),
                     centered: flag("text-align"),
                     size,
+                    heavy_face: flag("font-family").or_else(|| face.map(heavy_face)),
+                    spacing: match hints.get("white-space") {
+                        Some((_, Hint::Space(value))) => Some(*value),
+                        _ => None,
+                    },
+                    underline: flag("text-decoration-line") == Some(true),
+                    emphasis: background || flag("border-style") == Some(true),
+                    image_space,
                 },
             );
         }
@@ -1033,6 +1134,9 @@ mod tests {
                 "style='display:none!important;display:block'",
                 "style='opacity:0.00'",
                 "style='font-size:0.75pt'",
+                "style='font-size:1px ! IMPORTANT;font-size:16px'",
+                "style='color:white ! important;color:black;background:white'",
+                "style='background-color:white ! Important;background:black;color:#fff'",
             ] {
                 let input = format!("{css}<p>A</p><p {attrs}>SECRET</p><p>B</p>");
                 let doc = crate::html::convert(&input, lang);
