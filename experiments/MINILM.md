@@ -1,20 +1,48 @@
-# CPU probe A (#107)
+# Isolated MiniLM CPU rehearsal (#103, #107, #111)
 
-Use a fresh Windows x64 CPython 3.11 environment with the hashed wheels. Provision tokenizer.json, minilm.onnx and minilm-int8.onnx as listed in models.json. The INT8 file targets AVX2. Run from repository root.
+Use Windows x64, AVX2 for the INT8 comparison, Python 3.11 x64, and the repository Rust compiler. Provision tokenizer.json, minilm.onnx and minilm-int8.onnx from models.json. The worker uses CPython 3.11.9 embedded (PSF), NumPy (BSD), ONNX Runtime (MIT), tokenizers (Apache-2.0) and packaging (Apache-2.0 or BSD). The embedded archive and four wheels are checked against SHA-256 pins in minilm_box.py before extraction. No dependencies are installed into the host Python. Review and update dependency versions before any distribution.
+
+From the repository root in PowerShell, prepare assets once.
 
 ```powershell
-python -m pip install --only-binary=:all: --require-hashes -r experiments/requirements-win-py311.txt
-python -B experiments/minilm_cpu.py .build/ph-models --int8
-python -B experiments/minilm_cpu.py .build/ph-models
+New-Item -ItemType Directory -Force .build/minilm-offline | Out-Null
+Invoke-WebRequest https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip -OutFile .build/minilm-offline/python-3.11.9-embed-amd64.zip
+Get-Content experiments/requirements-win-py311.txt | Where-Object { $_ -match '^(onnxruntime|numpy|tokenizers|packaging)==' } | Set-Content -Encoding ascii .build/minilm-offline/wheels.txt
+python -m pip download --only-binary=:all: --no-deps --require-hashes -r .build/minilm-offline/wheels.txt -d .build/minilm-offline
 ```
 
-Four synthetic controls cover Czech, English, Slovak and a long message ending with the positive reference. Each paragraph is split into chunks of up to 126 content tokens plus two special tokens. Mean pooling and L2 normalization precede cosine comparison. For each category, take the largest within-chunk difference of best positive and negative similarities.
+Run the following offline. Use fresh output directories for the generator and timing runs.
 
-One local run on two CPU threads with ONNX Runtime 1.23.2 gave the following timings in ms. Load excludes asset verification. Per-case times exclude reference preparation.
+```powershell
+python -B -m unittest discover -s experiments -p 'test_*.py'
+rustc --edition 2024 experiments/box_probe.rs -o .build/mini-probe.exe
+python -B experiments/check_box.py .build/mini-probe.exe
+python -B experiments/minilm_box.py .build/minilm-offline .build/ph-models --variant int8
+python -B experiments/minilm_box.py .build/minilm-offline .build/ph-models --variant fp32
+python -B experiments/synthetic.py .build/ph-rehearsal-v1
+python -B experiments/minilm_perf.py .build/minilm-offline .build/ph-models .build/ph-rehearsal-v1 .build/mini-perf-01
+```
 
-| Weights | Bytes with tokenizer | Load | CS | EN | SK | Long (5 chunks) |
+## Boundary
+
+The worker receives only synthetic strings through an anonymous pipe. Only the program, interpreter switches and variant appear in the command line. The parent stages fresh copies of verified assets and trusted project files. It grants the MiniLM AppContainer read and execute access there. No mailbox, tools, user site packages or normal-process fallback. Verify the suspended worker's SID, zero capabilities and membership in the one-process job before sending anything. Enforce a 120-second deadline, 512 KiB input, 64 KiB output, 128 KiB diagnostics and a 1 GiB job process commit limit (2 GiB for the FP32 comparison). Diagnostics are discarded. Validate row count, types, finite values and score range. The containment probe checks a full input pipe, blocked sender on timeout, filesystem permissions, environment filtering and a loopback listener. It does not test external destinations, Graph credentials or every Windows policy.
+
+## Scope of the measurements
+
+Four controls cover Czech, English, Slovak and a long message ending with the positive reference. Each paragraph is split into chunks of up to 126 content tokens plus two special tokens. Mean pooling and L2 normalization precede cosine comparison. For each category, take the largest within-chunk difference of best positive and negative similarities. These controls reuse the single example reference pair. They cannot establish accuracy or a production threshold.
+
+The performance script checks the exact checksum of the blind synthetic rehearsal input. It measures subject plus body with fixture tags stripped, without labels. It starts a fresh worker on each repeat and uses two CPU threads. The per-case timings include tokenization, model execution and comparison after loading and reference preparation. Wall time includes worker startup and IPC, excluding staging. Peak working set and peak commit come from the worker process. These are separate from overall client memory. CSV files contain only row indices, chunk counts and timings. No claim is made about UI latency, classification quality or the final packaged client.
+
+## Local observations
+
+Each INT8 run processed 1,000 synthetic cases in 3,289 chunks. Timing in ms, memory in bytes.
+
+| Repeat | Wall | Median | P95 | P99 | Peak working set | Peak commit |
 |---|---:|---:|---:|---:|---:|---:|
-| INT8 | 127535388 | 1269.26 | 7.10 | 6.41 | 8.37 | 151.68 |
-| FP32 | 479383128 | 2346.46 | 11.39 | 9.01 | 10.80 | 236.80 |
+| 1 | 26204 | 13.03 | 30.43 | 203.48 | 452571136 | 540135424 |
+| 2 | 25445 | 13.82 | 28.58 | 210.86 | 452276224 | 540344320 |
+| 3 | 25701 | 13.91 | 34.75 | 221.10 | 452395008 | 540323840 |
+| 4 | 24295 | 13.24 | 24.75 | 208.19 | 452386816 | 540315648 |
+| 5 | 23678 | 12.87 | 29.97 | 200.99 | 452554752 | 540184576 |
 
-The positive and negative controls deliberately reuse the references to check that the pipeline works. No recall, precision or production threshold follows from this. A separate reference bank and a held-out evaluation are still required.
+Staged runtime and helpers occupied 112,553,140 bytes. INT8 model and tokenizer added 127,535,388 bytes. FP32 added 479,383,128 bytes and peaked at 913,797,120 bytes working set on the four control cases alone. This rules out that FP32 configuration for the current disk budget. The INT8 working set was below 500 MB here but commit exceeded it. The comparison still needs full application measurements.

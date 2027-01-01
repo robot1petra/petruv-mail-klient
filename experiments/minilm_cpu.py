@@ -1,6 +1,5 @@
 """Experiment A, offline CPU smoke test. Never reads a mailbox or a message file."""
-import argparse
-import json
+
 import os
 from segments import chunks
 import time
@@ -15,17 +14,17 @@ class Encoder:
         model = verified(directory, "minilm-int8.onnx" if quantized else "minilm.onnx")
         tokenizer = verified(directory, "tokenizer.json")
         start = time.perf_counter()
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.inter_op_num_threads = 1
+        options.log_severity_level = 3
+        self.session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
         self.tokenizer = Tokenizer.from_file(str(tokenizer))
         self.tokenizer.no_padding()
         self.tokenizer.no_truncation()
         self.cls, self.sep = [self.tokenizer.token_to_id(t) for t in ("<s>", "</s>")]
         if None in (self.cls, self.sep):
             raise ValueError("Unexpected tokenizer")
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
-        options.inter_op_num_threads = 1
-        options.log_severity_level = 3
-        self.session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
         self.load_ms = round((time.perf_counter()-start)*1000, 2)
         self.names = {i.name for i in self.session.get_inputs()}
         if not {"attention_mask", "input_ids"} <= self.names <= {"attention_mask","input_ids","token_type_ids"}:
@@ -60,29 +59,4 @@ def margins(chunks, references):
                        (chunks @ negative.T).max(axis=1)).max())
             for key, (positive,negative) in references.items()}
 
-def smoke(directory, quantized):
-    encoder = Encoder(directory, quantized)
-    ordinary = "Porada týmu je ve středu ve dvě hodiny."
-    unusual = "Výukový příklad popisuje podvod při změně účtu."
-    refs = {"example": (encoder.encode(unusual),encoder.encode(ordinary))}
-    tests = [ordinary, "The team will meet on Wednesday at two.", "Porada tímu je v stredu o druhej.", ordinary*40 + "\n" + unusual]
-    elapsed, scores, sizes = [], [], []
-    for case in tests:
-        chunks=list(encoder.chunks(case))
-        assert all(2 < len(c) <= 128 for c in chunks)
-        start=time.perf_counter()
-        matrix=encoder.encode(case)
-        scores.append(round(margins(matrix, refs)["example"],5))
-        elapsed.append(round(1000*(time.perf_counter()-start),2))
-        sizes.append(len(matrix))
-    assert sizes[-1]>1 and scores[0]<0<scores[-1]
-    return {"precision":"INT8" if quantized else "FP32","ort":ort.__version__,"provider":"CPU","threads":2,
-            "model_and_tokenizer_bytes":encoder.bytes,"load_ms":encoder.load_ms,"chunks":sizes,
-            "elapsed_ms":elapsed,"example_margins":scores,"classification_benchmark":False}
 
-if __name__=="__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("directory")
-    parser.add_argument("--int8",action="store_true")
-    args=parser.parse_args()
-    print(json.dumps(smoke(args.directory,args.int8)))
