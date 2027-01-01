@@ -1272,7 +1272,7 @@ function Test-FixtureCitationSource {
 function Assert-LocalFindings([string[]] $Values) {
     if ($Live -or !$owned) { throw 'Synthetic window required.' }
     $markers = @('PRIVATE-A[U+202E]X','PRIVATE-B','PRIVATE-WHITE','PRIVATE-LINK','PRIVATE-HSL',
-        'PRIVATE-NAMED','PRIVATE-CLIP','PRIVATE-CURRENT','PRIVATE-BLEND')
+        'PRIVATE-NAMED','PRIVATE-CLIP','PRIVATE-CURRENT','PRIVATE-BLEND','PRIVATE-AXIS')
     if ($Values.Count -ne $markers.Count) { throw 'Unexpected local finding count.' }
     foreach ($marker in $markers) {
         if ($marker -cnotin $Values) { throw "Missing local finding $marker." }

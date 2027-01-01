@@ -2492,6 +2492,70 @@ mod tests {
         }
     }
     #[test]
+    fn overflow_axes_respect_cascade_and_do_not_leak_into_replies() {
+        for lang in [Cs, En] {
+            for (style, hidden) in [
+                ("max-height:0;overflow-y:hidden", true),
+                ("width:0px;overflow-x:clip", true),
+                ("height:0;overflow:visible clip", true),
+                ("width:0;overflow:clip visible", true),
+                ("height:0;overflow:clip visible", false),
+                ("width:0;overflow:visible clip", false),
+                ("height:0;overflow:clip;overflow-y:visible", false),
+                ("height:0;overflow-y:visible;overflow:clip", true),
+                (
+                    "height:0;overflow:visible!important;overflow-y:hidden",
+                    false,
+                ),
+                ("height:0;overflow-x:visible;overflow-y:visible", false),
+                ("height:0;overflow-x:visible", true),
+                ("height:30px;overflow:clip", false),
+                ("width:0;overflow:visible hidden", true),
+                ("width:0;overflow-x:auto", true),
+                ("max-height:0;overflow:scroll", true),
+                ("height:0;overflow:initial", false),
+                ("height:0;overflow-y:unset", false),
+            ] {
+                let mut blocks = convert(
+                    &format!(
+                        "<style>.sample{{overflow-y:hidden}}</style><p>First</p><div class='sample' style='{style}'><b>Marker</b></div><p>Last</p>"
+                    ),
+                    lang,
+                );
+                assert!(validate(&mut blocks));
+                for body in [plain(&blocks), citation(&blocks)] {
+                    assert!(body.contains("First") && body.contains("Last"), "{style}");
+                    assert_eq!(body.contains("Marker"), !hidden, "{style}");
+                }
+                let found = blocks.iter().any(|b| {
+                    matches!(b, Block::Inspection {entries,..}
+                    if entries.iter().any(|f| f.text.contains("Marker")))
+                });
+                assert_eq!(found, hidden, "{style}");
+            }
+        }
+    }
+
+    #[test]
+    fn unresolved_overflow_blocks_automatic_quotation() {
+        for style in [
+            "overflow:var(--mode)",
+            "overflow-y:inherit",
+            "overflow:clip auto visible",
+        ] {
+            let blocks = convert(&format!("<div style='{style}'>Sample</div>"), En);
+            assert!(blocks.iter().any(|b| matches!(
+                b,
+                Block::Inspection {
+                    incomplete: true,
+                    ..
+                }
+            )));
+            assert!(citation(&blocks).is_empty());
+        }
+    }
+
+    #[test]
     fn quote_excludes_hidden_runs_tracking_targets_and_incomplete_scans() {
         let b = convert(
             "<p>Left<span hidden>private</span>Right</p><a href='https://example.test/track'>Label</a>",
@@ -2588,7 +2652,7 @@ mod tests {
             }
             assert_eq!(targets(&blocks), ["docs.example", "target.example"]);
             assert!(
-                matches!(blocks.last(),Some(Block::Inspection{entries,..}) if entries.iter().map(|e| e.text.as_str()).eq(["PRIVATE-WHITE","PRIVATE-LINK","PRIVATE-HSL","PRIVATE-NAMED","PRIVATE-CLIP","PRIVATE-CURRENT","PRIVATE-BLEND"]))
+                matches!(blocks.last(),Some(Block::Inspection{entries,..}) if entries.iter().map(|e| e.text.as_str()).eq(["PRIVATE-WHITE","PRIVATE-LINK","PRIVATE-HSL","PRIVATE-NAMED","PRIVATE-CLIP","PRIVATE-CURRENT","PRIVATE-BLEND","PRIVATE-AXIS"]))
             );
         }
     }
