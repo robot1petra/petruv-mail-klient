@@ -26,7 +26,15 @@ The Rust development pilot now uses OneTimeSession with the technical rules on t
 
 Allocate one instance per account session and detector variant. Disconnect revokes queued jobs and drops pending replies without waiting for the worker. An existing detector call may finish after disconnect. No new job can use the revoked session. Failures and timeouts are terminal for each ID. After 50,000 IDs, new IDs return Busy instead of evicting old results. A fresh transient session starts empty. No live mailbox is connected to this experimental API. Remembered sessions still require client-side SQLite integration.
 
-## SQLite rehearsal (#102, #111)
+## Remembered Rust sessions on Windows (#102)
+
+The optional phishing-cache feature enables bundled SQLite for the experimental variants. The default dependency tree excludes rusqlite. Use the background-only Remembered API with a stable account ID, a fixed variant and Graph immutable message IDs. The Windows boundary resolves the current user's local application data folder. The database lives under PetrMail-Verdicts-v1 in a protected directory. A mismatched owner or ACL, reparse point or additional hard link causes refusal. The unencrypted cache stores digests of the two identifiers, a per-account generation, the variant and a bounded verdict with revision, timing, truncation, risk and enumerated evidence. The revision is supplied by the detector and must be static build metadata.
+
+A committed Unknown reservation prevents duplicate inference across connections or after a crash. A concurrent reader may see Unknown until completion. Explicit disconnect deletes the account generation and all its variants. Closing the program without disconnect preserves results. An old generation cannot overwrite or delete new verdicts. The tests use isolated temporary directories and mock detectors. No production mailbox events are wired to these experiments.
+
+Run `cargo test --locked --all-features phishing::cache_tests` on Windows. The portable GNU workflow uses LLVM-MinGW to compile SQLite and rust-lld for Rust dependencies and the final link.
+
+## Python SQLite rehearsal (#102, #111)
 
 Run `python -B experiments/cache_probe.py .build/cache-probe-1` with a fresh output directory. It records individual operations in cache.csv and summaries in cache.json. Each run uses a temporary database with synthetic IDs, a stub verdict and no model. Five clean runs cover 1,000 unique IDs and one covers 10,000. Each restarts and reopens every ID while checking the stub count.
 
@@ -34,4 +42,4 @@ Use only synthetic IDs. This prototype serializes work on one worker. Persistent
 
 ## Model files
 
-Provision the required files separately under the names in models.json. The checks use byte size and SHA-256 before loading. No model is downloaded by the probes. The project still needs OS isolation, a persistent per-account cache, controlled warm measurements and independent evaluation before enabling any user-facing warnings.
+Provision the required files separately under the names in models.json. The checks use byte size and SHA-256 before loading. No model is downloaded by the probes. Integration of the isolated model worker and account lifecycle, controlled warm measurements and independent evaluation are still required before enabling any user-facing warnings.
