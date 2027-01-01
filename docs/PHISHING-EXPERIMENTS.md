@@ -79,17 +79,11 @@ Pro reprodukci vložte důvěryhodné release soubory Baseline.exe, MiniLM.exe a
 
 Samostatný test SQLite po opravě odpojení účtu zpracoval pět dávek po 1 000 a jednu po 10 000 umělých ID. Po restartu bylo při celkem 15 000 čteních nula opakovaných volání testovací funkce. Mediány čtení se pohybovaly mezi 0,30 a 0,34 ms. Testy pokrývají také odpojení z druhého procesu a zamítnutí opožděného výsledku po novém přihlášení. Databáze zatím běží mimo klienta.
 
-### Kontrola průběhu přepnutí (#53)
+## Opakované otevření zprávy ve Windows (#102)
 
-Na základním sestavení main b0325e2 jsme kontrolovali obraz okna již během volání UI Automation. Příkaz pro opakování s důvěryhodným sestavením v adresáři bin je
+V lokálním ladicím sestavení obou variant prošlo po sedmi kontrolách čtečky v češtině i angličtině. Pro zopakování použijte skript Test-Mail.ps1 s volbou `-CacheOnly` a odpovídajícím názvem sestavení v `-ExpectedBuild`. Zkouška používá pouze umělý účet. Kontroluje návrat ke zprávě, obnovení výsledku po restartu bez dalšího volání detektoru, odstranění při odpojení i oddělení jednorázové relace. Nad 210 vývojovými případy v obou sestaveních vznikl stejný soubor výsledků pravidel jako v předchozí kontrole.
 
-```powershell
-.\scripts\Measure-Reading.ps1 -Exe .\bin\petr-mail.exe -Count 50 -OutputPath .\reading.json
-```
-
-Při 50 přepnutích mezi prvními dvěma lokálními HTML vzory proběhlo 1 170 kontrol. Žádná nezachytila výpadek seznamu ani lišty, prázdnou čtečku nebo smíšený nadpis a tělo. Medián trvání jedné kontroly byl 93,35 ms. Kratší výpadky mohly uniknout. Volání Invoke se vracelo v mediánu za 2 011 ms. U všech 50 přepnutí se nový obsah při kontrole objevil až po návratu z Invoke. První zachycená reakce a hotový obsah měly shodný medián 2 149 ms, P95 2 228 ms a maximum 2 232 ms. Tento scénář nesplnil orientační limity 100 a 250 ms.
-
-Během měření byla relace zamčená a část času probíhaly místní testy. PrintWindow měří stav okna dostupný operačnímu systému. Skutečná prezentace na monitoru a odezva fyzického vstupu zůstávají neověřené. Volba `-Keyboard` vyžaduje odemčenou plochu a před klávesou Enter ověřuje proces, okno a zaměřený řádek. Tento režim zatím nemá potvrzený výsledek.
+Čtečka zde volá pouze technická pravidla. Počítadlo měří jejich volání. Opakování skutečné inference v klientu a chování při přesunu v živé schránce zůstávají neověřené. Samostatný test potvrzuje odmítnutí účtu Graph i při zapnuté volbě pro offline test.
 
 ## Následná kontrola pravidel
 
