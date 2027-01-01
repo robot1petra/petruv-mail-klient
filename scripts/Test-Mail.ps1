@@ -602,6 +602,11 @@ public static class PetrMailOutline {
         $script:stage = "checking mean absolute error $avg DIP and maximum $worst DIP"
         if ($sum/23 -gt 2.5 -or $worst -gt 8) { throw 'Spacing regression.' }
         if ([Math]::Abs($measured[28]-$expectedGap[28]) -gt 2) { throw 'Fine print leading regression.' }
+        # Separate line checks miss accumulated drift after the intervening notice.
+        $footerSpan = [Math]::Round($measured[27] + $measured[28],1)
+        $footerTarget = $expectedGap[27] + $expectedGap[28]
+        if ([Math]::Abs($footerSpan - $footerTarget) -gt 2) { throw 'Footer span regression.' }
+        Write-Host "PASS  Legal note to last line $footerSpan DIP, reference $footerTarget DIP."
         Write-Host "PASS  23 reference distances, mean absolute error $avg DIP, maximum $worst DIP."
     } finally {
         $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$saved)
@@ -681,6 +686,26 @@ function Assert-ReferenceLayout([string[]] $Labels) {
             $privacy.IsEmpty -or $address.IsEmpty -or $privacy.Top -lt $rect.Top -or $address.Bottom -gt $rect.Bottom) {
             throw 'Both lines must be fully visible.'
         }
+        $property = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
+        $para = [System.Windows.Automation.PropertyCondition]::new($property,'HtmlParagraph')
+        $notice = [System.Windows.Automation.PropertyCondition]::new($property,'HtmlNotice')
+        $nodes = $body.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.OrCondition]::new($para,$notice))
+        $noticeCount = 0
+        $paragraphNumber = 0
+        foreach ($node in $nodes) {
+            if ($node.Current.AutomationId -eq 'HtmlParagraph') { $paragraphNumber++; continue }
+            if ($paragraphNumber -ne 26 -or $node.Current.Name -notin @('Hidden content',('Skryt'+[char]253+' obsah'))) { continue }
+            $noticeCount++
+            $area = $node.Current.BoundingRectangle
+            $prev = $items[25].Current.BoundingRectangle
+            if ($node.Current.IsOffscreen -or $area.IsEmpty -or $area.Top -lt $prev.Bottom -or
+                $area.Bottom -gt $privacy.Top -or $area.Top -lt $rect.Top -or $area.Bottom -gt $rect.Bottom) {
+                throw 'Footer notice overlaps or is outside the visible reader.'
+            }
+        }
+        if ($noticeCount -ne 1) { throw 'Expected the hidden content notice in the footer.' }
+        Write-Host 'PASS  Visible hidden content notice between the legal note and footer links.'
         $gap = $address.Top - $privacy.Bottom
         $script:stage = "checking fine print gap of $gap px"
         if ($gap -lt -1 -or $gap -gt [Math]::Max(3,$privacy.Height / 6)) { throw 'Unexpected space between footer lines.' }
