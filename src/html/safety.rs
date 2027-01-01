@@ -26,6 +26,9 @@ pub(crate) fn passes(index: usize, blocks: &[Block], lang: Language) -> bool {
         1 => {
             matches!(blocks.first(),Some(Block::Table{rows:2,cols:2,cells}) if cells.len()==4 && cells[3].row==1 && cells[3].col==1 && plain(&cells[3].content)=="7")
                 && quote.contains("Čítárna")
+                && matches!(blocks.get(1), Some(Block::Table{rows:4,cols:3,cells}) if cells.len()==11 && cells[..3].iter().all(|c| c.header) && cells[3].down==2 && cells[6].col==1 && cells[8].col==0)
+                && quote
+                    .contains("Letná | Pondělí | 08–16\n | Úterý | 10–18\nKarlín | Středa | 09–17")
                 && quote.ends_with("END-EDGE")
         }
         2 => {

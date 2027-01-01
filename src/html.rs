@@ -558,7 +558,7 @@ impl Builder {
             .unwrap_or_default();
         s.bold = hints
             .bold
-            .unwrap_or(s.bold || matches!(tag, "b" | "strong" | "th"));
+            .unwrap_or(s.bold || matches!(tag, "b" | "strong") || table_header(el));
         s.italic = hints
             .italic
             .unwrap_or(s.italic || matches!(tag, "i" | "em" | "cite"));
@@ -653,6 +653,7 @@ impl Builder {
                 | "th"
                 | "tr"
                 | "table"
+                | "caption"
                 | "h1"
                 | "h2"
                 | "h3"
@@ -751,19 +752,7 @@ impl Builder {
                     }
                 }
             }
-            "table"
-                if paired_columns(el)
-                    || (!matches!(el.attr("role"), Some("presentation" | "none"))
-                        && el
-                            .descendent_elements()
-                            .filter(|e| matches!(name(*e), "th" | "caption"))
-                            .any(|e| {
-                                e.ancestors()
-                                    .filter_map(Element::wrap)
-                                    .find(|a| name(*a) == "table")
-                                    == Some(el)
-                            })) =>
-            {
+            "table" if paired_columns(el) || data_table(el, &self.suppression) => {
                 if let Some(table) = self.table(el, s) {
                     self.push(table)
                 } else {
@@ -850,32 +839,35 @@ impl Builder {
     }
     fn table(&mut self, el: Element<'_>, s: Style) -> Option<Block> {
         let mut rows = vec![];
+        let mut captions = vec![];
         let omitted = self.suppression.clone();
         for child in el
             .child_elements()
             .filter(|e| !hidden(*e) && !omitted.contains(&crate::inspection::key(*e)))
         {
             match name(child) {
-                "caption" => {
-                    self.children(child, self.typography_for(child, Style { bold: true, ..s }));
-                    self.flush();
-                }
+                "caption" => captions.push(child),
                 "tr" => rows.push(child),
-                "thead" | "tbody" | "tfoot" => rows.extend(child.child_elements().filter(|e| {
-                    name(*e) == "tr"
-                        && !hidden(*e)
-                        && !omitted.contains(&crate::inspection::key(*e))
-                })),
+                "thead" | "tbody" | "tfoot" => {
+                    rows.extend(child.child_elements().filter(|e| name(*e) == "tr"))
+                }
                 _ => {}
             }
         }
         if rows.len() > 60 || rows.is_empty() {
             return None;
         }
+        // A hidden row consumes a source rowspan but has no native grid slot.
+        let visible =
+            |tr: &Element<'_>| !hidden(*tr) && !omitted.contains(&crate::inspection::key(*tr));
         let mut busy = [0usize; 12];
         let mut cells = vec![];
         let mut cols = 0;
-        for (row, tr) in rows.iter().enumerate() {
+        let mut row = 0;
+        for (source_row, tr) in rows.iter().enumerate() {
+            if !visible(tr) {
+                continue;
+            }
             let group = tr
                 .parent()
                 .and_then(Element::wrap)
@@ -893,12 +885,21 @@ impl Builder {
                 }
                 let span = |key| {
                     td.attr(key)
-                        .and_then(|n| n.parse::<usize>().ok())
+                        .and_then(|n| n.trim().parse::<usize>().ok())
                         .unwrap_or(1)
-                        .max(1)
                 };
-                let across = span("colspan");
-                let down = span("rowspan").min(rows.len() - row);
+                let across = span("colspan").max(1);
+                // Zero reaches the end of this row group, never the next tbody.
+                let limit = match span("rowspan") {
+                    0 => rows.len(),
+                    n => n,
+                };
+                let down = rows[source_row..]
+                    .iter()
+                    .take(limit)
+                    .take_while(|r| r.parent() == tr.parent())
+                    .filter(|r| visible(r))
+                    .count();
                 if across > busy.len() - col || busy[col..col + across].iter().any(|n| *n > row) {
                     return None;
                 }
@@ -914,15 +915,27 @@ impl Builder {
                     col,
                     across,
                     down,
-                    header: name(td) == "th",
+                    header: table_header(td),
                     content: builder.blocks,
                 });
                 col += across;
                 cols = cols.max(col);
             }
+            row += 1;
         }
-        (cols > 0).then_some(Block::Table {
-            rows: rows.len(),
+        if cols == 0 {
+            return None;
+        }
+        // A rejected grid falls back to normal traversal, including its captions.
+        for caption in captions {
+            self.children(
+                caption,
+                self.typography_for(caption, Style { bold: true, ..s }),
+            );
+            self.flush();
+        }
+        Some(Block::Table {
+            rows: row,
             cols,
             cells,
         })
@@ -957,6 +970,63 @@ pub fn document(index: usize, l: Language) -> Vec<Block> {
     }
     #[cfg(not(any(windows, test)))]
     convert(input, l)
+}
+fn has_role(el: Element<'_>, roles: &[&str]) -> bool {
+    el.attr("role")
+        .and_then(|s| s.split_ascii_whitespace().next())
+        .is_some_and(|role| roles.iter().any(|r| role.eq_ignore_ascii_case(r)))
+}
+
+fn table_header(el: Element<'_>) -> bool {
+    name(el) == "th" || (name(el) == "td" && has_role(el, &["columnheader", "rowheader"]))
+}
+
+fn data_table(el: Element<'_>, omitted: &std::collections::HashSet<usize>) -> bool {
+    if has_role(el, &["presentation", "none"]) {
+        return false;
+    }
+    if has_role(el, &["table", "grid", "treegrid"]) {
+        return true;
+    }
+    // Older mail exports often use only td and a nonzero border. Don't
+    // turn a single framed layout cell or a nested newsletter into a grid.
+    let bordered = el
+        .attr("border")
+        .is_some_and(|v| v.trim().parse::<u32>().is_ok_and(|n| n > 0));
+    let mut multi = 0;
+    for node in el.descendent_elements() {
+        if hidden(node) || omitted.contains(&crate::inspection::key(node)) {
+            continue;
+        }
+        if !(table_header(node) || name(node) == "caption" || (bordered && name(node) == "tr")) {
+            continue;
+        }
+        if node
+            .ancestors()
+            .filter_map(Element::wrap)
+            .find(|a| name(*a) == "table")
+            != Some(el)
+        {
+            continue;
+        }
+        if name(node) != "tr" {
+            return true;
+        }
+        if node
+            .child_elements()
+            .filter(|c| {
+                name(*c) == "td" && !hidden(*c) && !omitted.contains(&crate::inspection::key(*c))
+            })
+            .nth(1)
+            .is_some()
+        {
+            multi += 1;
+            if multi >= 2 {
+                return true;
+            }
+        }
+    }
+    false
 }
 fn paired_columns(el: Element<'_>) -> bool {
     let mut rows = el
@@ -1806,6 +1876,64 @@ mod tests {
                 citation(&blocks),
                 "První věta\nDruhý odstavec\nTřetí\n> A\n> B\n>> C\n>> D\nLabel"
             );
+        }
+    }
+
+    #[test]
+    fn td_grids_preserve_groups_and_count_hidden_source_rows() {
+        for span in [" 0 ", "2", "999"] {
+            let mut blocks = convert(
+                &format!(
+                    "<table role='TABLE'><tbody><tr><td rowspan='{span}'>North</td><td>A</td></tr><tr hidden><td>PRIVATE</td></tr><tr><td>B</td></tr></tbody><tbody><tr><td>South</td><td>C</td></tr></tbody></table>"
+                ),
+                En,
+            );
+            assert!(validate(&mut blocks));
+            let expected = if span == "2" {
+                "North | A\nB | \nSouth | C"
+            } else {
+                "North | A\n | B\nSouth | C"
+            };
+            assert_eq!(citation(&blocks), expected);
+        }
+    }
+
+    #[test]
+    fn data_grid_signals_do_not_promote_layout_wrappers() {
+        let rows = "<tr><td>Day</td><td>Time</td></tr><tr><td>Fri</td><td>12</td></tr>";
+        for attr in ["border='1'", "role='grid'", "role='table'"] {
+            let mut blocks = convert(&format!("<table {attr}>{rows}</table>"), En);
+            assert!(validate(&mut blocks));
+            assert_eq!(citation(&blocks), "Day | Time\nFri | 12");
+        }
+        for attr in [
+            "border='0'",
+            "border='1' role=' Presentation '",
+            "role='NONE'",
+        ] {
+            let blocks = convert(&format!("<table {attr}>{rows}</table>"), En);
+            assert!(!blocks.iter().any(|b| matches!(b, Block::Table { .. })));
+        }
+        let blocks = convert(
+            "<table border='1'><tr><td><table><tr><td role='rowheader'>Day</td><td>Fri</td></tr></table></td></tr></table>",
+            En,
+        );
+        assert!(matches!(blocks.as_slice(),[Block::Table{cols:2,cells,..}] if cells[0].header));
+    }
+
+    #[test]
+    fn caption_appears_once_even_if_grid_falls_back_to_text() {
+        for span in [1, 13] {
+            let mut blocks = convert(
+                &format!(
+                    "<table><caption>Schedule</caption><tr><td colspan='{span}'>Monday</td></tr></table>"
+                ),
+                En,
+            );
+            assert!(validate(&mut blocks));
+            let quote = citation(&blocks);
+            assert_eq!(quote.matches("Schedule").count(), 1);
+            assert!(quote.ends_with("Monday"));
         }
     }
 
