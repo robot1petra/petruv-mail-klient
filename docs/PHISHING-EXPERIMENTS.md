@@ -79,6 +79,18 @@ Pro reprodukci vložte důvěryhodné release soubory Baseline.exe, MiniLM.exe a
 
 Samostatný test SQLite po opravě odpojení účtu zpracoval pět dávek po 1 000 a jednu po 10 000 umělých ID. Po restartu bylo při celkem 15 000 čteních nula opakovaných volání testovací funkce. Mediány čtení se pohybovaly mezi 0,30 a 0,34 ms. Testy pokrývají také odpojení z druhého procesu a zamítnutí opožděného výsledku po novém přihlášení. Databáze zatím běží mimo klienta.
 
+### Kontrola průběhu přepnutí (#53)
+
+Na základním sestavení main b0325e2 jsme kontrolovali obraz okna již během volání UI Automation. Příkaz pro opakování s důvěryhodným sestavením v adresáři bin je
+
+```powershell
+.\scripts\Measure-Reading.ps1 -Exe .\bin\petr-mail.exe -Count 50 -OutputPath .\reading.json
+```
+
+Při 50 přepnutích mezi prvními dvěma lokálními HTML vzory proběhlo 1 170 kontrol. Žádná nezachytila výpadek seznamu ani lišty, prázdnou čtečku nebo smíšený nadpis a tělo. Medián trvání jedné kontroly byl 93,35 ms. Kratší výpadky mohly uniknout. Volání Invoke se vracelo v mediánu za 2 011 ms. U všech 50 přepnutí se nový obsah při kontrole objevil až po návratu z Invoke. První zachycená reakce a hotový obsah měly shodný medián 2 149 ms, P95 2 228 ms a maximum 2 232 ms. Tento scénář nesplnil orientační limity 100 a 250 ms.
+
+Během měření byla relace zamčená a část času probíhaly místní testy. PrintWindow měří stav okna dostupný operačnímu systému. Skutečná prezentace na monitoru a odezva fyzického vstupu zůstávají neověřené. Volba `-Keyboard` vyžaduje odemčenou plochu a před klávesou Enter ověřuje proces, okno a zaměřený řádek. Tento režim zatím nemá potvrzený výsledek.
+
 ## Následná kontrola pravidel
 
 Samostatné regresní testy nad syntetickým HTML kombinují barvu textu a pozadí, popis a cílovou doménu odkazu a adresu pro odpověď. Další ověřují, že běžný náhled newsletteru zůstává v rozboru a sám nezvyšuje riziko, že doména a jméno kolegy se vyhodnotí nezávisle a že SPF, DKIM a DMARC tvoří jednu skupinu důkazů. Tyto testy ověřují chování programu na zadaných příkladech. Nezvyšují počet nezávislých zpráv v tabulce přesnosti.
