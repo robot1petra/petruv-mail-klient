@@ -530,6 +530,16 @@ public static class PetrMailOutline {
         $script:stage = "checking font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP"
         if ($fontMatches -ne 28 -or $widthMatches -ne 28 -or $wrapMatches -ne 28 -or $maxDx -gt 10) { throw 'Geometry regression.' }
         Write-Host "PASS  Reference font $fontMatches/28, width $widthMatches/28, wraps $wrapMatches/28, max horizontal error $maxDx DIP."
+        if ($dpi -eq 120) {
+            foreach ($n in 1,18,21,22,25,27,28) {
+                $script:stage = "checking single-line plan and caption width P$n"
+                $limit = if ($n -in 1,27,28) { 0.07 } else { 0.03 }
+                if ([Math]::Abs($geometry[$n].width/$widths[$n-1]-1) -gt $limit) {
+                    throw 'Label width differs from the reference.'
+                }
+            }
+            Write-Host 'PASS  Four plan labels within 3 percent and three captions within 7 percent of PDF widths.'
+        }
         foreach ($n in ($lineLengths.Keys | Sort-Object)) {
             $script:stage = "checking line breaks within paragraph $n"
             if (($observedLengths[$n] -join ',') -ne ($lineLengths[$n] -join ',')) {

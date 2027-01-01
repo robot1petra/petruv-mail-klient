@@ -145,6 +145,18 @@ pub(super) fn is_newsletter(blocks: &[Block]) -> bool {
         .is_some()
 }
 
+// Keep system spacing for scripts with joining or combining characters.
+// The compact setting is only for single-line labels with room to spare.
+fn label_tracking(label: &str, available: f64) -> i32 {
+    if available >= 240. && label.chars().all(|c| {
+        c.is_ascii_graphic() || matches!(c, ' ' | '\u{a0}' | '\u{00a1}'..='\u{024f}' | '\u{2010}'..='\u{2027}' | '€' | '™' | '→')
+    }) {
+        -18
+    } else {
+        0
+    }
+}
+
 pub(super) fn render(
     blocks: &[Block],
     lang: Language,
@@ -340,8 +352,8 @@ pub(super) fn render(
                 };
                 let outlined = *emphasis && !*secondary && !*small;
                 // Native Segoe UI has wider advances than the print reference.
-                // Tracking is in thousandths of an em. Keep controls, small
-                // print, compact cards and ordinary messages at system spacing.
+                // Tracking is in thousandths of an em. Outlined actions keep
+                // native spacing so their measured padding stays unchanged.
                 let tracking = if !newsletter
                     || available < 580.
                     || outlined
@@ -394,7 +406,11 @@ pub(super) fn render(
                         .font_weight(weight)
                         .font_size(size)
                         .character_spacing(tracking)
-                        .line_height(19.)
+                        .line_height(if newsletter && available >= 580. {
+                            18.
+                        } else {
+                            19.
+                        })
                         .margin(Thickness::new(0., if roomy { 36. } else { 12. }, 0., 0.))
                         .into()
                 } else if *quote == 0
@@ -484,6 +500,16 @@ pub(super) fn render(
                             });
                     }
                     if uniform {
+                        let label_spacing = if !outlined
+                            && *quote == 0
+                            && (caption || *secondary || (*heading && *compact_heading))
+                        {
+                            label_tracking(&accessible, available)
+                        } else if control.is_some() {
+                            0
+                        } else {
+                            tracking
+                        };
                         let label = text(accessible)
                             .font_family("Segoe UI")
                             .automation_id("HtmlParagraph")
@@ -494,7 +520,7 @@ pub(super) fn render(
                                 TextAlignment::Left
                             })
                             .font_size(size)
-                            .character_spacing(if control.is_some() { 0 } else { tracking })
+                            .character_spacing(label_spacing)
                             .line_height(if outlined {
                                 24.
                             } else if fine_print && caption {
@@ -1187,6 +1213,17 @@ mod tests {
             space: None,
             cid: None,
             logo: false,
+        }
+    }
+
+    #[test]
+    fn compact_labels_preserve_narrow_multiline_and_complex_script_spacing() {
+        for label in ["Český tarif", "Plan – 10 €", "Monthly →"] {
+            assert_eq!(super::label_tracking(label, 240.), -18);
+            assert_eq!(super::label_tracking(label, 239.), 0);
+        }
+        for label in ["two\nlines", "c\u{030c}", "العربية", "文字", "a\u{200d}b"] {
+            assert_eq!(super::label_tracking(label, 600.), 0);
         }
     }
 
