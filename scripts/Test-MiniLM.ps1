@@ -1,0 +1,63 @@
+param(
+    [Parameter(Mandatory)][string]$Exe,
+    [ValidateSet('cs','en')][string]$Lang='cs',
+    [string]$Scores
+)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName WindowsBase, UIAutomationTypes, UIAutomationClient
+function Find-PreviewControl([string]$Id,[string]$Name='') {
+    $end=[DateTime]::UtcNow.AddSeconds(25)
+    $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$Id)
+    do {
+        $app.Refresh()
+        if ($app.HasExited) {throw 'Unexpected preview exit'}
+        if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+            try {
+                $window=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+                if ($window.Current.ProcessId -ne $app.Id) {throw 'Wrong preview process'}
+                $control=$window.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+                if ($control -and (!$Name -or $control.Current.Name -eq $Name)) {return $control}
+            } catch [Windows.Automation.ElementNotAvailableException] {}
+        }
+        Start-Sleep -Milliseconds 150
+    } while ([DateTime]::UtcNow -lt $end)
+    throw "Preview timeout $Id"
+}
+$info=[Diagnostics.ProcessStartInfo]::new((Resolve-Path -LiteralPath $Exe).Path)
+$info.UseShellExecute=$false
+$info.Arguments="--minilm --lang $Lang"
+$source='Saved results'
+if ($Lang -eq 'cs') {$source='Uložené výsledky'}
+if ($Scores) {
+    $bytes=[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Scores).Path)
+    if ($bytes.Length -gt 8192) {throw 'Score frame too large'}
+    $info.RedirectStandardInput=$true
+    $info.Arguments="--minilm-pipe --lang $Lang"
+    $source='New local run'
+    if ($Lang -eq 'cs') {$source='Nový místní výpočet'}
+}
+$app=[Diagnostics.Process]::Start($info)
+try {
+    if ($Scores) {
+        $app.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+        $app.StandardInput.Close()
+    }
+    if (!(Find-PreviewControl MiniSource).Current.Name.StartsWith($source)) {throw 'Wrong score source'}
+    $cases=Get-Content -Raw -Encoding utf8 (Join-Path $PSScriptRoot '../experiments/examples.json') | ConvertFrom-Json
+    $wrapped=$false
+    foreach ($index in 1,2,3,4,5,6,1,6) {
+        [void](Find-PreviewControl MiniIndex "$index / 6")
+        [void](Find-PreviewControl MiniCase $cases[$index-1])
+        if ($index -eq 1 -and $wrapped) {$id='MiniPrev'} else {$id='MiniNext'}
+        if ($index -eq 6 -and $wrapped) {break}
+        if ($index -eq 6) {$wrapped=$true}
+        (Find-PreviewControl $id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
+    Write-Output "PASS MiniLM $Lang - source, all examples, forward and reverse wrap"
+} finally {
+    if (!$app.HasExited) {
+        [void]$app.CloseMainWindow()
+        if (!$app.WaitForExit(5000)) {$app.Kill()}
+    }
+    $app.Dispose()
+}

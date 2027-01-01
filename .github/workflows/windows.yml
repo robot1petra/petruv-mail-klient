@@ -79,6 +79,18 @@ jobs:
           $runtime = Get-DemoRuntime
           if (!$runtime) { throw 'No registered Windows App Runtime 2.6.4+ x64' }
           Write-Host "Runtime $($runtime.PackageFullName)"
+      - name: Test offline MiniLM experiment without downloading models
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          python -B -m unittest discover -s experiments
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustc --edition 2024 experiments/box_probe.rs -o "$env:RUNNER_TEMP/mini-probe.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B experiments/check_box.py "$env:RUNNER_TEMP/mini-probe.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\scripts\Test-MiniLM.ps1 -Exe .\dist\petr-mail.exe -Lang cs
+          .\scripts\Test-MiniLM.ps1 -Exe .\dist\petr-mail.exe -Lang en -Scores .\experiments\scores.json
       - name: Exercise offline Windows GUI (cs)
         shell: powershell
         timeout-minutes: 6
