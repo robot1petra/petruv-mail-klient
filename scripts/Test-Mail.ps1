@@ -29,6 +29,7 @@ param(
     [Parameter(ParameterSetName = 'SelfTest')]
     [ValidateSet('Petr Mail','Petr Mail AI-A (MiniLM)','Petr Mail AI-B (Qwen3)')]
     [string] $ExpectedBuild,
+    [Parameter(ParameterSetName = 'SelfTest')][switch] $CacheOnly,
     [Parameter(ParameterSetName = 'SelfTest')]
     [ValidateSet('cs', 'en')][string] $Lang = 'cs',
     [Parameter(Mandatory = $true, ParameterSetName = 'Live')][switch] $Live,
@@ -1935,6 +1936,30 @@ function Restart-OfflinePilot([switch] $WithChanges) {
     $script:app = Start-CheckedPilot $offlineArguments
 }
 
+function Assert-RuleCounts([int]$Results, [int]$ExpectedCalls) {
+    if (!$owned -or $Live -or !$CacheOnly) { throw 'Synthetic cache test only.' }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Invoke-PilotButton 'AboutApp'
+        $status = (Wait-PilotControl 'AnalysisStatus').Current.Name
+        Invoke-PilotButton 'CloseButton'
+        [void](Wait-PilotControl 'PilotRefresh' -Absent 'BuildVariant')
+        $script:stage = "checking $Results synthetic results with $ExpectedCalls new calls"
+        if ($status -match " $Results [^0-9]+ $ExpectedCalls$") { return }
+        if ($status -notmatch ' ([0-9]+) [^0-9]+ ([0-9]+)$' -or
+            [int]$Matches[1] -gt $Results -or [int]$Matches[2] -gt $ExpectedCalls) { throw 'Unexpected counter.' }
+        Start-Sleep -Milliseconds 250
+    } while ($timer.Elapsed.TotalSeconds -lt 20)
+    throw 'Timed out waiting for a synthetic verdict.'
+}
+
+function Assert-RuleCache([int]$ExpectedCalls) {
+    if (!$owned -or $Live -or !$CacheOnly) { throw 'Synthetic cache test only.' }
+    Invoke-PilotButton 'PilotMessage0'
+    [void](Wait-PilotControl 'HtmlReady')
+    Assert-RuleCounts 1 $ExpectedCalls
+}
+
 function Assert-Startup([string] $Expected) {
     $marker = Wait-PilotControl @('PilotError', 'PilotSignIn', 'PilotLocal', 'PilotLive')
     $script:stage = "checking startup state $Expected"
@@ -1994,6 +2019,43 @@ try {
         Invoke-PilotButton 'CloseButton'
         [void](Wait-PilotControl 'PilotRefresh' -Absent 'BuildVariant')
         Write-Host 'PASS  About identifies the build and returns to the inbox.'
+    }
+    if ($CacheOnly) {
+        Assert-RuleCache 1
+        Write-Host 'PASS  First synthetic read performed one rule check.'
+        Invoke-PilotButton 'PilotMessage1'
+        [void](Wait-PilotControl 'IncompleteInspection')
+        Assert-RuleCounts 1 2
+        Invoke-PilotButton 'PilotMessage0'
+        [void](Wait-PilotControl 'HtmlReady')
+        Assert-RuleCounts 2 2
+        Write-Host 'PASS  Unknown fallback stayed unknown and reopening HTML reused its verdict.'
+        Restart-OfflinePilot
+        Assert-Startup 'PilotLocal'
+        [void](Wait-PilotControl 'PilotMessage0')
+        Assert-RuleCache 0
+        Write-Host 'PASS  The same synthetic message returned a stored verdict after restart.'
+        Invoke-PilotButton 'PilotDisconnect'
+        Assert-Startup 'PilotSignIn'
+        Invoke-PilotButton 'PilotSignIn'
+        [void](Wait-PilotControl 'PilotMessage0')
+        Assert-RuleCache 1
+        Write-Host 'PASS  Explicit disconnect removed the prior verdict.'
+        Invoke-PilotButton 'PilotDisconnect'
+        Assert-Startup 'PilotSignIn'
+        Invoke-PilotButton 'PilotSignInOnce'
+        [void](Wait-PilotControl 'PilotMessage0')
+        Assert-RuleCache 1
+        Restart-OfflinePilot
+        Assert-Startup 'PilotSignIn'
+        Invoke-PilotButton 'PilotSignIn'
+        [void](Wait-PilotControl 'PilotMessage0')
+        Assert-RuleCache 1
+        Write-Host 'PASS  Temporary session did not seed the remembered cache.'
+        Invoke-PilotButton 'PilotDisconnect'
+        Assert-Startup 'PilotSignIn'
+        $completed = $true
+        return
     }
     if ($NewsletterFitOnly) {
         Assert-Newsletter

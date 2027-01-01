@@ -821,6 +821,23 @@ impl Component for Client {
             .rows([G::Auto, G::Auto, G::Auto, G::STAR, G::Auto])
             .children(rows);
         if self.about {
+            let status = l
+                .pick(
+                    "Automatické vyhodnocování phishingu není aktivní.",
+                    "Automatic phishing analysis is inactive.",
+                )
+                .to_owned();
+            #[cfg(feature = "phishing-cache")]
+            let status = match &self.connection.reader {
+                Some(reader) => format!(
+                    "{} {} · {} {}",
+                    l.pick("Testovací schránka · Výsledky", "Test mailbox · Results"),
+                    reader.results(),
+                    l.pick("Nové kontroly", "New checks"),
+                    reader.calls()
+                ),
+                None => status,
+            };
             root.content_dialog(
                 ContentDialog::new()
                     .title(l.pick("O aplikaci", "About"))
@@ -835,10 +852,7 @@ impl Component for Client {
                                 l.pick("Verze", "Version"),
                                 env!("CARGO_PKG_VERSION")
                             )),
-                            text(l.pick(
-                                "Automatické vyhodnocování phishingu není aktivní.",
-                                "Automatic phishing analysis is inactive.",
-                            )),
+                            text(status).automation_id("AnalysisStatus"),
                         )),
                     )
                     .close_button_text(l.pick("Zavřít", "Close"))
