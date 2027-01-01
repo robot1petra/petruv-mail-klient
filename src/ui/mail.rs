@@ -1011,19 +1011,43 @@ impl Client {
         let epoch = self.session.epoch;
         let version = self.connection.edit_version;
         let root=Grid::new().rows([G::Auto,G::STAR]).margin(Thickness::new(12.,38.,12.,8.)).children((
-            text(l.pick("Neuloženo · Jen v paměti. Zavřením aplikace nebo odpojením účtu text ztratíte. V režimu čtení nelze odesílat.","Unsaved · In memory only. Closing the app or disconnecting loses your text. Sending is unavailable in read-only mode."))
+            text(if draft.guard.installed.get() {
+                l.pick("Neuloženo · Zpráva je jen v paměti. V režimu čtení nelze odesílat.","Unsaved · In memory only. Sending is unavailable in read-only mode.")
+            } else {
+                l.pick("Neuloženo · Zavření okna není chráněno. Před zavřením si text zkopírujte.","Unsaved · Closing the window is unprotected. Copy your text before closing.")
+            })
                 .automation_id("LocalDraftStatus").font_size(13.),
             Border::new().grid_row(1).content(self.editor(cx,0,&draft.item)),
         ));
-        if draft.confirming {
+        if let Some(intent) = draft.confirming {
+            let (question, accept) = match intent {
+                unsaved::Intent::Discard => (
+                    l.pick("Zahodit rozepsanou zprávu?", "Discard this draft?"),
+                    l.pick("Zahodit", "Discard"),
+                ),
+                unsaved::Intent::Exit => (
+                    l.pick(
+                        "Zahodit změny a zavřít aplikaci?",
+                        "Discard changes and close the app?",
+                    ),
+                    l.pick("Zahodit a zavřít", "Discard and close"),
+                ),
+                unsaved::Intent::Disconnect => (
+                    l.pick(
+                        "Zahodit změny a odpojit účet?",
+                        "Discard changes and disconnect the account?",
+                    ),
+                    l.pick("Zahodit a odpojit", "Discard and disconnect"),
+                ),
+            };
             root.content_dialog(
                 ContentDialog::new()
-                    .title(l.pick("Zahodit rozepsanou zprávu?", "Discard this draft?"))
+                    .title(question)
                     .is_open(true)
                     .content(text(
                         l.pick("Text nelze obnovit.", "The text cannot be recovered."),
                     ))
-                    .primary_button_text(l.pick("Zahodit", "Discard"))
+                    .primary_button_text(accept)
                     .close_button_text(l.pick("Zrušit", "Cancel"))
                     .default_button(ContentDialogButton::Close)
                     .on_closed(cx.callback(move |result| {

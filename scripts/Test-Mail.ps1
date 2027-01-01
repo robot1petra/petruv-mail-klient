@@ -1876,10 +1876,37 @@ public static class PilotResize {
     Write-Host 'PASS  Filtered row, query and list survive single/split/single reader resize.'
 }
 
-function Restart-OfflinePilot {
+function Assert-UnsavedPrompt([string] $Reason, [switch] $Discard) {
+    if (!$owned -or $Live) { throw 'Synthetic window required.' }
+    $script:stage = "checking unsaved changes before $Reason"
+    if ($Reason -eq 'exit') {
+        if (!$app.CloseMainWindow()) { throw 'Cannot request close.' }
+        $label = if ($Lang -eq 'cs') { "Zahodit a zav$([char]345)$([char]237)t" } else { 'Discard and close' }
+    } else {
+        Invoke-PilotButton 'PilotDisconnect'
+        $label = if ($Lang -eq 'cs') { 'Zahodit a odpojit' } else { 'Discard and disconnect' }
+    }
+    $accept = Wait-PilotControl 'PrimaryButton'
+    if ($accept.Current.Name -cne $label) { throw 'Unexpected confirmation.' }
+    if ($Discard) {
+        $accept.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        return
+    }
+    Invoke-PilotButton 'CloseButton'
+    [void](Wait-PilotControl 'LocalDraftStatus' -Absent 'PrimaryButton')
+    if ((Get-PilotElements 'DraftBody').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'LOCAL-ONLY-TEST') {
+        throw 'Cancellation lost unsaved text.'
+    }
+    Write-Host "PASS  Cancelled $Reason preserves unsaved text and returns to the editor."
+}
+
+function Restart-OfflinePilot([switch] $WithChanges) {
     if (!$owned -or $Live) { throw 'Not an offline process.' }
     $script:stage = 'closing the offline window normally'
-    if ($app.HasExited -or !$app.CloseMainWindow() -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
+    if ($WithChanges) {
+        Assert-UnsavedPrompt 'exit' -Discard
+    } elseif ($app.HasExited -or !$app.CloseMainWindow()) { throw 'Close request failed.' }
+    if (!$app.WaitForExit(10000) -or $app.ExitCode -ne 0) {
         throw 'Normal close failed.'
     }
     $app.Dispose()
@@ -2283,7 +2310,10 @@ try {
         }
     }
     if ($owned) {
-        Restart-OfflinePilot
+        Assert-UnsavedPrompt 'exit'
+        Invoke-PilotButton 'KeepLocalDraft'
+        Assert-UnsavedPrompt 'disconnect'
+        Restart-OfflinePilot -WithChanges
         Assert-Startup 'PilotLocal'
         [void](Wait-PilotControl 'PilotMessage0')
         Write-Host 'PASS  Remembered sign-in survived normal close and restart.'
@@ -2291,9 +2321,11 @@ try {
         Invoke-PilotButton 'NewLocalDraft'
         [void](Wait-PilotControl 'LocalDraftStatus')
         if ((Get-PilotElements 'DraftCitation') -or (Get-PilotElements 'SimulateSend')) { throw 'Unexpected new draft content.' }
+        (Get-PilotElements 'DraftSubject').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('SUBJECT-ONLY')
         Invoke-PilotButton 'KeepLocalDraft'
-        Invoke-PilotButton 'PilotDisconnect'
+        Assert-UnsavedPrompt 'disconnect' -Discard
         Assert-Startup 'PilotSignIn'
+        Write-Host 'PASS  Subject-only edit requires confirmation before disconnect.'
         Restart-OfflinePilot
         Assert-Startup 'PilotSignIn'
         Write-Host 'PASS  Disconnect cleared remembered sign-in across restart.'
