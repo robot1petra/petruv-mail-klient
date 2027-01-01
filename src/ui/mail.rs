@@ -1298,12 +1298,70 @@ impl Client {
                     .into(),
             );
         }
+        if let Some(other) = working.and_then(|d| d.sync.comparison.as_deref()) {
+            fields.push(compare_draft(l, item, other));
+        }
         pane(
             bar.into(),
             StackPanel::new().spacing(12.).margin(16.).children(fields),
             &item.mail.id,
         )
     }
+}
+fn compare_draft(l: Language, local: &Item, server: &Item) -> View {
+    // All server values remain inert. The editable controls above always
+    // belong to the local draft, even when the comparison is visible.
+    let mut fields: Vec<View> = vec![
+        text(l.pick(
+            "Verze z Outlooku při konfliktu · jen pro čtení",
+            "Outlook version at conflict · read only",
+        ))
+        .font_weight(FontWeight::SEMI_BOLD)
+        .automation_id("ConflictSummary")
+        .into(),
+    ];
+    let body = crate::graph::drafts::visible_body(local);
+    for (id, label, ours, theirs) in [
+        ("ConflictTo", l.pick("Komu", "To"), &local.to, &server.to),
+        ("ConflictCc", l.pick("Kopie", "Cc"), &local.cc, &server.cc),
+        (
+            "ConflictBcc",
+            l.pick("Skrytá kopie", "Bcc"),
+            &local.bcc,
+            &server.bcc,
+        ),
+        (
+            "ConflictSubject",
+            l.pick("Předmět", "Subject"),
+            &local.mail.subject,
+            &server.mail.subject,
+        ),
+        (
+            "ConflictBody",
+            l.pick("Text zprávy", "Message"),
+            &body,
+            &server.body,
+        ),
+    ] {
+        let status = if ours == theirs {
+            l.pick("shodné", "same")
+        } else {
+            l.pick("liší se", "different")
+        };
+        let title = format!("{label} · {status}");
+        fields.push(
+            TextBox::new()
+                .automation_id(id)
+                .automation_name(&title)
+                .header(text(&title).is_text_selection_enabled(false))
+                .is_read_only(true)
+                .accepts_return(true)
+                .text_wrapping(TextWrapping::Wrap)
+                .text(theirs)
+                .into(),
+        );
+    }
+    StackPanel::new().spacing(8.).children(fields).into()
 }
 fn pane(bar: View, content: StackPanel, id: &str) -> View {
     // Keep the command strip mounted. Only the scroll surface owns the
