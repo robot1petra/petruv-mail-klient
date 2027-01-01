@@ -322,6 +322,30 @@ pub(crate) fn folder_key(folder: Folder, other: Option<&str>) -> Result<&str, Gr
 
 const MESSAGE_FIELDS: &str = "id,subject,from,sender,replyTo,toRecipients,ccRecipients,receivedDateTime,isRead,isReadReceiptRequested,hasAttachments";
 
+#[cfg(windows)]
+#[derive(Clone, Deserialize)]
+pub struct Arrival {
+    pub id: String,
+    #[serde(rename = "receivedDateTime")]
+    pub received: DateTime<chrono::Utc>,
+}
+
+#[cfg(windows)]
+pub(crate) fn arrivals(token: &str) -> Result<Vec<Arrival>, GraphError> {
+    let mut url = endpoint(&["mailFolders", "inbox", "messages"], "id,receivedDateTime")?;
+    url.query_pairs_mut()
+        .append_pair("$orderby", "receivedDateTime desc")
+        .append_pair("$top", &INBOX_SIZE.to_string());
+    let page: Page<Arrival> = get(&client()?, token, url, Some(IMMUTABLE), 256 * 1024)?;
+    if page.value.len() > INBOX_SIZE {
+        return Err(InvalidData);
+    }
+    for row in &page.value {
+        validate_id(&row.id)?;
+    }
+    Ok(page.value)
+}
+
 fn folder_url(key: &str) -> Result<Url, GraphError> {
     validate_id(key)?;
     let mut url = endpoint(&["mailFolders", key, "messages"], MESSAGE_FIELDS)?;
