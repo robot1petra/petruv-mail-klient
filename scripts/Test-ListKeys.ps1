@@ -86,6 +86,10 @@ try {
     Start-Sleep -Milliseconds 1600
     $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     if (!(Find-ListNode HtmlReady).Current.Name.StartsWith('HTML 1 ')) {throw 'Wrong fixture.'}
+    if(Get-Process LogonUI -ErrorAction SilentlyContinue|Where-Object SessionId -eq $app.SessionId){throw 'Locked desktop'}
+    $back=Find-ListNode ReaderBack
+    if(!$back -or $back.Current.ProcessId -ne $app.Id){throw 'Wrong test window'}
+    $back.SetFocus()
     [void][PetrListWindow]::SetForegroundWindow($app.MainWindowHandle)
     Write-Host 'Waiting up to 60 seconds for the synthetic window to become active.'
     $timer.Restart()
