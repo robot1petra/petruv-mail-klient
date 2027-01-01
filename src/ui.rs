@@ -45,6 +45,7 @@ pub enum Command {
     Draft(saving::Job),
     RowMove(u64, u64, usize, Folder),
     FocusRow(u64, u64, usize),
+    About(bool),
     Fold,
     Addresses,
     Initials,
@@ -59,6 +60,7 @@ pub struct Client {
     width: f64,
     live_links: bool,
     review: Option<(std::sync::Arc<crate::html::Review>, bool)>,
+    about: bool,
     compact_images: bool,
     logo: bool,
     calendar: bool,
@@ -184,6 +186,7 @@ impl Component for Client {
             lang: options.lang,
             live_links: !options.offline_test && options.fixture.is_none(),
             review: None,
+            about: false,
             compact_images: false,
             logo: false,
             session,
@@ -228,6 +231,7 @@ impl Component for Client {
             self.review = None;
         }
         match cmd {
+            Command::About(open) => self.about = open,
             Command::Draft(saving::Job::Enable(epoch, _)) if epoch != self.session.epoch => {}
             Command::Draft(job) => self.connection.save_job(job, cx),
             Command::Resize(size) => self.width = size.width.max(360.),
@@ -816,7 +820,32 @@ impl Component for Client {
         let root = Grid::new()
             .rows([G::Auto, G::Auto, G::Auto, G::STAR, G::Auto])
             .children(rows);
-        if let Some(i) = a.confirmation {
+        if self.about {
+            root.content_dialog(
+                ContentDialog::new()
+                    .title(l.pick("O aplikaci", "About"))
+                    .is_open(true)
+                    .content(
+                        StackPanel::new().spacing(8.).children((
+                            text(crate::phishing::BUILD)
+                                .font_weight(FontWeight::SEMI_BOLD)
+                                .automation_id("BuildVariant"),
+                            text(format!(
+                                "{} {}",
+                                l.pick("Verze", "Version"),
+                                env!("CARGO_PKG_VERSION")
+                            )),
+                            text(l.pick(
+                                "Automatické vyhodnocování phishingu není aktivní.",
+                                "Automatic phishing analysis is inactive.",
+                            )),
+                        )),
+                    )
+                    .close_button_text(l.pick("Zavřít", "Close"))
+                    .default_button(ContentDialogButton::Close)
+                    .on_closed(cx.callback(|_| Command::About(false))),
+            )
+        } else if let Some(i) = a.confirmation {
             let item = &a.items[i];
             let epoch = self.session.epoch;
             root.content_dialog(

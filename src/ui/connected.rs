@@ -1237,6 +1237,18 @@ impl Client {
             ),
         };
         let mut actions = Vec::<View>::new();
+        let about = l.pick("O aplikaci", "About");
+        actions.push(
+            Button::new()
+                .automation_id("AboutApp")
+                .automation_name(about)
+                .style(ButtonStyle::Subtle)
+                .content(inline("ⓘ").font_size(14.))
+                .min_height(24.)
+                .padding(Thickness::xy(6., 2.))
+                .on_click(cx.message(Command::About(true)))
+                .tooltip(about),
+        );
         if let Some(w) = watch.filter(|w| w.pending) {
             let label = l.pick("Nová zpráva", "New message");
             actions.push(

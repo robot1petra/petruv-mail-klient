@@ -18,6 +18,7 @@ mod inline;
 #[cfg(windows)]
 pub mod isolated;
 pub mod options;
+pub mod phishing;
 
 pub mod inspection;
 
