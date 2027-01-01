@@ -931,6 +931,17 @@ function Assert-HostedClipboard($Field, [string] $Expected, [string] $Phase, [sw
     }
 }
 
+function Get-InlineReaderIdentity {
+    if ($Live -or !$owned) { throw 'Synthetic message required.' }
+    $snapshot = @{}
+    foreach ($id in 'HtmlBody','ReaderBack','HtmlParagraph','CopyPanel','InspectionPanel','PilotMessage0','PilotMessage1','Messages') {
+        $nodes = @(Get-PilotElements $id)
+        if (!$nodes.Count) { throw "Missing $id." }
+        $snapshot[$id] = ($nodes | ForEach-Object { $_.GetRuntimeId() -join '.' }) -join ','
+    }
+    return $snapshot
+}
+
 function Show-ReaderControl([string] $Id) {
     $script:stage = "locating $Id in the reader"
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -1958,6 +1969,7 @@ try {
             $stage = 'checking that CID pixels require a user action'
             if ((Get-PilotElements 'InlinePicture') -or (Get-PilotElements 'InlineRendered')) { throw 'Inline image shown without a request.' }
             Show-ReaderControl 'ShowInline'
+            $beforeInline = Get-InlineReaderIdentity
             Invoke-PilotButton 'ShowInline'
             Show-ReaderControl 'InlineRendered'
             Show-ReaderControl 'InlinePicture'
@@ -1966,6 +1978,12 @@ try {
             if ($image.Current.Name -cne 'Pilot CID' -or $image.Current.BoundingRectangle.Width -lt 100 -or
                 $image.Current.BoundingRectangle.Height -lt 40 -or (Get-PilotElements 'InlineError')) { throw 'Bad inline image.' }
             Write-Host 'PASS  Inline PNG requested, isolated, opened and displayed.'
+            $stage = 'checking reader stability while displaying an inline image'
+            $afterInline = Get-InlineReaderIdentity
+            foreach ($id in $beforeInline.Keys) {
+                if ($beforeInline[$id] -ne $afterInline[$id]) { throw "Recreated $id during inline display." }
+            }
+            Write-Host 'PASS  Inline image retained paragraphs, copy panel, inspection, reader and list.'
             Invoke-PilotButton 'PilotMessage1'
             [void](Wait-PilotControl 'PilotBodyLoading')
             $notice = Wait-PilotControl 'IncompleteInspection'
