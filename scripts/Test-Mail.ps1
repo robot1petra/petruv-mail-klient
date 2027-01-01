@@ -1037,7 +1037,7 @@ function Assert-FormattedSelection {
         Start-Sleep -Milliseconds 650
         $findings = @(Get-PilotElements 'InspectionFinding')
         $values = @($findings | ForEach-Object { $_.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value })
-        if ($values.Count -ne 7 -or $values -cnotcontains 'PRIVATE-A[U+202E]X') { throw 'Expected findings missing.' }
+        Assert-LocalFindings $values
         $selection = @($pattern.GetSelection())
         if ($selection.Count -ne 1 -or $selection[0].GetText(-1) -cne $expected) { throw 'Selection changed on expand.' }
     } finally { $toggle.Collapse() }
@@ -1269,6 +1269,16 @@ function Test-FixtureCitationSource {
     return (($before.Split("`n") | ForEach-Object { "> $_" }) -join "`n")
 }
 
+function Assert-LocalFindings([string[]] $Values) {
+    if ($Live -or !$owned) { throw 'Synthetic window required.' }
+    $markers = @('PRIVATE-A[U+202E]X','PRIVATE-B','PRIVATE-WHITE','PRIVATE-LINK','PRIVATE-HSL',
+        'PRIVATE-NAMED','PRIVATE-CLIP','PRIVATE-CURRENT','PRIVATE-BLEND')
+    if ($Values.Count -ne $markers.Count) { throw 'Unexpected local finding count.' }
+    foreach ($marker in $markers) {
+        if ($marker -cnotin $Values) { throw "Missing local finding $marker." }
+    }
+}
+
 function Assert-WhiteLinks([switch] $LocalSample) {
     $panel = Wait-PilotControl 'InspectionPanel'
     $script:stage = 'checking separate hidden text findings'
@@ -1294,15 +1304,13 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     })
     $details = $findings -join ' '
     if ($details -notmatch 'PRIVATE-WHITE' -or $details -notmatch 'PRIVATE-LINK') { throw 'Missing white text or hidden link.' }
-    if ($LocalSample -and ($findings.Count -ne 7 -or $details -notmatch 'PRIVATE-A' -or $details -notmatch 'PRIVATE-B')) { throw 'Missing local details.' }
     if ($LocalSample) {
-        foreach ($marker in 'PRIVATE-HSL','PRIVATE-NAMED','PRIVATE-CLIP') {
-            if ($marker -cnotin $findings) { throw "Missing local finding $marker." }
-        }
+        Assert-LocalFindings $findings
         $idx = [Array]::IndexOf($findings,'PRIVATE-A[U+202E]X')
         if ($idx -lt 0 -or $details -match '[\u202a-\u202e]|hidden\.example') { throw 'Unsafe inspection text.' }
         Assert-HostedClipboard $findingFields[$idx] $findings[$idx] 'from a marked finding' -Finding
         Write-Host 'PASS  Read-only finding uses a visible Unicode marker and excludes the hidden destination.'
+        Write-Host 'PASS  Hidden currentColor link and text matching blended paper appear in the inspection panel.'
     }
     $disclosure.Collapse()
     $paragraphs = @(Get-PilotElements 'HtmlParagraph' | ForEach-Object { $_.Current.Name })
