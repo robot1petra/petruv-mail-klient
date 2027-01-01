@@ -1,3 +1,7 @@
+
+
+https://github.com/user-attachments/assets/6ef3d89f-a958-4421-ad4d-723357068c33
+
 # Pošta a kalendář pro Windows 11
 
 Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101.0 a WinUI 3. Při běžném spuštění se přihlašuje přes Microsoft. Testy rozhraní a sedm HTML vzorů používají stejný program bez účtu.
