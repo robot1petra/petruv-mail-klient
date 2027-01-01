@@ -2,12 +2,14 @@
 <#
 .SYNOPSIS
   Sample native redraws while alternating between two preloaded HTML fixtures.
-  Windows PowerShell 5.1 x64. No mailbox, keyboard, clipboard or desktop capture.
+  Windows PowerShell 5.1 x64. No mailbox, clipboard or desktop capture.
+  Optional -Keyboard requires an unlocked idle desktop and focuses fixture rows.
   UIA Invoke to PrintWindow is a diagnostic proxy, not input-to-display latency.
 #>
 param(
     [Parameter(Mandatory)][string]$Exe,
     [Parameter(Mandatory)][string]$OutputPath,
+    [switch]$Keyboard,
     [ValidateRange(2,500)][int]$Count=50
 )
 $ErrorActionPreference='Stop'
@@ -24,12 +26,23 @@ $machine=[ordered]@{
     remote=[Windows.Forms.SystemInformation]::TerminalServerSession
 }
 Add-Type -AssemblyName WindowsBase,UIAutomationTypes,UIAutomationClient,System.Drawing
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+$refs=@('System.Drawing',[Windows.Automation.InvokePattern].Assembly.Location,[Windows.Automation.AutomationElementIdentifiers].Assembly.Location,[Windows.Rect].Assembly.Location)
+Add-Type -ReferencedAssemblies $refs -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+public static class ReadingInput {
+    public static System.Threading.Tasks.Task<double> Begin(System.Windows.Automation.InvokePattern action,System.Diagnostics.Stopwatch clock){
+        return System.Threading.Tasks.Task.Factory.StartNew(delegate {
+            action.Invoke();
+            return clock.Elapsed.TotalMilliseconds;
+        });
+    }
+}
 public sealed class ReadingFrames : IDisposable {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
     [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd,ref Point point);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
@@ -134,7 +147,7 @@ try {
         Start-Sleep -Milliseconds 200
         $app.Refresh()
         if ($app.HasExited -or $timer.Elapsed.TotalSeconds -gt 20) {throw 'Fixture startup failed.'}
-    } while (!$app.MainWindowHandle)
+    } while ($app.MainWindowHandle -eq [IntPtr]::Zero)
     Start-Sleep -Milliseconds 1400
     $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
     $frames=[ReadingFrames]::new($app.MainWindowHandle,$app.Id)
@@ -169,15 +182,33 @@ try {
         $timer.Elapsed.TotalMilliseconds
         if (($check|Measure-Object -Minimum).Minimum -lt 95) {throw 'Unstable reference frame.'}
     }
+    if ($Keyboard) { [void][ReadingFrames]::SetForegroundWindow($app.MainWindowHandle) }
     $samples=foreach($n in 1..$Count){
         $index=3+($n%2)
-        $pattern=(Find-ReadingControl "PilotMessage$index").GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+        $row=Find-ReadingControl "PilotMessage$index"
+        if ($Keyboard) {
+            if ([ReadingFrames]::GetForegroundWindow() -ne $app.MainWindowHandle) {throw 'Fixture not in foreground.'}
+            $row.SetFocus()
+            Start-Sleep -Milliseconds 180
+            $focus=[Windows.Automation.AutomationElement]::FocusedElement
+            if ($app.HasExited -or !$focus -or $focus.Current.ProcessId -ne $app.Id -or
+                $focus.Current.AutomationId -cne "PilotMessage$index" -or
+                [ReadingFrames]::GetForegroundWindow() -ne $app.MainWindowHandle) {throw 'Wrong focus owner.'}
+        } else {
+            $pattern=$row.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+        }
         $first=$null
         $calls=0
         $trace=[Collections.Generic.List[object]]::new()
         $timer.Restart()
-        $pattern.Invoke()
-        $invoked=$timer.Elapsed.TotalMilliseconds
+        # Sample while the automation provider is still processing Invoke.
+        if ($Keyboard) {
+            if ([ReadingFrames]::GetForegroundWindow() -ne $app.MainWindowHandle) {throw 'Lost foreground.'}
+            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            $invoked=$timer.Elapsed.TotalMilliseconds
+        } else {
+            $pending=[ReadingInput]::Begin($pattern,$timer)
+        }
         do {
             $start=$timer.Elapsed.TotalMilliseconds
             $scores=$frames.Match($index -eq 3)
@@ -188,6 +219,10 @@ try {
             if ($null -eq $first -and ($scores[0] -ge 90 -or $scores[1] -ge 90 -or $scores[2] -ge 90)) {$first=$ms}
             if ($ms -gt 3000) {throw "Frame timeout at $n, scores $scores"}
         } while ($scores[0] -lt 95 -or $scores[1] -lt 95 -or $scores[2] -lt 95 -or $scores[3] -lt 95)
+        if (!$Keyboard) {
+            if (!$pending.Wait(5000)) {throw 'Automation invocation did not return.'}
+            $invoked=$pending.Result
+        }
         if (!(Find-ReadingControl HtmlReady).Current.Name.StartsWith("HTML $($index-2) ")) {throw 'Wrong message.'}
         if (((Find-ReadingControl Messages).GetRuntimeId() -join '.') -ne $identity) {throw 'List replaced.'}
         [pscustomobject]@{trial=$n;fixture=$index-2;invokeMs=$invoked;firstMs=$first;bodyMs=$ms;captures=$calls;trace=$trace.ToArray()}
@@ -216,11 +251,14 @@ try {
     $report=[ordered]@{
         unrecognizedReaderFrames=$unknown
         mixedReaderFrames=$mixed
-        method='UIA Invoke to PrintWindow, local preloaded HTML 1 and 2, 1280 DIP, cs. Not display presentation timing.'
+        method=if($Keyboard){'Enter on focused synthetic row to PrintWindow. Focus time excluded. Burst uses UIA.'}else{'Concurrent UIA Invoke and PrintWindow from dispatch, local preloaded HTML 1 and 2, 1280 DIP, cs. Not display presentation timing.'}
+        invokeReturn=Get-ReadingStats $samples.invokeMs
+        readyBeforeReturn=@($samples|Where-Object {$_.bodyMs -lt $_.invokeMs}).Count
         environment=$machine
         regions='selection 1, selection 2, title, lower reader, invariant list, invariant list toolbar'
         calibrationPixels=$counts
         capture=Get-ReadingStats $baseline
+        samplingIntervals=Get-ReadingStats @($samples.trace|ForEach-Object {$_.endMs-$_.startMs})
         firstReaction=Get-ReadingStats $samples.firstMs 100
         ready=Get-ReadingStats $samples.bodyMs 250
         sampledFrames=@($samples.trace).Count
