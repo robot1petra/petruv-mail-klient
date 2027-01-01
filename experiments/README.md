@@ -20,6 +20,12 @@ High and Critical count as alerts. Failures count as non-alerts including in the
 
 The split validator also compares body text after decoding HTML, removing formatting controls and ignoring punctuation and numbers. This catches simple relabeling across splits. It cannot rule out paraphrases, shared quoted threads or translated campaigns. Review family assignments independently.
 
+## Offline reader integration (#102)
+
+Run `.\scripts\Test-Mail.ps1 -Exe .\bin\petr-mail.exe -Lang cs -CacheOnly` in Windows PowerShell 5.1 x64 with either experimental executable. Use en for English. The switch is incompatible with Live. The script starts an isolated synthetic account, reads the first HTML message and an unverified fallback, reopens the HTML message, restarts the process and disconnects. It checks that a subsequent sign-in has no stale verdict and that a temporary session cannot seed the saved cache.
+
+The offline About dialog exposes two counts. Results counts non-Unknown responses, including cache hits. New checks counts calls to the technical rules, including failed checks. Neither counter describes model inference. The reader waits for the selected body and available attachment metadata before submitting. Only the local self-test account can bind. Graph, delivery and HTML fixture modes cannot opt in. Production analysis and interventions remain disabled.
+
 ## One-time Rust sessions (#102)
 
 The Rust development pilot now uses OneTimeSession with the technical rules on the worker thread. Every synthetic immutable ID is opened twice. The test requires 420 opens, 210 detector calls and identical shared results for both opens. Run the existing technical_pilot.py command in DEV-PILOT.md. The test covers the reader projection and the rules, without running a language model.

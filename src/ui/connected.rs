@@ -42,6 +42,12 @@ pub(super) struct Connection {
     pub address: String,
     pub search: search::Search,
     pub account: Option<Account>,
+    #[cfg(feature = "phishing-cache")]
+    pub reader: Option<Arc<crate::phishing::reader::Reader>>,
+    #[cfg(feature = "phishing-cache")]
+    remember_test: bool,
+    #[cfg(feature = "phishing-cache")]
+    analysis_task: Option<ComponentTask>,
     pub task: Option<ComponentTask>,
     pub attachment_task: Option<ComponentTask>,
     pub body_task: Option<ComponentTask>,
@@ -84,6 +90,8 @@ pub enum Request {
     Connect(bool),
     Restored(Result<Option<Account>, Failure>),
     Disconnect,
+    #[cfg(feature = "phishing-cache")]
+    Cleared(u64, Option<Failure>),
     Refresh,
     Query(u64, String),
     SubmitSearch,
@@ -172,6 +180,31 @@ Login(_) => l.pick(
     }
 }
 
+#[cfg(feature = "phishing-cache")]
+impl Connection {
+    fn inspect_ready(&mut self, session: &Session, index: usize, cx: &ComponentContext<Client>) {
+        let Some(reader) = self.reader.clone() else {
+            return;
+        };
+        if self.body_task.is_some()
+            || self.attachment_task.is_some()
+            || self.body_error.is_some()
+            || !self.account.as_ref().is_some_and(|a| !a.is_live())
+            || session.active().selected != Some(index)
+        {
+            return;
+        }
+        let Some(item) = session.active().items.get(index) else {
+            return;
+        };
+        let (id, input) = crate::phishing::reader::Reader::project(item);
+        self.analysis_task = Some(cx.spawn_background(move |_| {
+            let _ = reader.inspect(&id, input);
+            Command::Ignore
+        }));
+    }
+}
+
 impl Client {
     fn disconnect(&mut self, issue: Option<Failure>) {
         self.clock = None;
@@ -197,6 +230,10 @@ impl Client {
         let req = match req {
             Restored(result) if link.restoring => {
                 link.restoring = false;
+                #[cfg(feature = "phishing-cache")]
+                {
+                    link.remember_test = result.as_ref().is_ok_and(Option::is_some);
+                }
                 match result {
                     Ok(None) => {
                         link.task = None;
@@ -209,6 +246,10 @@ impl Client {
             other => other,
         };
         match req {
+            #[cfg(feature = "phishing-cache")]
+            Cleared(epoch, error) if self.session.epoch == epoch && link.task.is_some() => {
+                self.disconnect(error);
+            }
             PollInbox(id) => {
                 if let Some(watch) = link.watch.as_mut().filter(|w| w.id == id)
                     && let Some(account) = link.account.clone()
@@ -264,6 +305,14 @@ impl Client {
                             link.writing = None;
                             link.writer = None;
                             link.watch = None;
+                            #[cfg(feature = "phishing-cache")]
+                            {
+                                link.reader = crate::phishing::reader::Reader::bind(
+                                    &account,
+                                    options,
+                                    link.remember_test,
+                                );
+                            }
                         }
                         link.body_task = None;
                         link.body_error = None;
@@ -328,6 +377,8 @@ impl Client {
             {
                 link.attachment_task = None;
                 self.session.set_attachments(epoch, index, result);
+                #[cfg(feature = "phishing-cache")]
+                link.inspect_ready(&self.session, index, cx);
             }
             EventNotes(epoch, request, id, result)
                 if self.session.epoch == epoch
@@ -354,10 +405,14 @@ impl Client {
                 }
                 match result {
                     Ok(crate::graph::Reading::UnverifiedText(body)) => {
-                        self.session.set_body(index, body)
+                        self.session.set_body(index, body);
+                        #[cfg(feature = "phishing-cache")]
+                        link.inspect_ready(&self.session, index, cx);
                     }
                     Ok(crate::graph::Reading::Document(doc)) => {
-                        self.session.set_document(index, doc)
+                        self.session.set_document(index, doc);
+                        #[cfg(feature = "phishing-cache")]
+                        link.inspect_ready(&self.session, index, cx);
                     }
                     Err(error @ (GraphError::Access | GraphError::WrongAccount)) => {
                         self.disconnect(Some(Failure::Read(error)))
@@ -518,6 +573,10 @@ impl Client {
                 link.error = None;
             }
             Connect(remember) if link.account.is_none() => {
+                #[cfg(feature = "phishing-cache")]
+                {
+                    link.remember_test = remember;
+                }
                 let address = link.address.trim().to_owned();
                 if !options.offline_test
                     && !(if options.delivery {
@@ -595,6 +654,24 @@ impl Client {
                 }
             }
             Disconnect => {
+                #[cfg(feature = "phishing-cache")]
+                if let Some(reader) = link.reader.take() {
+                    let epoch = self.session.epoch;
+                    link.analysis_task = None;
+                    link.task = Some(cx.spawn_background(move |_| {
+                        let cleanup = reader.forget();
+                        let sign_out = if options.session_test.is_some() {
+                            crate::credentials::forget(options)
+                        } else {
+                            Ok(())
+                        };
+                        let error = sign_out
+                            .err()
+                            .or_else(|| cleanup.err().map(|_| Failure::Storage));
+                        Command::Network(Cleared(epoch, error))
+                    }));
+                    return;
+                }
                 let error = if options.delivery
                     || (options.offline_test && options.session_test.is_none())
                 {
@@ -679,6 +756,8 @@ impl Client {
             // request number still invalidates replies for the previous row.
             if self.session.has_document(index) {
                 self.connection.body_task = None;
+                #[cfg(feature = "phishing-cache")]
+                self.connection.inspect_ready(&self.session, index, cx);
                 return;
             }
             self.connection.body_task = Some(cx.spawn_background(move |_| {
