@@ -16,6 +16,8 @@ pub const BUILD: &str = match (
 
 #[cfg(any(test, windows))]
 mod input;
+#[cfg(test)]
+mod pilot;
 #[cfg(any(test, windows))]
 pub mod rules;
 #[cfg(any(test, windows))]
