@@ -36,6 +36,12 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn resumed(version: Version) -> Self {
+        Self {
+            version: Some(version),
+            ..Default::default()
+        }
+    }
     pub fn changed(&mut self, cx: &ComponentContext<Client>) {
         self.revision += 1;
         if self.enabled && matches!(self.error, None | Some(Failure::Invalid)) {
@@ -106,6 +112,14 @@ impl State {
                 l.pick(
                     "Uloženo · Koncepty · Automatické ukládání je zapnuté.",
                     "Saved · Drafts · Autosave is on.",
+                ),
+            )
+        } else if self.version.is_some() && !self.enabled && self.revision == 0 {
+            (
+                "DraftResumed",
+                l.pick(
+                    "Uloženo v Konceptech. Automatické ukládání je vypnuté.",
+                    "Saved in Drafts. Autosave is off.",
                 ),
             )
         } else if self.enabled {

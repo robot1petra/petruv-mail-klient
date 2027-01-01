@@ -32,6 +32,13 @@ pub enum Command {
     SpiralMark(u64, u64, Option<String>),
     Account(usize),
     Mail(u64, Action),
+    ResumeDraft(u64, u64, usize),
+    DraftLoaded(
+        u64,
+        u64,
+        usize,
+        Option<std::sync::Arc<crate::graph::drafts::Resume>>,
+    ),
     Prepare(u64, Action),
     Working(u64, u64, Action),
     UnsavedClose,
@@ -296,7 +303,70 @@ impl Component for Client {
             }
             _ if self.session.accounts.is_empty() || self.connection.task.is_some() => {}
             _ if self.connection.writing.as_ref().is_some_and(|d| d.visible) => {}
+            Command::ResumeDraft(epoch, request, i)
+            | Command::DraftLoaded(epoch, request, i, _) => {
+                let link = &mut self.connection;
+                let a = self.session.active();
+                if self.session.epoch != epoch
+                    || self.calendar
+                    || !link.directories.is_empty()
+                    || link.body_request != request
+                    || link.writing.is_some()
+                    || a.selected != Some(i)
+                    || link.task.is_some()
+                    || cx.input().delivery
+                    || cx.input().fixture.is_some()
+                    || a.items
+                        .get(i)
+                        .is_none_or(|item| item.folder != Folder::Drafts)
+                {
+                    return;
+                }
+                let Some(account) = link
+                    .account
+                    .as_ref()
+                    .filter(|a| a.folder == Folder::Drafts && a.search.is_none())
+                else {
+                    return;
+                };
+                if let Command::DraftLoaded(_, _, _, result) = cmd {
+                    if link.resume_task.take().is_none() {
+                        return;
+                    }
+                    link.resume_failed = true;
+                    let Some(mut item) = a.prepare(&Action::Write) else {
+                        return;
+                    };
+                    let Some(version) = result.and_then(|data| data.apply(&mut item)) else {
+                        return;
+                    };
+                    link.resume_failed = false;
+                    link.writing = Some(connected::WorkingDraft {
+                        sync: saving::State::resumed(version),
+                        item,
+                        original: None,
+                        visible: true,
+                        confirming: None,
+                        guard: unsaved::watch(cx),
+                    });
+                    link.edit_version += 1;
+                    link.pictures = Default::default();
+                    self.logo = false;
+                } else if link.resume_task.is_none() {
+                    link.resume_failed = false;
+                    let account = account.clone();
+                    link.resume_task = Some(cx.spawn_background(move |_| {
+                        Command::DraftLoaded(
+                            epoch,
+                            request,
+                            i,
+                            account.resume_draft(i).ok().map(std::sync::Arc::new),
+                        )
+                    }));
+                }
+            }
             Command::Prepare(epoch, action) => {
+                self.connection.resume_task = None;
                 let link = &mut self.connection;
                 if epoch != self.session.epoch
                     || link.account.is_none()

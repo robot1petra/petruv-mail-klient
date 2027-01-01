@@ -2375,6 +2375,25 @@ try {
         Invoke-PilotButton 'PrimaryButton'
         [void](Wait-PilotControl 'NewLocalDraft' -Absent 'DraftSaved')
         Write-Host 'PASS  Synthetic draft save, delayed latest edit, invalid address and correction without sending.'
+        Invoke-PilotButton 'PilotFolderDrafts'
+        [void](Wait-PilotControl 'PilotListDrafts')
+        Invoke-PilotButton 'PilotMessage0'
+        [void](Wait-PilotControl 'PilotBody')
+        Invoke-PilotButton 'ResumeServerDraft'
+        [void](Wait-PilotControl 'DraftResumed')
+        if ((Get-PilotElements 'DraftSubject').GetCurrentPattern($pattern).Current.Value -cne 'SAMPLE' -or
+            (Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).Current.Value -cne 'RESUME-TEXT' -or
+            (Get-PilotElements 'DraftBcc').GetCurrentPattern($pattern).Current.Value -cne 'test@example.test') { throw 'Restored draft fields differ.' }
+        (Get-PilotElements 'DraftBody').GetCurrentPattern($pattern).SetValue('RESUME-EDIT')
+        [void](Wait-PilotControl 'LocalDraftStatus')
+        Invoke-PilotButton 'EnableDraftSave'
+        [void](Wait-PilotControl 'DraftSaved')
+        Invoke-PilotButton 'DiscardLocalDraft'
+        Invoke-PilotButton 'PrimaryButton'
+        [void](Wait-PilotControl 'NewLocalDraft' -Absent 'DraftSaved')
+        Invoke-PilotButton 'PilotFolderInbox'
+        [void](Wait-PilotControl 'PilotListInbox')
+        Write-Host 'PASS  Resume a synthetic text draft including Bcc, edit locally and opt in to saving.'
         Invoke-PilotButton 'NewLocalDraft'
         [void](Wait-PilotControl 'LocalDraftStatus')
         if ((Get-PilotElements 'DraftCitation') -or (Get-PilotElements 'SimulateSend')) { throw 'Unexpected new draft content.' }
