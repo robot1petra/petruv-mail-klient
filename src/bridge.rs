@@ -45,8 +45,60 @@ pub struct Endpoint {
     pub mode: Mode,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Accent {
+    #[default]
+    Violet,
+    Blue,
+    Teal,
+    Orange,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Profile {
+    pub name: String,
+    pub personal: bool,
+    pub accent: Accent,
+}
+
+impl Profile {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        self.name.chars().count() <= 32
+            && self.name == self.name.trim()
+            && self
+                .name
+                .chars()
+                .all(|c| c.is_alphanumeric() || " .-_()&".contains(c))
+    }
+}
+
+#[test]
+fn profile_is_not_an_address_or_header() {
+    let mut profile = Profile {
+        name: "Český tým (2)".into(),
+        ..Profile::default()
+    };
+    assert!(profile.valid());
+    for name in [
+        "foo@example.org",
+        "x\r\ny",
+        "a\u{202e}b",
+        " leading",
+        &"a".repeat(33),
+    ] {
+        profile.name = name.into();
+        assert!(!profile.valid());
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Config {
+    #[serde(default, skip_serializing_if = "Profile::is_default")]
+    pub profile: Profile,
     pub username: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
@@ -90,6 +142,7 @@ impl Config {
 #[test]
 fn configured_senders_only_and_unambiguous_replies() {
     let mut config = Config {
+        profile: Profile::default(),
         username: "owner@example.org".into(),
         aliases: vec!["Alias@work.example".into(), "office@work.example".into()],
         imap: Endpoint {
@@ -219,6 +272,7 @@ impl Bridge {
         if config.imap.port == 0
             || config.smtp.port == 0
             || config.imap.port == config.smtp.port
+            || !config.profile.valid()
             || !config.valid_senders()
             || secret.is_empty()
             || secret.len() > 512

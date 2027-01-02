@@ -787,6 +787,10 @@ function Assert-BodyReview([string] $Label, [string] $ExpectedAddress = '') {
     }
     if ($ExpectedAddress) { Assert-SyntheticLinkWarning ($Label -eq 'https://label.example') }
     Invoke-PilotButton 'CancelLink'
+    if ($owned -and !$Live -and $ExpectedAddress -in 'https://docs.example/help','https://target.example/check') {
+        [void](Wait-PilotControl 'HtmlBody' -Absent 'ReviewAddress')
+        Show-ReaderControl 'HtmlParagraph'
+    }
     [void](Wait-PilotControl 'HtmlParagraph' -Absent 'ReviewAddress')
 }
 
@@ -1023,7 +1027,7 @@ function Show-ReaderControl([string] $Id) {
     $script:stage = "locating $Id in the reader"
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $element = Get-PilotElements $Id
+        $element = Get-PilotElements $Id | Select-Object -First 1
         $body = Get-PilotElements 'HtmlBody'
         if ($element -and $body) { break }
         Start-Sleep -Milliseconds 150
@@ -1035,7 +1039,8 @@ function Show-ReaderControl([string] $Id) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$percent)
             Start-Sleep -Milliseconds 350
         }
-        $element = Get-PilotElements $Id
+        $element = Get-PilotElements $Id | Select-Object -First 1
+        if (!$element) { continue }
         $r = $element.Current.BoundingRectangle
         $view = $body.Current.BoundingRectangle
         if (!$element.Current.IsOffscreen -and !$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0 -and
@@ -1062,7 +1067,19 @@ function Assert-FormattedSelection {
         throw 'Missing formatted group.'
     }
     $element = $group[0]
-    if ($element.Current.ProcessId -ne $app.Id -or $element.Current.IsOffscreen) {throw 'Expected visible body.'}
+    # The independent link warning can push the paragraphs below the fold.
+    # Scroll the actual reader before requiring a visible native selection.
+    $script:stage = 'bringing both synthetic paragraphs into the reader viewport'
+    foreach ($percent in 0,10,20,30,40,50,60,70,80,90,100) {
+        if ($element.Current.ProcessId -ne $app.Id) { throw 'Wrong process.' }
+        $area = $element.Current.BoundingRectangle
+        $view = $body.Current.BoundingRectangle
+        if (!$element.Current.IsOffscreen -and !$area.IsEmpty -and $area.Height -gt 0 -and
+            $area.Top -ge $view.Top -and $area.Bottom -le $view.Bottom) { break }
+        if (!$scroll.Current.VerticallyScrollable -or $percent -eq 100) { throw 'Expected visible body.' }
+        $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,($percent+10))
+        Start-Sleep -Milliseconds 350
+    }
     $script:stage = 'reading the native range spanning two paragraphs'
     $tp = [System.Windows.Automation.TextPattern]
     $pattern = $element.GetCurrentPattern($tp::Pattern)
@@ -1179,7 +1196,7 @@ public static class PilotTextPointer {
     Write-Host 'PASS  Mouse activated the synthetic copy expander.'
     $script:stage = 'checking visible text and foreground pilot before pointer input'
     $point = $null
-    foreach ($pos in 0,15,30,45,60,75,90,100) {
+    foreach ($pos in 0,10,20,30,40,50,60,70,80,90,100) {
         if ($scroll.Current.VerticallyScrollable) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$pos)
             Start-Sleep -Milliseconds 400
@@ -1188,7 +1205,12 @@ public static class PilotTextPointer {
         $box = $element.Current.BoundingRectangle
         if ($box.IsEmpty -or $box.Top -lt $view.Top -or $box.Bottom -gt $view.Bottom) { continue }
         $rects = @($start.GetBoundingRectangles() | Where-Object { $_.Width -gt 3 -and $_.Height -gt 3 })
-        if (!$rects.Count) { continue }
+        # A clipped RichTextBlock may still expose the first line through UIA.
+        # Require both ends of the native selection before choosing this offset.
+        if ($rects.Count -lt 2 -or $rects[-1].Top -le $rects[0].Top) { continue }
+        $last = [System.Windows.Point]::new([int]($rects[-1].Right-5),[int]($rects[-1].Top+$rects[-1].Height/2))
+        if (!$view.Contains($last) -or !$box.Contains($last) -or
+            $uia::FromPoint($last).Current.ProcessId -ne $app.Id) { continue }
         $x = [int]($rects[0].Left+$rects[0].Width/2)
         $y = [int]($rects[0].Top+$rects[0].Height/2)
         $candidate = [System.Windows.Point]::new($x,$y)
@@ -1218,7 +1240,9 @@ public static class PilotTextPointer {
     $dest = [System.Windows.Point]::new($destX,$destY)
     if (!$box.Contains($dest) -or !$view.Contains($dest) -or
         $uia::FromPoint($dest).Current.ProcessId -ne $app.Id) { throw 'Wrong endpoint.' }
+    $script:stage = 'clearing synthetic clipboard before the drag'
     [System.Windows.Forms.Clipboard]::Clear()
+    $script:stage = 'dragging inside the visible native range'
     [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
     try {
         Start-Sleep -Milliseconds 150
@@ -1376,6 +1400,14 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     $targets = @(Get-PilotElements 'HtmlLinkTarget' | ForEach-Object { $_.Current.Name })
     if ($labels -notmatch 'VISIBLE-DARK' -or $labels -notmatch 'TEST-LINK' -or !$labels.Contains('https://label.example')) { throw 'Visible controls missing.' }
     if ($targets.Count -ne 2 -or !$targets[0].EndsWith(' docs.example') -or !$targets[1].EndsWith(' target.example')) { throw 'Unexpected link targets.' }
+    $mismatch = (Get-PilotElements 'ReaderLinkMismatch').Current.Name
+    $script:stage = 'checking independent mismatched link warning'
+    $caption = if ($Lang -eq 'cs') { 'Popisek' } else { 'Label' }
+    $actual = if ($Lang -eq 'cs') { 'C'+[char]237+'l' } else { 'Target' }
+    $caption += ' '+[char]183+' label.example'
+    $actual += ' '+[char]183+' target.example'
+    if (!$mismatch -or !$mismatch.Contains($caption) -or !$mismatch.EndsWith($actual) -or $mismatch -match 'hidden\.example|/check') { throw 'Incorrect technical warning.' }
+    Write-Host 'PASS  Reader shows mismatched hosts before link review.'
     Write-Host 'PASS  White-on-white text, concealed link, contrasting text and two visible link targets.'
     Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
     $script:stage = 'checking copyable multi-paragraph text'
@@ -1784,8 +1816,10 @@ function Assert-ReadingStability([string] $Width) {
         Assert-ListLayout $initial "reading at width $Width"
     }
     Invoke-PilotButton 'PilotMessage0'
-    $returned = Wait-PilotControl @('PilotBodyLoading','HtmlParagraph')
-    if ($returned.Current.AutomationId -ne 'HtmlParagraph') { throw 'Returning to HTML started a second load.' }
+    $returned = Wait-PilotControl @('PilotBodyLoading','PilotBody')
+    if ($returned.Current.AutomationId -ne 'PilotBody' -or !(Get-PilotElements 'HtmlParagraph')) {
+        throw 'Returning to HTML started a second load or lost the cached document.'
+    }
     $files = @(Get-PilotElements 'AttachmentName')
     if ((Get-PilotElements 'AttachmentsLoading') -or $files.Count -ne 1 -or
         !$files[0].Current.Name.EndsWith('Program porady.pdf')) { throw 'Attachment metadata not available on return.' }
@@ -1794,6 +1828,8 @@ function Assert-ReadingStability([string] $Width) {
     Assert-ListLayout $initial "return to HTML at width $Width"
     if (((Wait-PilotControl 'ReaderBack').GetRuntimeId() -join '.') -ne $backId) { throw 'Reader toolbar replaced on return.' }
     if (((Wait-PilotControl 'HtmlBody').GetRuntimeId() -join '.') -eq $bodyId) { throw 'Previous body retained on return.' }
+    Show-ReaderControl 'HtmlParagraph'
+    [void](Wait-PilotControl 'HtmlParagraph')
     Write-Host "PASS  Same reader close button and fresh message scroll surface at width $Width."
     Write-Host "PASS  Stable list, search and toolbar across three selections, HTML reused at width $Width."
     Invoke-PilotButton 'PilotMessage1'
@@ -1972,6 +2008,9 @@ function Assert-UnsavedPrompt([string] $Reason, [switch] $Discard) {
     }
     Invoke-PilotButton 'CloseButton'
     [void](Wait-PilotControl 'LocalDraftStatus' -Absent 'PrimaryButton')
+    # WinUI removes the button before the dialog's Closed callback runs.
+    # Allow the close transition to finish before the next WM_CLOSE.
+    Start-Sleep -Milliseconds 500
     if ((Get-PilotElements 'DraftBody').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'LOCAL-ONLY-TEST') {
         throw 'Cancellation lost unsaved text.'
     }
@@ -2152,6 +2191,7 @@ try {
             Write-Host 'PASS  Plain Unicode panel has one read-only marker with original line, character and reason.'
             Invoke-PilotButton 'PilotMessage0'
             [void](Wait-PilotControl 'PilotBody')
+            Show-ReaderControl 'HtmlParagraph'
             [void](Wait-PilotControl 'HtmlParagraph')
             if (Get-PilotElements 'IncompleteInspection') { throw 'Fallback warning retained.' }
             if ((Get-PilotElements 'PlainInspectionPanel') -or (Get-PilotElements 'PlainFinding')) { throw 'Old plain finding retained.' }

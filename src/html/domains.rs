@@ -104,6 +104,22 @@ pub(crate) fn different_label_host(label: &str, target: &str) -> Option<String> 
     Some(host.to_owned())
 }
 
+/// First visible mismatch for the reader header. Never include a path, query
+/// or hidden label. Multiple reviewed links may share one compacted host.
+pub(crate) fn first_mismatch(blocks: &[Block]) -> Option<(String, String)> {
+    blocks.iter().find_map(|block| match block {
+        Block::Link(link) => link.reviews.iter().find_map(|review| {
+            let claimed = different_label_host(&review.label, &link.target)?;
+            let target = url::Url::parse(&review.address).ok()?;
+            let actual = target.host_str()?;
+            (actual == link.target && actual.len() <= 254 && claimed.len() <= 254)
+                .then(|| (claimed, actual.to_owned()))
+        }),
+        Block::Table { cells, .. } => cells.iter().find_map(|cell| first_mismatch(&cell.content)),
+        _ => None,
+    })
+}
+
 pub(crate) fn collect(blocks: &[Block]) -> Vec<Destination> {
     fn walk(blocks: &[Block], seen: &mut HashMap<String, usize>, out: &mut Vec<Destination>) {
         for block in blocks {
@@ -133,6 +149,34 @@ pub(crate) fn collect(blocks: &[Block]) -> Vec<Destination> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn header_uses_verified_visible_hosts_in_nested_and_compacted_links() {
+        use crate::html::{Language, convert, newsletter, validate};
+        let raw = r#"<table><tr><td><a href="https://target.example/one">Open</a>
+            <a href="https://target.example/two?private=1">https://label.example/info</a>
+            </td></tr></table>"#;
+        let mut blocks = convert(raw, Language::En);
+        assert!(first_mismatch(&blocks).is_none());
+        assert!(validate(&mut blocks));
+        let doc = newsletter(blocks, Language::En);
+        assert_eq!(
+            first_mismatch(&doc),
+            Some(("label.example".into(), "target.example".into()))
+        );
+    }
+
+    #[test]
+    fn header_skips_hidden_or_blocked_links_and_same_host() {
+        use crate::html::{Language, convert, validate};
+        let raw = r#"<a hidden href="https://hidden.example/">https://other.example</a>
+            <a href="http://blocked.example">https://other.example</a>
+            <a href="https://docs.example/a">https://DOCS.example/b</a>
+            <a href="https://docs.example/c">Manual</a>"#;
+        let mut blocks = convert(raw, Language::En);
+        assert!(validate(&mut blocks));
+        assert!(first_mismatch(&blocks).is_none());
+    }
+
     #[test]
     fn compare_label_with_real_host_without_unwrapping_redirects() {
         for label in [
