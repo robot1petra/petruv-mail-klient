@@ -14,6 +14,8 @@ Proton v seznamu označuje zprávy s přílohami podle struktury MIME. Při otev
 
 ## Jak klient chrání vaši poštu
 
+Pokud odpověď míří na jinou adresu, čtečka i rozepsaná odpověď zobrazí její adresu. U podobných domén se stejnou veřejnou příponou ukážou také obě registrovatelné domény ve formátu ASCII. Kontrola rozpoznává vybrané zaměnitelné znaky a rozdíl jednoho znaku u delších názvů. Funguje místně i bez modelu. Neověřuje totožnost odesílatele. Před odesláním zkontrolujte pole Komu.
+
 https://github.com/user-attachments/assets/6ef3d89f-a958-4421-ad4d-723357068c33
 
 Český komentář · 40 sekund · [Soubor MP4 ke stažení (8,4 MB)](docs/media/mail-security-cs.mp4?raw=true)

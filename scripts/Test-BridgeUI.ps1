@@ -186,6 +186,9 @@ try {
     Write-Output "PASS $Lang - Bridge attachment metadata without downloading file bytes"
     if($CheckA0){
         if((Find-PreviewControl PilotLive).Current.Name -notlike 'Proton Mail*test@example.org*'){throw 'Not a simulation'}
+        $reason=if($Lang -eq 'cs'){'zaměnitelné znaky'}else{'look-alike characters'}
+        if((Find-PreviewControl MessageReplyTo).Current.Name -notlike "*$reason*example.org*examp1e.org*"){throw 'Missing technical warning before A0'}
+        Write-Output "PASS $Lang - reader explains look-alike reply domain before A0"
         Invoke-A0Control A0Check
         [void](Find-PreviewControl MiniDecision)
         [void](Find-PreviewControl MiniAdvice)
@@ -206,10 +209,18 @@ try {
     Invoke-A0Control BridgeSender2
     $chosen=if($Lang -eq 'cs'){'Od'}else{'From'}
     [void](Find-PreviewControl DraftFrom ($chosen+' '+[char]183+' office@work.example'))
-    if(!(Find-PreviewControl BridgeSend).Current.IsEnabled){throw 'Send unavailable after selecting a sender'}
+    if($CheckA0){
+        if((Find-PreviewControl BridgeSend).Current.IsEnabled){throw 'Cross-domain reply bypassed recipient review'}
+        [void](Find-PreviewControl ApproveRecipients)
+        Write-Output "PASS $Lang - sender choice cannot bypass recipient review"
+    }elseif(!(Find-PreviewControl BridgeSend).Current.IsEnabled){throw 'Send unavailable after selecting a sender'}
     Write-Output "PASS $Lang - explicit sender selection changed the visible From field"
     $to=Get-DraftValue DraftTo
-    if($to -notlike '*sample@example.org*'){throw 'Unexpected reply recipient'}
+    if($CheckA0){
+        if($to -notlike '*sample@examp1e.org*'){throw 'Unexpected Reply-To recipient'}
+        if((Find-PreviewControl OriginalReplyTo).Current.Name -notlike "*$reason*example.org*examp1e.org*"){throw 'Missing warning in reply'}
+        Write-Output "PASS $Lang - reply retains the technical reason and actual destination"
+    }elseif($to -notlike '*sample@example.org*'){throw 'Unexpected reply recipient'}
     Set-TestField DraftBody 'Local recovery test'
     if((Get-DraftValue DraftBody) -cne 'Local recovery test'){throw 'Draft edit failed'}
     Invoke-A0Control KeepLocalDraft
@@ -246,7 +257,7 @@ try {
 } finally {
     if ($file){$file.Dispose()}
     if ($mock -and !$mock.HasExited) { $mock.StandardInput.Close(); [void]$mock.WaitForExit(22000) }
-    if($app -and !$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(9000)){throw "Close timeout"}}
+    if($app -and !$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(9000) -and $completed){throw "Close timeout"}}
     if($hostProcess){
         $stopped=$hostProcess.WaitForExit(30000)
         if ($completed) {
