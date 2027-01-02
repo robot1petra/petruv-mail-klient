@@ -224,19 +224,82 @@ impl Client {
                     .content(StackPanel::new().spacing(6.).children(scores(&row, l)))
                     .into(),
             );
-            if let Some(input) =
-                minilm::model_input(&item.mail.subject, &crate::html::citation(blocks))
-            {
+            if let Some(info) = self.a0_diagnostics.as_ref() {
+                let segments = &info.segments;
                 rows.push(
-                    Expander::new()
-                        .automation_id("InspectorInput")
-                        .header(inline(
-                            l.pick("Vstup před segmentací", "Input before segmentation"),
-                        ))
-                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
-                        .content(text(input))
+                    text(format!(
+                        "{} {} · {} {}",
+                        l.pick("Segmenty", "Segments"),
+                        segments.count,
+                        l.pick("Tokeny bez CLS a SEP", "Tokens excluding CLS and SEP"),
+                        segments.tokens
+                    ))
+                    .automation_id("InspectorTokens")
+                    .into(),
+                );
+                let lengths = segments
+                    .lengths
+                    .iter()
+                    .map(u8::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let label = if segments.count > segments.lengths.len() {
+                    l.pick(
+                        "Tokeny v prvních 64 segmentech",
+                        "Tokens in the first 64 segments",
+                    )
+                } else {
+                    l.pick("Tokeny v jednotlivých segmentech", "Tokens per segment")
+                };
+                rows.push(
+                    text(format!("{label} · {lengths}"))
+                        .automation_id("InspectorLengths")
                         .into(),
                 );
+                let history = if info.history {
+                    l.pick(
+                        " · od oddělovače včetně",
+                        " · including history from the separator",
+                    )
+                } else {
+                    ""
+                };
+                rows.push(
+                    text(format!(
+                        "{} {}{history}",
+                        l.pick(
+                            "Vynechané řádky citací a historie",
+                            "Excluded quotation and history lines"
+                        ),
+                        info.omitted
+                    ))
+                    .automation_id("InspectorOmitted")
+                    .into(),
+                );
+                if let Some(input) =
+                    info.matching_input(&item.mail.subject, &crate::html::citation(blocks))
+                {
+                    rows.push(
+                        Expander::new()
+                            .automation_id("InspectorInput")
+                            .header(inline(
+                                l.pick("Vstup před segmentací", "Input before segmentation"),
+                            ))
+                            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                            .content(text(input))
+                            .into(),
+                    );
+                } else {
+                    rows.push(
+                        text(l.pick(
+                            "Původní vstup není dostupný.",
+                            "Original input unavailable.",
+                        ))
+                        .into(),
+                    );
+                }
+            } else {
+                rows.push(text(l.pick("Místní cache neobsahuje vstup, segmenty ani počty tokenů a vynechaných řádků.", "Local cache does not include input, segments, token counts or omitted line counts.")).automation_id("InspectorNoInput").into());
             }
         } else {
             rows.push(text(unavailable).into());
@@ -295,7 +358,14 @@ impl Client {
                 }
             }
         }
-        rows.push(text(l.pick("SPF, DKIM, DMARC, segmenty, vynechané citace, zkrácení, počet tokenů a paměť nejsou dostupné.","SPF, DKIM, DMARC, segments, omitted quotes, truncation, token counts and memory use are unavailable.")).font_size(12.).into());
+        rows.push(
+            text(l.pick(
+                "SPF, DKIM, DMARC, zkrácení zdrojové zprávy a využití paměti nejsou dostupné.",
+                "SPF, DKIM, DMARC, source message truncation and memory use are unavailable.",
+            ))
+            .font_size(12.)
+            .into(),
+        );
         let sender = cx.sender();
         let close = l.pick("Zavřít inspektor", "Close inspector");
         Border::new()

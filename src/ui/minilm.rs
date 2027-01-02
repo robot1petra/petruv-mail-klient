@@ -25,7 +25,7 @@ pub fn connect() -> bool {
     };
     pipes
         && std::io::stdin().read_exact(&mut hello).is_ok()
-        && &hello == b"PM-A0-v1\n"
+        && &hello == b"PM-A0-v2\n"
         && READY.set(()).is_ok()
 }
 
@@ -158,21 +158,79 @@ impl Cache {
     }
 }
 
-pub(super) fn model_input(subject: &str, body: &str) -> Option<String> {
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Segments {
+    pub count: usize,
+    pub tokens: usize,
+    pub lengths: Vec<u8>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    scores: Row,
+    segments: Segments,
+}
+
+fn validated(buf: &[u8]) -> Option<Reply> {
+    let reply: Reply = serde_json::from_slice(buf).ok()?;
+    let s = &reply.segments;
+    if !(1..=524288).contains(&s.count)
+        || s.lengths.len() != s.count.min(64)
+        || !s.lengths.iter().all(|n| (1..=126).contains(n))
+        || !reply.scores.iter().all(|v| (-2.0..=2.0).contains(v))
+    {
+        return None;
+    }
+    let rest = s.count - s.lengths.len();
+    let known = s.lengths.iter().map(|&v| usize::from(v)).sum::<usize>();
+    (known + rest..=known + 126 * rest)
+        .contains(&s.tokens)
+        .then_some(reply)
+}
+
+pub struct Diagnostics {
+    pub(super) segments: Segments,
+    digest: [u8; 32],
+    pub(super) omitted: usize,
+    pub(super) history: bool,
+}
+
+impl Diagnostics {
+    pub(super) fn matching_input(&self, subject: &str, body: &str) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let (input, omitted, history) = model_input(subject, body)?;
+        let hash: [u8; 32] = Sha256::digest(input.as_bytes()).into();
+        (hash == self.digest && self.omitted == omitted && self.history == history).then_some(input)
+    }
+}
+
+fn model_input(subject: &str, body: &str) -> Option<(String, usize, bool)> {
     if body.trim().is_empty() || subject.len() + body.len() > 256 * 1024 {
         return None;
     }
     let mut input = String::from(subject);
     let mut has_body = false;
+    let mut omitted = 0;
+    let mut history = false;
     for line in body.lines() {
+        if history {
+            omitted += 1;
+            continue;
+        }
         let trimmed = line.trim();
         if matches!(
             trimmed,
             "-----Original Message-----" | "-----Původní zpráva-----" | "-----Pôvodná správa-----"
         ) {
-            break;
+            history = true;
+            omitted += 1;
+            continue;
         }
-        if !trimmed.is_empty() && !trimmed.starts_with('>') {
+        if trimmed.starts_with('>') {
+            omitted += 1;
+        } else if !trimmed.is_empty() {
             input.push('\n');
             input.push_str(line);
             has_body = true;
@@ -181,15 +239,17 @@ pub(super) fn model_input(subject: &str, body: &str) -> Option<String> {
     if !has_body {
         return None;
     }
-    Some(input)
+    Some((input, omitted, history))
 }
 
-pub(super) fn analyze(subject: &str, body: &str) -> Option<Row> {
+pub(super) fn analyze(subject: &str, body: &str) -> Option<(Row, Diagnostics)> {
+    use sha2::{Digest, Sha256};
     use std::io::Write;
     if !enabled() {
         return None;
     }
-    let input = model_input(subject, body)?;
+    let (input, omitted, history) = model_input(subject, body)?;
+    let digest = Sha256::digest(input.as_bytes()).into();
     let data = serde_json::to_vec(&[input]).ok()?;
     if data.len() > 524288 {
         return None;
@@ -212,8 +272,16 @@ pub(super) fn analyze(subject: &str, body: &str) -> Option<Row> {
     }
     let mut buf = vec![0; n];
     stdin.read_exact(&mut buf).ok()?;
-    let row: Row = serde_json::from_slice(&buf).ok()?;
-    row.iter().all(|v| (-2.0..=2.0).contains(v)).then_some(row)
+    let Reply { scores, segments } = validated(&buf)?;
+    Some((
+        scores,
+        Diagnostics {
+            segments,
+            digest,
+            omitted,
+            history,
+        },
+    ))
 }
 
 fn peak(row: &Row) -> (usize, f64) {
@@ -571,6 +639,45 @@ impl Component for Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actual_input_omits_quotes_and_cannot_be_substituted() {
+        use sha2::{Digest, Sha256};
+        let body = "First\r\n > quoted\r\nSecond\n-----Původní zpráva-----\nold";
+        let (input, omitted, history) = model_input("Title", body).unwrap();
+        assert_eq!(input, "Title\nFirst\nSecond");
+        assert_eq!(omitted, 3);
+        assert!(history);
+        assert!(model_input("Title", "> old").is_none());
+        let d = Diagnostics {
+            segments: Segments {
+                count: 3,
+                tokens: 3,
+                lengths: vec![1, 1, 1],
+            },
+            digest: Sha256::digest(input.as_bytes()).into(),
+            omitted,
+            history,
+        };
+        assert_eq!(d.matching_input("Title", body), Some(input));
+        assert!(d.matching_input("Changed", body).is_none());
+        assert!(d.matching_input("Title", "First\nSecond").is_none());
+    }
+
+    #[test]
+    fn inspector_checks_segment_accounting_and_frame_size() {
+        let reply = |count: usize, tokens: usize, lengths: Vec<u8>| {
+            serde_json::to_vec(&serde_json::json!({
+            "scores":vec![-1.999999f64;15], "segments":{"count":count,"tokens":tokens,"lengths":lengths}
+        })).unwrap()
+        };
+        let data = reply(65, 8065, vec![126; 64]);
+        assert!(data.len() <= 1024 && validated(&data).is_some());
+        assert!(validated(&reply(65, 8064, vec![126; 64])).is_none());
+        assert!(validated(&reply(1, 127, vec![127])).is_none());
+        assert!(validated(&reply(2, 2, vec![1])).is_none());
+        assert!(validated(&reply(2, 4, vec![2, 2])).is_some());
+    }
     #[test]
     fn cache_deduplicates_concurrent_reads_per_account_and_visible_content() {
         use std::sync::atomic::{AtomicUsize, Ordering};

@@ -58,7 +58,12 @@ pub enum Command {
     MiniLm,
     CheckA0(AnalysisKey),
     SetAutoA0(AnalysisKey, bool),
-    A0Ready(AnalysisKey, Option<Option<minilm::Row>>, Option<u128>),
+    A0Ready(
+        AnalysisKey,
+        Option<Option<minilm::Row>>,
+        Option<std::sync::Arc<minilm::Diagnostics>>,
+        Option<u128>,
+    ),
     InspectMessage(AnalysisKey, bool),
     Theme(WindowTheme),
     Ignore,
@@ -122,18 +127,23 @@ impl Client {
                 .and_then(|a| a.verdicts.clone());
             self.a0_result = None;
             self.computed_ms = None;
+            self.a0_diagnostics = None;
             self.a0_task = Some((
                 key,
                 cx.spawn_background(move |_| {
                     let mut elapsed = None;
+                    let mut details = None;
                     let result =
                         cache.lookup_with(store.as_deref(), &id, &subject, &body, mode, |s, b| {
                             let started = std::time::Instant::now();
                             let result = minilm::analyze(s, b);
                             elapsed = Some(started.elapsed().as_millis());
-                            result
+                            result.map(|(row, stats)| {
+                                details = Some(std::sync::Arc::new(stats));
+                                row
+                            })
                         });
-                    Command::A0Ready(key, result, elapsed)
+                    Command::A0Ready(key, result, details, elapsed)
                 }),
             ));
         }
@@ -161,6 +171,7 @@ pub struct Client {
     a0_task: Option<(AnalysisKey, ComponentTask)>,
     a0_result: Option<(AnalysisKey, Option<minilm::Row>)>,
     computed_ms: Option<u128>,
+    a0_diagnostics: Option<std::sync::Arc<minilm::Diagnostics>>,
     inspector: inspector::State,
     connection: connected::Connection,
     parked: Option<Box<(connected::Connection, Session)>>,
@@ -395,6 +406,7 @@ impl Component for Client {
             a0_task: None,
             a0_result: None,
             computed_ms: None,
+            a0_diagnostics: None,
             inspector: Default::default(),
             lang: options.lang,
             live_links: !options.offline_test && options.fixture.is_none(),
@@ -650,10 +662,11 @@ impl Component for Client {
             }
             // Drain the pending request even while a composer or calendar covers
             // the reader. A folder change invalidates the key independently.
-            Command::A0Ready(key, result, elapsed) if self.check_pending(key) => {
+            Command::A0Ready(key, result, details, elapsed) if self.check_pending(key) => {
                 self.a0_task = None;
                 if self.matches_reader(key) {
                     self.computed_ms = elapsed;
+                    self.a0_diagnostics = details;
                     self.a0_result = result.map(|row| (key, row));
                 }
             }

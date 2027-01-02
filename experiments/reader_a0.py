@@ -19,7 +19,7 @@ from minilm_box import ARCHIVES, stage, unique
 # A saved matrix cannot supply its own integrity metadata.
 BANK_SIZE = 15 * 2 * 20 * 384 * 4
 BANK_SHA = "9fa5df9bd5da60929cafee84a748c5685959ba9089c35751c1bd53e82db56eb0"
-RECIPE_SHA = "5dc8b465ea5387b36ba65d8d12f5aa2a13fbeaa56eff073eeb005350f77f9cfd"
+RECIPE_SHA = "14bc7e9ab4488e4fff20ee60cf28d914859ef6995707eb54ff8f347487d38001"
 BANK_NAME = f"minilm-a0-{BANK_SHA[:16]}.f32"
 
 
@@ -69,14 +69,24 @@ def result(raw):
     if not 0 < len(raw) <= 8192:
         raise ValueError("invalid result length")
     reply = json.loads(raw.decode("ascii"), object_pairs_hook=unique)
-    if type(reply) != dict or set(reply) != {"rows", "prepare_ms", "vector_bytes"}:
+    if type(reply) != dict or set(reply) != {"rows", "prepare_ms", "vector_bytes", "segments"}:
         raise ValueError("invalid result")
     rows = reply["rows"]
     if (reply["vector_bytes"] != 600 * 384 * 4 or type(rows) != list or len(rows) != 1
             or type(rows[0]) != list or len(rows[0]) != 15
             or any(type(x) not in (int, float) or not -2 <= x <= 2 for x in rows[0])):
         raise ValueError("invalid score")
-    return json.dumps(rows[0], allow_nan=False, separators=(",", ":")).encode("ascii")
+    stats = reply["segments"]
+    if type(stats) != dict or set(stats) != {"count", "tokens", "lengths"}:
+        raise ValueError("invalid segment summary")
+    count, tokens, lengths = stats["count"], stats["tokens"], stats["lengths"]
+    if (type(count) != int or not 1 <= count <= 524288 or type(tokens) != int
+            or type(lengths) != list or len(lengths) != min(64, count)
+            or any(type(n) != int or not 1 <= n <= 126 for n in lengths)
+            or not count-len(lengths) <= tokens-sum(lengths) <= 126*(count-len(lengths))):
+        raise ValueError("invalid segment lengths")
+    return json.dumps(dict(scores=rows[0], segments=stats), allow_nan=False,
+                      separators=(",", ":")).encode("ascii")
 
 
 def prepare(root, sid, models=None):
@@ -102,7 +112,7 @@ def prepare(root, sid, models=None):
 
 def serve(client, root, sid, *, check_bridge=False, models=None):
     verified = False
-    client.stdin.write(b"PM-A0-v1\n")
+    client.stdin.write(b"PM-A0-v2\n")
     client.stdin.flush()
     try:
         prepare(root, sid, models)

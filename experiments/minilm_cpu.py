@@ -34,9 +34,11 @@ class Encoder:
     def chunks(self, text):
         return chunks(self.tokenizer, self.cls, self.sep, text)
 
-    def encode(self, text):
+    def encode(self, text, *, lengths=None):
         outputs = []
         for chunk in self.chunks(text):
+            if lengths is not None:
+                lengths.append(len(chunk) - 2)  # exclude CLS and SEP
             ids = np.asarray([chunk], dtype=np.int64)
             inputs = {"input_ids":ids, "attention_mask":np.ones_like(ids)}
             if "token_type_ids" in self.names:

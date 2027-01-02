@@ -17,8 +17,10 @@ def frame(data):
     return struct.pack("<I", len(data)) + data
 
 
-def reply(values):
-    return json.dumps(dict(rows=[values], prepare_ms=0, vector_bytes=921600)).encode()
+def reply(values, **changes):
+    stats = dict(count=2, tokens=129, lengths=[126, 3])
+    stats.update(changes)
+    return json.dumps(dict(rows=[values], prepare_ms=0, vector_bytes=921600, segments=stats)).encode()
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows supervisor")
@@ -127,6 +129,17 @@ class ReaderTests(unittest.TestCase):
                     reader.serve(client, Path("."), None, check_bridge=True)
             self.assertEqual(seen, sent)
 
+    def test_segment_counts_are_bounded_and_consistent(self):
+        for invalid in [dict(count=True), dict(tokens=False), dict(lengths=[126, True]),
+                        dict(count=1), dict(tokens=130), dict(lengths=[127, 2]),
+                        dict(count=65, lengths=[2]*64, tokens=128),
+                        dict(count=65, lengths=[2]*64, tokens=255), dict(text="unexpected")]:
+            with self.assertRaises(ValueError):
+                reader.result(reply([0]*15, **invalid))
+        valid = dict(count=65, lengths=[126]*64, tokens=8065)
+        self.assertEqual(json.loads(reader.result(reply([0]*15, **valid))),
+                         dict(scores=[0]*15, segments=valid))
+
     def test_strict_output(self):
         for invalid in [[], [False]*15, [0]*16, [2.01]*15, [float("nan")]*15]:
             with self.assertRaises(ValueError):
@@ -148,7 +161,8 @@ class ReaderTests(unittest.TestCase):
         with patch.object(reader, "prepare"), patch.object(reader, "run", worker):
             self.assertEqual(reader.serve(client, Path("."), None), 0)
         self.assertEqual(frames, [b"first", b"second", None])
-        self.assertEqual(client.stdin.getvalue(), b"PM-A0-v1\n"+frame(b"[]")+frame(b"["+b"0,"*14+b"0]"))
+        self.assertEqual(client.stdin.getvalue(),
+                         b"PM-A0-v2\n"+frame(b"[]")+frame(reader.result(reply([0]*15))))
 
     def test_truncated_request_cancels_waiting_worker(self):
         frames = []
