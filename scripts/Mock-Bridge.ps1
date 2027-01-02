@@ -56,17 +56,18 @@ try{
         $other.Dispose()
     }
     [Console]::WriteLine("$($imap.LocalEndpoint.Port) $($smtp.LocalEndpoint.Port) $([Convert]::ToBase64String($public))")
-    $header="From: Sample <sample@example.org>`r`nSubject: Bridge test`r`nContent-Type: text/html; charset=utf-8`r`n`r`n"
+    $header="From: Sample <sample@example.org>`r`nTo: alias@work.example`r`nSubject: Bridge test`r`nContent-Type: text/html; charset=utf-8`r`n`r`n"
+    if($CheckA0){$header=$header.Replace('Subject: Bridge test',"Cc: office@work.example`r`nSubject: Bridge test")}
     $single='("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 21 1)'
     $mixed='((("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 8 1)("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 17 1) "ALTERNATIVE")("APPLICATION" "PDF" ("NAME" "Agenda.pdf") NIL NIL "BASE64" 24000000 NIL ("ATTACHMENT" ("FILENAME" "Agenda.pdf"))) "MIXED")'
     $bodyHtml=if($CheckA0){'<p>Local test</p><p style="color:white;background-color:white">HIDDEN-SAMPLE</p><p hidden>PRIVATE</p><blockquote>QUOTE</blockquote>'}else{'<p>Local test</p>'}
     $mixed=$mixed.Replace('"7BIT" 17 1',('"7BIT" '+$bodyHtml.Length+' 1'))
     $steps=if($Paging){'first','second','stale','fresh','freshBody','changedAgain'}
     elseif($ReaderOnly){'verify','smtp','page','reset','reloaded','body'}
-    else{'verify','smtp','page','body','send','wrong'}
+    else{'verify','smtp','page','body','alias','send','wrong'}
     foreach($step in $steps){
         # Reader-only runs never accept a submission.
-        $isMail=$step -in 'send','smtp'
+        $isMail=$step -in 'send','smtp','alias'
         if($isMail){Start-Session $smtp}else{Start-Session $imap}
         try{
             if($isMail){
@@ -76,13 +77,15 @@ try{
                 Write-Reply "250-localhost`r`n250 AUTH PLAIN"
                 $null=Read-Command '^AUTH PLAIN '
                 Write-Reply '235 ok'
-                if($step -eq 'send'){
-                    $null=Read-Command '^MAIL FROM:<test@example.org>$'
+                if($step -in 'send','alias'){
+                    $sender=if($step -eq 'alias'){'alias@work.example'}else{'test@example.org'}
+                    $null=Read-Command ('^MAIL FROM:<'+[regex]::Escape($sender)+'>$')
                     Write-Reply '250 ok'
                     $null=Read-Command '^RCPT TO:<test@example.org>$'
                     Write-Reply '250 ok'
                     $null=Read-Command '^DATA$'
                     Write-Reply '354 ok'
+                    $null=Read-Command ('^From: '+[regex]::Escape($sender)+'$')
                     while((Read-Command '.*') -ne '.'){}
                     Write-Reply '250 ok'
                 }

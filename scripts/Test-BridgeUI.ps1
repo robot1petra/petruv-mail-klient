@@ -110,6 +110,7 @@ try {
     $file.Flush()
     if($imap -eq $smtp -or [int]$imap -le 0 -or [int]$smtp -le 0){throw 'Unexpected simulation ports'}
     Set-TestField BridgeUser 'test@example.org'
+    Set-TestField BridgeAliases 'alias@work.example; office@work.example'
     Set-TestField BridgeCert $certPath
     Set-TestField IMAP $imap
     Set-TestField SMTP $smtp
@@ -155,6 +156,20 @@ try {
     }
     Invoke-A0Control LocalReply
     [void](Find-PreviewControl BridgeSend)
+    if($CheckA0){
+        if((Find-PreviewControl BridgeSend).Current.IsEnabled -or (Find-PreviewControl DraftFrom).Current.Name.Contains('@')){throw 'Ambiguous reply sender was selected'}
+        Write-Output "PASS $Lang - multiple matching identities require a choice before sending"
+    }else{
+        if((Find-PreviewControl DraftFrom).Current.Name -notlike '*alias@work.example'){throw 'Wrong reply sender'}
+        Write-Output "PASS $Lang - reply chose the only matching configured alias"
+    }
+    $chooser=(Find-PreviewControl BridgeSenderList).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if($chooser.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed){$chooser.Expand()}
+    Invoke-A0Control BridgeSender2
+    $chosen=if($Lang -eq 'cs'){'Od'}else{'From'}
+    [void](Find-PreviewControl DraftFrom ($chosen+' '+[char]183+' office@work.example'))
+    if(!(Find-PreviewControl BridgeSend).Current.IsEnabled){throw 'Send unavailable after selecting a sender'}
+    Write-Output "PASS $Lang - explicit sender selection changed the visible From field"
     Invoke-A0Control KeepLocalDraft
     Invoke-A0Control SwitchProvider
     [void](Find-PreviewControl PilotLive)
@@ -163,8 +178,11 @@ try {
     [void](Find-PreviewControl ResumeLocalDraft)
     Invoke-A0Control ResumeLocalDraft
     [void](Find-PreviewControl BridgeSend)
-    Write-Output "PASS $Lang - draft remained bound to simulated Bridge"
-    Invoke-A0Control KeepLocalDraft
+    if((Find-PreviewControl DraftFrom).Current.Name -notlike '*office@work.example'){throw 'Draft lost its sender'}
+    Write-Output "PASS $Lang - draft retained the selected Bridge identity across account switches"
+    Invoke-A0Control DiscardLocalDraft
+    Invoke-A0Control PrimaryButton
+    [void](Find-PreviewControl PilotLive)
 } finally {
     if ($file){$file.Dispose()}
     if ($mock -and !$mock.HasExited) { [void]$mock.WaitForExit(22000) }

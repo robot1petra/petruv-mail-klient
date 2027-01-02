@@ -36,6 +36,7 @@ fn fixture(mode: Option<&str>) -> (Server, Config) {
     let mut fields = line.split_ascii_whitespace();
     let config = Config {
         username: "test@example.org".into(),
+        aliases: vec!["alias@work.example".into()],
         imap: Endpoint {
             port: fields.next().unwrap().parse().unwrap(),
             mode: Mode::StartTls,
@@ -69,6 +70,15 @@ fn local_tls_bridge() {
         client.html(&page, &rows[0].id).unwrap(),
         "<p>Local test</p>"
     );
+    let mut message = Outgoing {
+        sender: "other@example.org".into(),
+        recipients: [vec![config.username.clone()], vec![], vec![]],
+        subject: "Sample".into(),
+        text: "Synthetic".into(),
+    };
+    assert_eq!(client.send(&message), Err(Error::Configuration));
+    message.sender = config.aliases[0].clone();
+    client.send(&message).unwrap();
     client
         .send(&Outgoing {
             sender: config.username.clone(),

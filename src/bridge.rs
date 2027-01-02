@@ -48,9 +48,89 @@ pub struct Endpoint {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Config {
     pub username: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     pub imap: Endpoint,
     pub smtp: Endpoint,
     pub certificate: Vec<u8>,
+}
+
+impl Config {
+    pub(crate) fn senders(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.username.as_str()).chain(self.aliases.iter().map(String::as_str))
+    }
+
+    fn valid_senders(&self) -> bool {
+        let mut unique = std::collections::HashSet::new();
+        self.aliases.len() <= 20
+            && self.senders().all(|s| {
+                crate::connection::valid_address(s) && unique.insert(s.to_ascii_lowercase())
+            })
+    }
+
+    // Incoming headers may only select an existing configured identity.
+    // Unknown or ambiguous delivery (including Bcc) needs an explicit choice.
+    pub(crate) fn reply_sender(&self, to: &[String], cc: &[String]) -> Option<&str> {
+        if self.aliases.is_empty() {
+            return Some(&self.username);
+        }
+        // Header parsing stops at 256 recipients per field. A further match
+        // may have been omitted, so require a choice at that boundary.
+        if to.len() >= 256 || cc.len() >= 256 {
+            return None;
+        }
+        let mut matching = self
+            .senders()
+            .filter(|sender| to.iter().chain(cc).any(|s| sender.eq_ignore_ascii_case(s)));
+        let first = matching.next()?;
+        matching.next().is_none().then_some(first)
+    }
+}
+
+#[test]
+fn configured_senders_only_and_unambiguous_replies() {
+    let mut config = Config {
+        username: "owner@example.org".into(),
+        aliases: vec!["Alias@work.example".into(), "office@work.example".into()],
+        imap: Endpoint {
+            port: 1143,
+            mode: Mode::StartTls,
+        },
+        smtp: Endpoint {
+            port: 1025,
+            mode: Mode::StartTls,
+        },
+        certificate: vec![],
+    };
+    assert!(config.valid_senders());
+    let alias = ["alias@work.example".to_string()];
+    let me = ["owner@example.org".to_string()];
+    let foreign = ["stranger@example.org".to_string()];
+    assert_eq!(config.reply_sender(&alias, &[]), Some("Alias@work.example"));
+    assert_eq!(
+        config.reply_sender(&foreign, &alias),
+        Some("Alias@work.example")
+    );
+    assert_eq!(
+        config.reply_sender(&alias, &alias),
+        Some("Alias@work.example")
+    );
+    assert_eq!(config.reply_sender(&me, &alias), None);
+    assert_eq!(
+        config.reply_sender(&me, &vec!["other@outside.example".to_owned(); 256]),
+        None
+    );
+    assert_eq!(config.reply_sender(&foreign, &[]), None);
+    assert_eq!(config.reply_sender(&[], &[]), None);
+    config.aliases.push("OWNER@example.org".into());
+    assert!(!config.valid_senders());
+    config.aliases = vec!["alias@work.example\r\n".into()];
+    assert!(!config.valid_senders());
+    config.aliases.clear();
+    assert_eq!(
+        config.reply_sender(&foreign, &[]),
+        Some("owner@example.org")
+    );
 }
 
 pub struct Bridge {
@@ -139,8 +219,7 @@ impl Bridge {
         if config.imap.port == 0
             || config.smtp.port == 0
             || config.imap.port == config.smtp.port
-            || !crate::connection::valid_address(&config.username)
-            || config.username.len() > 254
+            || !config.valid_senders()
             || secret.is_empty()
             || secret.len() > 512
             || secret.chars().any(char::is_control)

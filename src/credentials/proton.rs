@@ -77,6 +77,7 @@ pub(crate) fn connect(bridge: Bridge, remember: bool) -> Result<Account, Failure
 pub struct Saved {
     id: u128,
     pub(crate) username: String,
+    pub(crate) aliases: Vec<String>,
     pub(crate) imap: crate::bridge::Endpoint,
     pub(crate) smtp: crate::bridge::Endpoint,
 }
@@ -86,6 +87,7 @@ impl Saved {
         Self {
             id,
             username: config.username.clone(),
+            aliases: config.aliases.clone(),
             imap: config.imap,
             smtp: config.smtp,
         }
@@ -94,6 +96,7 @@ impl Saved {
     fn matches(&self, id: u128, config: &Config) -> bool {
         self.id == id
             && self.username == config.username
+            && self.aliases == config.aliases
             && self.imap.port == config.imap.port
             && self.imap.mode == config.imap.mode
             && self.smtp.port == config.smtp.port
@@ -104,6 +107,7 @@ impl Saved {
         self,
         imap: crate::bridge::Endpoint,
         smtp: crate::bridge::Endpoint,
+        aliases: Vec<String>,
         replacement: Option<(Vec<u8>, Zeroizing<String>)>,
     ) -> Result<Account, Failure> {
         let (id, mut config, mut secret) = read_blob(key(), decode)?.ok_or(Failure::Storage)?;
@@ -113,6 +117,7 @@ impl Saved {
         let original = encode(id, &config, &secret)?;
         config.imap = imap;
         config.smtp = smtp;
+        config.aliases = aliases;
         // Never send a saved password under a different certificate pin.
         if let Some((certificate, password)) = replacement {
             config.certificate = certificate;
@@ -160,6 +165,7 @@ fn roundtrip_and_fail_closed_on_truncation() {
     use crate::bridge::{Endpoint, Mode};
     let config = Config {
         username: "test@example.org".into(),
+        aliases: vec!["alias@work.example".into()],
         certificate: vec![0, 255, 1],
         imap: Endpoint {
             mode: Mode::StartTls,
@@ -183,6 +189,12 @@ fn roundtrip_and_fail_closed_on_truncation() {
     let (id, copy, secret) = decode(&bytes).unwrap();
     assert_eq!(id, 7);
     assert_eq!(copy.certificate, config.certificate);
+    assert_eq!(copy.aliases, config.aliases);
+    let mut legacy = config.clone();
+    legacy.aliases.clear();
+    let legacy_bytes = encode(7, &legacy, "x").unwrap();
+    assert!(!legacy_bytes.windows(7).any(|w| w == b"aliases"));
+    assert!(decode(&legacy_bytes).unwrap().1.aliases.is_empty());
     assert_eq!(secret.as_str(), "x");
     for len in 0..bytes.len() {
         assert!(decode(&bytes[..len]).is_err())

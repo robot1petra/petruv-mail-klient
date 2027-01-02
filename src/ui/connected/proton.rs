@@ -6,6 +6,7 @@ use zeroize::Zeroizing;
 #[derive(Clone, Copy)]
 pub enum Field {
     User,
+    Aliases,
     Certificate,
     Imap,
     Smtp,
@@ -16,6 +17,7 @@ pub enum Field {
 pub(super) struct Form {
     saved: Option<crate::credentials::proton::Saved>,
     user: String,
+    aliases: String,
     certificate: String,
     secret: Zeroizing<String>,
     imap: String,
@@ -29,6 +31,7 @@ impl Default for Form {
         Self {
             saved: None,
             user: String::new(),
+            aliases: String::new(),
             certificate: String::new(),
             secret: Zeroizing::default(),
             imap: "1143".into(),
@@ -46,6 +49,7 @@ impl Form {
         };
         Self {
             user: settings.username.clone(),
+            aliases: settings.aliases.join("; "),
             imap: settings.imap.port.to_string(),
             smtp: settings.smtp.port.to_string(),
             imap_mode: settings.imap.mode,
@@ -59,6 +63,7 @@ impl Form {
         Self {
             saved: self.saved.clone(),
             user: self.user.clone(),
+            aliases: self.aliases.clone(),
             certificate: self.certificate.clone(),
             imap: self.imap.clone(),
             smtp: self.smtp.clone(),
@@ -78,6 +83,7 @@ impl Form {
         match field {
             Field::User if self.saved.is_none() => self.user = value,
             Field::User => {}
+            Field::Aliases => self.aliases = value,
             Field::Certificate => self.certificate = value,
             Field::Imap => self.imap = value,
             Field::Smtp => self.smtp = value,
@@ -92,6 +98,16 @@ impl Form {
 
     pub(super) fn connect(self, remember: bool) -> Result<Account, Failure> {
         let invalid = Failure::Bridge(Error::Configuration);
+        if self.aliases.len() > 8192 || self.aliases.chars().any(char::is_control) {
+            return Err(invalid);
+        }
+        let aliases: Vec<String> = self
+            .aliases
+            .split([';', ','])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
         let imap = Endpoint {
             port: self.imap.trim().parse().map_err(|_| invalid)?,
             mode: self.imap_mode,
@@ -105,7 +121,7 @@ impl Form {
                 return Err(invalid);
             }
             if self.secret.is_empty() {
-                return saved.clone().repair(imap, smtp, None);
+                return saved.clone().repair(imap, smtp, aliases, None);
             }
         }
         let path = std::path::Path::new(self.certificate.trim().trim_matches('"'));
@@ -121,10 +137,11 @@ impl Form {
             .read_to_end(&mut certificate)
             .map_err(|_| invalid)?;
         if let Some(saved) = self.saved {
-            return saved.repair(imap, smtp, Some((certificate, self.secret)));
+            return saved.repair(imap, smtp, aliases, Some((certificate, self.secret)));
         }
         let config = Config {
             username: self.user.trim().to_owned(),
+            aliases,
             certificate,
             imap,
             smtp,
@@ -188,6 +205,9 @@ impl Form {
             text("IMAP · 127.0.0.1").into(),row("IMAP",&self.imap,Field::Imap,self.imap_mode,Field::ImapMode).into(),
             text("SMTP · 127.0.0.1").into(),row("SMTP",&self.smtp,Field::Smtp,self.smtp_mode,Field::SmtpMode).into(),
             text(cert).into(),field(Field::Certificate,"BridgeCert",cert,&self.certificate).into(),
+            text(l.pick("Další vlastní adresy pro odesílání (volitelné)","Additional sending addresses (optional)")).into(),
+            field(Field::Aliases,"BridgeAliases",l.pick("Aliasy oddělené středníkem","Aliases separated by semicolons"),&self.aliases).into(),
+            text(l.pick("Pouze pro společný režim Bridge. Zadejte vlastní adresy tohoto účtu, každou jen jednou. V odděleném režimu nechte prázdné.","For combined mode only. Enter only your own addresses on this account, each once. Leave blank in split mode.")).font_size(12.).into(),
         ];
         if let Some(e) = error {
             items.push(text(explain(e, l)).automation_id("BridgeError").into());
@@ -244,6 +264,7 @@ fn saved_settings_are_bound_to_identity_and_never_replay_a_typed_password() {
         1,
         &Config {
             username: "test@example.org".into(),
+            aliases: vec!["alias@work.example".into()],
             certificate: vec![1],
             imap: Endpoint {
                 port: 3210,
@@ -258,6 +279,7 @@ fn saved_settings_are_bound_to_identity_and_never_replay_a_typed_password() {
     let mut form = Form::from_saved(Some(saved));
     form.change(Field::User, "other@example.org".into());
     assert_eq!(form.user, "test@example.org");
+    assert_eq!(form.aliases, "alias@work.example");
     assert_eq!(form.imap, "3210");
     assert!(form.imap_mode == Mode::Implicit);
     assert_eq!(form.smtp, "4567");
