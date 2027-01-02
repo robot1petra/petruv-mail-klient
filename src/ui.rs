@@ -56,7 +56,8 @@ pub enum Command {
     Initials,
     MiniLm,
     CheckA0(AnalysisKey),
-    A0Ready(AnalysisKey, Option<minilm::Row>),
+    SetAutoA0(AnalysisKey, bool),
+    A0Ready(AnalysisKey, Option<Option<minilm::Row>>),
     Theme(WindowTheme),
     Ignore,
 }
@@ -80,16 +81,58 @@ impl Client {
             revision: self.session.revision,
         }
     }
+    fn revisit_a0(&mut self, cx: &ComponentContext<Self>) {
+        if !minilm::enabled() || self.session.accounts.is_empty() {
+            return;
+        }
+        if let Some(index) = self.session.active().selected {
+            let mode = if self.connection.auto_a0 {
+                minilm::Check::Automatic
+            } else if self.connection.checks.unused() {
+                return;
+            } else {
+                minilm::Check::Cached
+            };
+            self.request_a0(self.analysis_key(index), mode, cx);
+        }
+    }
+
+    fn request_a0(&mut self, key: AnalysisKey, mode: minilm::Check, cx: &ComponentContext<Self>) {
+        if !self.check_pending(key)
+            && self.analysis_current(key)
+            && let Some(item) = self.session.active().items.get(key.index)
+            && let Some(blocks) = &item.html
+        {
+            let id = item.mail.id.clone();
+            let subject = item.mail.subject.clone();
+            let body = crate::html::citation(blocks);
+            let cache = self.connection.checks.clone();
+            self.a0_result = None;
+            self.a0_task = Some((
+                key,
+                cx.spawn_background(move |_| {
+                    Command::A0Ready(
+                        key,
+                        cache.lookup(&id, &subject, &body, mode, minilm::analyze),
+                    )
+                }),
+            ));
+        }
+    }
+
     fn check_pending(&self, key: AnalysisKey) -> bool {
         self.a0_task
             .as_ref()
             .is_some_and(|(active, _)| *active == key)
     }
     fn analysis_current(&self, key: AnalysisKey) -> bool {
+        !self.calendar && self.matches_reader(key)
+    }
+    fn matches_reader(&self, key: AnalysisKey) -> bool {
         minilm::enabled()
             && self.analysis_key(key.index) == key
+            && !self.session.accounts.is_empty()
             && self.session.active().selected == Some(key.index)
-            && !self.calendar
             && self.connection.body_task.is_none()
             && self.connection.body_error.is_none()
     }
@@ -311,7 +354,7 @@ impl Component for Client {
                     .is_some_and(|d| d.sending.is_some()) => {}
             Command::UnsavedClose if self.parked_draft() => {
                 if self.can_switch() {
-                    self.switch_mailbox();
+                    self.switch_mailbox(cx);
                     if let Some(draft) = self.connection.writing.as_mut() {
                         draft.visible = true;
                         draft.confirming = Some(unsaved::Intent::Exit);
@@ -481,6 +524,15 @@ impl Component for Client {
                     _ => {}
                 }
             }
+            // Drain the pending request even while a composer or calendar covers
+            // the reader. A folder change invalidates the key independently.
+            Command::A0Ready(key, result) if self.check_pending(key) => {
+                self.a0_task = None;
+                if self.matches_reader(key) {
+                    self.a0_result = result.map(|row| (key, row));
+                }
+            }
+            Command::A0Ready(..) => {}
             _ if self.session.accounts.is_empty() || self.connection.task.is_some() => {}
             _ if self.connection.writing.as_ref().is_some_and(|d| d.visible) => {}
             Command::ResumeDraft(..) | Command::Prepare(..) | Command::DraftLoaded(..)
@@ -749,35 +801,18 @@ impl Component for Client {
             Command::Fold => self.folded = !self.folded,
             Command::Addresses => self.addresses = !self.addresses,
             Command::Initials => self.initials = !self.initials,
-            Command::CheckA0(key) => {
-                if !self.check_pending(key)
-                    && self.analysis_current(key)
-                    && let Some(item) = self.session.active().items.get(key.index)
-                    && let Some(blocks) = &item.html
+            Command::CheckA0(key) => self.request_a0(key, minilm::Check::Manual, cx),
+            Command::SetAutoA0(key, enabled) => {
+                if self.analysis_current(key)
+                    && (!enabled || !self.check_pending(key))
+                    && self.connection.auto_a0 != enabled
                 {
-                    let body = crate::html::citation(blocks);
-                    let subject = item.mail.subject.clone();
-                    let id = item.mail.id.clone();
-                    let cache = self.connection.checks.clone();
-                    self.a0_result = None;
-                    self.a0_task = Some((
-                        key,
-                        cx.spawn_background(move |_| {
-                            Command::A0Ready(
-                                key,
-                                cache.check(&id, &subject, &body, minilm::analyze),
-                            )
-                        }),
-                    ));
+                    self.connection.auto_a0 = enabled;
+                    if enabled && !self.a0_result.is_some_and(|(k, _)| k == key) {
+                        self.request_a0(key, minilm::Check::Automatic, cx);
+                    }
                 }
             }
-            Command::A0Ready(key, result) if self.check_pending(key) => {
-                self.a0_task = None;
-                if self.analysis_current(key) {
-                    self.a0_result = Some((key, result));
-                }
-            }
-            Command::A0Ready(..) => {}
             Command::MiniLm => {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe)

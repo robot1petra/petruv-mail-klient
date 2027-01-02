@@ -59,8 +59,11 @@ try {
     if ($before -notmatch 'label\.example\s+[^\r\n]+target\.example$' -or $before -match '/check|hidden\.example') {
         throw 'Missing or unsafe technical warning'
     }
-    Invoke-A0Control A0Check
+    [void](Find-PreviewControl A0Check)
+    Invoke-A0Control A0AutoOn
+    [void](Find-PreviewControl A0AutoOff)
     [void](Find-PreviewControl MiniDecision)
+    Write-Output "PASS MiniLM $Lang - automatic checks are opt-in"
     if ((Find-PreviewControl ReaderLinkMismatch).Current.Name -cne $before) {throw 'A0 changed the technical warning'}
     Write-Output "PASS MiniLM $Lang - independent link warning before and after A0"
     if (!(Find-PreviewControl MiniAdvice).Current.Name) {throw 'Missing guidance'}
@@ -70,21 +73,36 @@ try {
     $v=(Find-PreviewControl MiniMargin).Current.Name
     if (!$v.Replace(',','.').EndsWith('0.180238')) { throw 'Unexpected cutoff' }
     Write-Output "PASS MiniLM $Lang - isolated reader decision and fixed A0 cutoff"
+    Invoke-A0Control PilotFolderDrafts
+    [void](Find-PreviewControl PilotListDrafts)
+    Invoke-A0Control PilotMessage0
+    [void](Find-PreviewControl A0AutoOff)
+    [void](Find-PreviewControl MiniDecision)
+    Invoke-A0Control A0AutoOff
+    [void](Find-PreviewControl A0AutoOn)
+    Write-Output "PASS MiniLM $Lang - automatic check on a second synthetic message and opt-out"
+    Invoke-A0Control PilotFolderInbox
+    [void](Find-PreviewControl PilotListInbox)
     Invoke-A0Control PilotMessage1
     [void](Find-PreviewControl PilotBody)
     $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-    foreach($id in 'MiniMargin','MiniDecision','A0Check','MiniAdvice','A0Details','ReaderLinkMismatch') {
+    foreach($id in 'MiniMargin','MiniDecision','A0Check','A0AutoOn','A0AutoOff','MiniAdvice','A0Details','ReaderLinkMismatch') {
         $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
         if ($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)) {throw 'Stale analysis on fallback'}
     }
     Write-Output "PASS MiniLM $Lang - no stale result on unverified plain fallback"
     Invoke-A0Control PilotMessage0
-    Invoke-A0Control A0Check
+    [void](Find-PreviewControl A0AutoOn)
     [void](Find-PreviewControl MiniDecision)
     $details=(Find-PreviewControl A0Details).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
     if ($details.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $details.Expand() }
     if ((Find-PreviewControl MiniMargin).Current.Name -ne $v) {throw 'Inconsistent score after reopening'}
-    Write-Output "PASS MiniLM $Lang - consistent result after reopening"
+    Write-Output "PASS MiniLM $Lang - prior result restored after folder change with automation off"
+    Invoke-A0Control PilotMessage1
+    [void](Find-PreviewControl PilotBody)
+    Invoke-A0Control PilotMessage0
+    [void](Find-PreviewControl MiniDecision)
+    Write-Output "PASS MiniLM $Lang - cached HTML restored its result without another click"
 } finally {
     if ($app -and !$app.HasExited) {
         [void]$app.CloseMainWindow()

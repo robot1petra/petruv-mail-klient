@@ -873,6 +873,29 @@ impl Client {
                             .tooltip(hint),
                     );
                 }
+                if self.connection.account.is_some() {
+                    let auto = self.connection.auto_a0;
+                    let label = if auto {
+                        l.pick(
+                            "Vypnout automatické kontroly A0",
+                            "Turn off automatic A0 checks",
+                        )
+                    } else {
+                        l.pick(
+                            "Kontrolovat při otevření · tento účet a relace",
+                            "Check on open · this account and session",
+                        )
+                    };
+                    controls.push(
+                        Button::new()
+                            .automation_id(if auto { "A0AutoOff" } else { "A0AutoOn" })
+                            .horizontal_alignment(HorizontalAlignment::Left)
+                            .is_enabled(!self.check_pending(key) || auto)
+                            .content(text(label).is_text_selection_enabled(false))
+                            .on_click(cx.message(Command::SetAutoA0(key, !auto)))
+                            .tooltip(hint),
+                    );
+                }
                 // One stable reader slot, including during pending and error states.
                 pieces.push(StackPanel::new().spacing(4.).children(controls).into());
             }

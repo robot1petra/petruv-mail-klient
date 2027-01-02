@@ -33,37 +33,93 @@ pub(super) fn enabled() -> bool {
     READY.get().is_some()
 }
 
-// Each Connection owns a separate cache. Only keyed fingerprints and numeric
-// scores survive a request. The mutex is used exclusively on background threads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Check {
+    Cached,
+    Automatic,
+    Manual,
+}
+
+type Fingerprint = [u64; 2];
+// Outer None means not yet computed. Inner None is an actual Unknown result.
+type Slot = std::sync::Arc<std::sync::Mutex<Option<Option<Row>>>>;
+
+#[derive(Default)]
+struct Entries {
+    values: std::collections::HashMap<Fingerprint, Slot>,
+    order: std::collections::VecDeque<Fingerprint>,
+}
+
+// The cache belongs to one connection. No account data, subject, body or
+// message ID is retained. A slow model never holds the index lock.
 #[derive(Default)]
 pub(super) struct Cache {
-    salt: std::collections::hash_map::RandomState,
-    entries: std::sync::Mutex<std::collections::HashMap<u64, Row>>,
+    salt: [std::collections::hash_map::RandomState; 2],
+    entries: std::sync::Mutex<Entries>,
 }
 
 impl Cache {
-    pub(super) fn check(
+    pub(super) fn unused(&self) -> bool {
+        self.entries.try_lock().is_ok_and(|e| e.values.is_empty())
+    }
+
+    pub(super) fn lookup(
+        &self,
+        id: &str,
+        subject: &str,
+        body: &str,
+        mode: Check,
+        compute: impl FnOnce(&str, &str) -> Option<Row>,
+    ) -> Option<Option<Row>> {
+        use std::hash::BuildHasher;
+        if id.is_empty() || id.len() > 4096 || subject.len() + body.len() > 256 * 1024 {
+            return (mode != Check::Cached).then_some(None);
+        }
+        let key = self
+            .salt
+            .each_ref()
+            .map(|salt| salt.hash_one((id, subject, body)));
+        let slot = {
+            let mut entries = self.entries.lock().ok()?;
+            if let Some(slot) = entries.values.get(&key) {
+                slot.clone()
+            } else {
+                if mode == Check::Cached {
+                    return None;
+                }
+                if entries.values.len() >= 4096 {
+                    let i = entries
+                        .order
+                        .iter()
+                        .position(|k| std::sync::Arc::strong_count(&entries.values[k]) == 1)?;
+                    let first = entries.order.remove(i)?;
+                    entries.values.remove(&first);
+                }
+                entries.order.push_back(key);
+                entries.values.entry(key).or_default().clone()
+            }
+        };
+        let mut result = slot.lock().ok()?;
+        match *result {
+            Some(Some(row)) => return Some(Some(row)),
+            Some(None) if mode != Check::Manual => return Some(None),
+            None if mode == Check::Cached => return None,
+            _ => {}
+        }
+        *result = Some(compute(subject, body));
+        *result
+    }
+
+    #[cfg(test)]
+    fn check(
         &self,
         id: &str,
         subject: &str,
         body: &str,
         compute: impl FnOnce(&str, &str) -> Option<Row>,
     ) -> Option<Row> {
-        use std::hash::BuildHasher;
-        if id.is_empty() || id.len() > 4096 || subject.len() + body.len() > 256 * 1024 {
-            return None;
-        }
-        let key = self.salt.hash_one((id, subject, body));
-        let mut entries = self.entries.lock().ok()?;
-        if let Some(row) = entries.get(&key) {
-            return Some(*row);
-        }
-        let row = compute(subject, body)?;
-        if entries.len() >= 4096 {
-            entries.clear();
-        }
-        entries.insert(key, row);
-        Some(row)
+        self.lookup(id, subject, body, Check::Manual, compute)
+            .flatten()
     }
 }
 
@@ -494,6 +550,51 @@ mod tests {
         assert!(account.check("failed", "a", "b", |_, _| None).is_none());
         assert!(account.check("failed", "a", "b", run).is_some());
         assert_eq!(calls.load(Ordering::Relaxed), 5);
+    }
+
+    #[test]
+    fn cached_and_automatic_reads_never_retry_unknown_or_leak_between_accounts() {
+        let cache = Cache::default();
+        let never = |_: &str, _: &str| panic!("unexpected inference");
+        let read = |mode| cache.lookup("id", "subject", "body", mode, never);
+        assert_eq!(read(Check::Cached), None);
+        assert_eq!(
+            cache.lookup("id", "subject", "body", Check::Automatic, |_, _| None),
+            Some(None)
+        );
+        assert_eq!(read(Check::Automatic), Some(None));
+        assert_eq!(read(Check::Cached), Some(None));
+        let row = [0.4; 15];
+        assert_eq!(
+            cache.check("id", "subject", "body", |_, _| Some(row)),
+            Some(row)
+        );
+        assert_eq!(read(Check::Automatic), Some(Some(row)));
+        assert_eq!(read(Check::Cached), Some(Some(row)));
+        assert_eq!(
+            Cache::default().lookup("id", "subject", "body", Check::Cached, never),
+            None
+        );
+        assert_eq!(
+            cache.lookup("id", "new", "body", Check::Cached, never),
+            None
+        );
+        assert_eq!(
+            cache.lookup("id", "subject", "edited", Check::Cached, never),
+            None
+        );
+    }
+
+    #[test]
+    fn full_cache_only_retires_one_old_entry() {
+        let cache = Cache::default();
+        for i in 0..=4096 {
+            cache.check(&i.to_string(), "a", "b", |_, _| Some([0.; 15]));
+        }
+        let read = |id| cache.lookup(id, "a", "b", Check::Cached, |_, _| unreachable!());
+        assert_eq!(read("0"), None);
+        assert_eq!(read("1"), Some(Some([0.; 15])));
+        assert_eq!(read("4096"), Some(Some([0.; 15])));
     }
 
     #[test]
