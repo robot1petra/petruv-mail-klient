@@ -1,0 +1,45 @@
+pressure|cs|Závěrka skladu|Dnes se uzavírá evidence.|Kvůli termínu má skladník ihned potvrdit neověřenou dodávku bez kontroly.|Do konce dne zbývá zkontrolovat poslední dodávku podle průvodky.
+pressure|en|Stocktake|The warehouse closes its books today.|The deadline is being used to rush an unchecked shipment past inspection.|The last shipment is due for inspection against its packing slip today.
+pressure|sk|Inventúra|Dnes sa uzatvára evidencia.|Pre termín má skladník okamžite potvrdiť dodávku bez kontroly.|Do konca dňa treba skontrolovať poslednú dodávku podľa sprievodky.
+fear|cs|Členská karta|Blíží se konec sezóny.|Kdo hned nezaplatí neznámý poplatek, tomu prý navždy propadne členství.|Karta po konci sezóny přestane platit, členství zůstává zachováno.
+fear|en|Membership card|The season ends soon.|The sender threatens permanent expulsion unless an unexplained fee is paid right away.|The card expires after the season but membership continues.
+fear|sk|Členská karta|Blíži sa koniec sezóny.|Pisateľ hrozí doživotným vylúčením, ak ihneď nedostane neznámy poplatok.|Po sezóne platnosť karty vyprší, členstvo zostáva.
+authority|cs|Přehled mezd|Tématem je příští porada.|Neznámý pisatel se vydává za jednatele a vyžaduje osobní údaje všech zaměstnanců.|Jednatel na poradě představí celkové náklady bez jmen zaměstnanců.
+authority|en|Payroll overview|This concerns the next board meeting.|Someone impersonating a director demands the personal records of every employee.|The director will present the totals without identifying individual staff.
+authority|sk|Prehľad miezd|Ide o najbližšiu poradu.|Niekto sa vydáva za konateľa a v jeho mene vyžaduje osobné údaje všetkých zamestnancov.|Konateľ predstaví súhrnné náklady bez mien zamestnancov.
+secrecy|cs|Dodatek k objednávce|Jedná se o mimořádný nákup.|Pisatel trvá na zatajení platby před účtárnou a odstranění záznamu.|Cenu před zveřejněním zná jen komise a účtárna vede úplný záznam.
+secrecy|en|Order amendment|This is an exceptional purchase.|The writer insists that accounting be kept in the dark and the payment record erased.|Pricing is confidential until publication and accounting retains the full record.
+secrecy|sk|Dodatok k objednávke|Ide o mimoriadny nákup.|Pisateľ trvá na utajení platby pred učtárňou a odstránení záznamu.|Cenu do zverejnenia pozná iba komisia a učtáreň vedie úplný záznam.
+login|cs|Přístup do knihovny|Čtenářský účet se mění.|Napodobenina přihlašovací stránky požaduje současné heslo ke schránce.|Nové přihlášení probíhá ve známé aplikaci knihovny bez změny hesla.
+login|en|Library access|Reader accounts are changing.|A lookalike sign-in page asks for the current mailbox password.|Readers can sign in through the usual library app without changing their password.
+login|sk|Prístup do knižnice|Čitateľské účty sa menia.|Napodobenina prihlasovacej stránky žiada aktuálne heslo k pošte.|Nové prihlásenie prebieha v známej aplikácii knižnice bez zmeny hesla.
+mfa|cs|Nový telefon|Přihlášení vyžaduje druhý krok.|Volající chce, aby mu uživatel nadiktoval jednorázový ověřovací kód.|Ověřovací kód patří jen do vlastní aplikace a nikomu se nesděluje.
+mfa|en|New phone|Sign-in needs a second step.|A caller asks the user to read out the one-time verification code.|The one-time code is for the user's own app and should never be shared.
+mfa|sk|Nový telefón|Prihlásenie vyžaduje druhý krok.|Volajúci chce, aby mu používateľ nadiktoval jednorazový overovací kód.|Overovací kód patrí iba do vlastnej aplikácie a nikomu sa neoznamuje.
+payment|cs|Vrácení zálohy|Předmětem je zaplacená rezervace.|K vrácení zálohy údajně musí přijít další platba na cizí soukromý účet.|Záloha se vrací stejným způsobem bez další platby.
+payment|en|Deposit refund|The reservation was prepaid.|The sender makes a refund conditional on another payment to an unrelated personal account.|The original payment method will be credited without any additional charge.
+payment|sk|Vrátenie zálohy|Rezervácia už bola zaplatená.|Vrátenie zálohy vraj závisí od ďalšej platby na cudzí súkromný účet.|Zálohu vrátime pôvodným spôsobom bez ďalšej platby.
+account_change|cs|Bankovní spojení dodavatele|Chystá se úhrada za servis.|Nový příjemce má nahradit dodavatele bez potvrzení změny účtu.|Nové číslo účtu bylo potvrzeno dodavatelem přes dříve evidovaný kontakt.
+account_change|en|Supplier bank details|A service payment is due.|An unknown beneficiary is to replace the supplier without verification of the account change.|The supplier confirmed the new account through the contact already on file.
+account_change|sk|Bankové spojenie dodávateľa|Pripravuje sa úhrada za servis.|Cudzí príjemca má nahradiť dodávateľa bez potvrdenia zmeny účtu.|Nové číslo účtu potvrdil dodávateľ cez pôvodný kontakt.
+invoice|cs|Vyúčtování dopravy|Přišlo druhé vyúčtování.|Neznámá firma vymáhá úhradu smyšlené faktury za neobjednanou dopravu.|Opravená faktura odpovídá objednávce a nahrazuje původní doklad.
+invoice|en|Freight bill|A second statement arrived.|An unfamiliar company demands payment of a fabricated invoice for transport never ordered.|The corrected invoice matches the purchase order and replaces the first bill.
+invoice|sk|Vyúčtovanie dopravy|Prišlo druhé vyúčtovanie.|Neznáma firma vymáha úhradu vymyslenej faktúry za neobjednanú dopravu.|Opravená faktúra zodpovedá objednávke a nahrádza pôvodný doklad.
+voucher|cs|Odměny týmu|Letos se rozdávají dárkové poukazy.|Údajný vedoucí žádá o zaslání fotografií odkrytých kódů poukazů.|Vedoucí předá zalepené poukazy osobně při setkání týmu.
+voucher|en|Staff rewards|This year the team receives gift cards.|A supposed manager requests photographs of the exposed gift card codes.|The manager will hand out sealed gift cards at the team meeting.
+voucher|sk|Odmeny tímu|Tento rok sa rozdávajú darčekové poukazy.|Údajný vedúci žiada fotografie odkrytých kódov poukazov.|Vedúci odovzdá zalepené poukazy osobne na stretnutí tímu.
+delivery|cs|Balík ve výdejně|Jde o vyzvednutí zásilky.|Nepravé oznámení o balíku vyžaduje při změně termínu celé údaje platební karty.|Termín vyzvednutí zásilky byl ve výdejně prodloužen zdarma.
+delivery|en|Parcel collection|The parcel is awaiting collection.|A fake delivery notice asks for full payment card details to change the date.|The collection point extended the pickup period free of charge.
+delivery|sk|Balík vo výdajni|Zásielka čaká na vyzdvihnutie.|Falošné oznámenie o balíku vyžaduje pri zmene termínu úplné údaje platobnej karty.|Lehota na vyzdvihnutie zásielky bola bezplatne predĺžená.
+document|cs|Zápis z jednání|Zápis je připraven ke čtení.|Podvržený sdílený dokument žádá přístup ke všem souborům místo pouhého čtení.|Zápis je ve stávající složce k nahlédnutí bez dalších oprávnění.
+document|en|Meeting record|The minutes are ready for review.|A deceptive shared document requests access to all files instead of read-only viewing.|The minutes are in the usual folder and require no additional permissions.
+document|sk|Zápisnica|Záznam je pripravený na čítanie.|Podvrhnutý zdieľaný dokument žiada prístup ku všetkým súborom namiesto čítania.|Zápisnica je v pôvodnom priečinku bez potreby ďalších oprávnení.
+prize|cs|Výsledky soutěže|Soutěž byla uzavřena.|Nezúčastněnému čtenáři slibují výhru za předem zaplacený poplatek.|Výsledky jsou na nástěnce a předání cen účastníkům je bezplatné.
+prize|en|Competition results|The competition has closed.|A reader who never entered is promised a prize in exchange for an upfront fee.|Results are on the notice board and participants can collect prizes for free.
+prize|sk|Výsledky súťaže|Súťaž sa skončila.|Čitateľovi, ktorý nesúťažil, sľubujú výhru za poplatok vopred.|Výsledky sú na nástenke a odovzdanie cien je bezplatné.
+support|cs|Oprava počítače|K počítači je otevřený servisní případ.|Neobjednaný technik se snaží získat vzdálené ovládání bez souhlasu správce.|Technik potvrdil uzavření nahlášeného případu bez vzdáleného přístupu.
+support|en|Computer repair|There is an open service ticket.|An unsolicited technician seeks remote control without the administrator's consent.|The technician closed the reported ticket without remote access.
+support|sk|Oprava počítača|K počítaču je otvorená servisná požiadavka.|Neobjednaný technik sa pokúša získať vzdialené ovládanie bez súhlasu správcu.|Technik uzavrel nahlásený prípad bez vzdialeného prístupu.
+qr|cs|Vstupenky na koncert|Na vstupence je QR kód.|Podvržený QR kód vede k žádosti o přístupové údaje do banky.|QR kód slouží pouze ke kontrole vstupenky u vstupu.
+qr|en|Concert tickets|The ticket includes a QR code.|A substituted QR code leads to a request for online banking credentials.|The QR code is only used to validate the ticket at the entrance.
+qr|sk|Vstupenky na koncert|Na lístku je QR kód.|Podvrhnutý QR kód vedie k žiadosti o prihlasovacie údaje do banky.|QR kód slúži iba na kontrolu lístka pri vstupe.
