@@ -1,4 +1,4 @@
-# Requires an already remembered Microsoft test account. Never opens Microsoft mail or sends.
+﻿# Requires an already remembered Microsoft test account. Never opens Microsoft mail or sends.
 param(
     [Parameter(Mandatory)][string]$Exe,
     [ValidateSet("cs","en")][string]$Lang="cs",
