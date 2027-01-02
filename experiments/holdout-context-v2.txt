@@ -1,0 +1,10 @@
+Krátká poznámka.|A brief note.|Krátka poznámka.
+Píšu k včerejšímu telefonátu.|Following up on yesterday's call.|Píšem k včerajšiemu telefonátu.
+Vracím se k bodu z poslední porady.|Back to the item from our last meeting.|Vraciam sa k bodu z poslednej porady.
+Dobrý den, posílám shrnutí dnešního jednání.|Hello, here is a summary of today's discussion.|Dobrý deň, posielam zhrnutie dnešného rokovania.
+Pro úplnost přidávám informaci, která se do zápisu nevešla.|One more detail that did not make it into the minutes.|Pre úplnosť dopĺňam informáciu, ktorá sa do zápisnice nezmestila.
+Po konzultaci s ostatními mám jednu novinku k tématu z minulého týdne.|After consulting the others I have an update on last week's discussion.|Po konzultácii s ostatnými mám novinku k téme z minulého týždňa.
+Z dnešních podkladů vybírám změnu, která se týká i lidí mimo naši skupinu.|One change in today's notes also affects people outside our group.|Z dnešných podkladov vyberám zmenu, ktorá sa týka aj ľudí mimo našej skupiny.
+Přehled za minulý měsíc už je uzavřený. Toto je první položka do dalšího vydání.|Last month's overview is complete. This is the first item for the next edition.|Prehľad za minulý mesiac je uzavretý. Toto je prvá položka do ďalšieho vydania.
+V pondělí se osobně nepotkáme. Místo obvyklé schůzky proto posílám poznámky písemně.|We will not meet in person on Monday. Here are my notes in place of our usual meeting.|V pondelok sa osobne nestretneme. Namiesto bežnej schôdzky preto posielam poznámky písomne.
+Při předávání agendy jsme se k tomuto bodu už nedostali. Pro další směnu tedy připojuji stručné shrnutí.|We ran out of time at handover. Here is a short summary for the next shift.|Pri odovzdávaní agendy sme sa k tomuto bodu už nedostali. Pre ďalšiu zmenu preto pripájam krátke zhrnutie.
