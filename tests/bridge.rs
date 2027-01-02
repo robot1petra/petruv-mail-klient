@@ -35,6 +35,7 @@ fn fixture(mode: Option<&str>) -> (Server, Config) {
         .unwrap();
     let mut fields = line.split_ascii_whitespace();
     let config = Config {
+        profile: Default::default(),
         username: "test@example.org".into(),
         aliases: vec!["alias@work.example".into()],
         imap: Endpoint {

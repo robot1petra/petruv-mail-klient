@@ -203,7 +203,10 @@ fn reader_guidance(row: &Row, lang: Language) -> (String, &'static str) {
     (
         format!(
             "{} · {}",
-            lang.pick("Možný phishing", "Possible phishing"),
+            lang.pick(
+                "Možný phishing · odhad A0",
+                "Possible phishing · A0 estimate"
+            ),
             lang.pick(TAGS[n].0, TAGS[n].1)
         ),
         lang.pick(cs, en),
@@ -284,7 +287,7 @@ fn decision(row: &Row, lang: Language, compact: bool) -> View {
             .horizontal_content_alignment(HorizontalAlignment::Stretch)
             .content(StackPanel::new().spacing(4.).children((
                 detail,
-                text(lang.pick("Podobnost s ukázkami není pravděpodobnost podvodu. Model neověřuje odesílatele ani přílohy.", "Similarity to examples is not a probability of fraud. The model cannot verify senders or attachments.")).font_size(12.),
+                text(lang.pick("A0 může téma odhadnout chybně. Skóre není pravděpodobnost podvodu. Varování u odkazů a adres platí nezávisle na A0.", "A0 can misidentify the topic. The score is not a probability of fraud. Link and address warnings apply independently of A0.")).font_size(12.),
             )))
             .into()
     } else {

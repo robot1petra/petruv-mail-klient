@@ -719,6 +719,11 @@ impl Client {
             .automation_id("MessageFrom")
             .into(),
         ];
+        if let Some(account) = self.connection.account.as_ref()
+            && let Some(profile) = account.bridge_profile()
+        {
+            pieces.push(profile.badge(&account.data.address, l, "ReaderBridgeProfile"));
+        }
         if !m.sender.is_empty() && !m.sender.eq_ignore_ascii_case(&m.from) {
             pieces.push(
                 text(format!("{}  {}", l.pick("Odeslal", "Sent by"), m.sender))
@@ -1072,7 +1077,9 @@ impl Client {
             .rows([G::Auto, G::STAR])
             .margin(Thickness::new(12., 38., 12., 8.))
             .children((
-                if let Some(account) = self.connection.account.as_ref().filter(|a| a.is_proton()) {
+                if let Some(account) = self.connection.account.as_ref()
+                    && let Some(profile) = account.bridge_profile()
+                {
                     let label = if draft.sending.is_some() {
                         l.pick("Odesílám…", "Sending…")
                     } else {
@@ -1095,24 +1102,18 @@ impl Client {
                     StackPanel::new()
                         .spacing(4.)
                         .children((
-                            hbox(8.).children((
-                                tool(Symbol::Send, label, true)
-                                    .automation_id("BridgeSend")
-                                    .style(ButtonStyle::Accent)
-                                    .is_enabled(
-                                        draft.sending.is_none()
-                                            && draft.send_error
-                                                != Some(crate::bridge::Error::Uncertain)
-                                            && !draft.item.mail.from.is_empty()
-                                            && (!draft.item.review || draft.item.approved),
-                                    )
-                                    .on_click(cx.message(Command::SendBridge(epoch, version))),
-                                text(format!(
-                                    "{} · {}",
-                                    l.pick("Účet Proton Mail", "Proton Mail account"),
-                                    account.data.address
-                                )),
-                            )),
+                            hbox(8.).children((tool(Symbol::Send, label, true)
+                                .automation_id("BridgeSend")
+                                .style(ButtonStyle::Accent)
+                                .is_enabled(
+                                    draft.sending.is_none()
+                                        && draft.send_error
+                                            != Some(crate::bridge::Error::Uncertain)
+                                        && !draft.item.mail.from.is_empty()
+                                        && (!draft.item.review || draft.item.approved),
+                                )
+                                .on_click(cx.message(Command::SendBridge(epoch, version))),)),
+                            profile.badge(&account.data.address, l, "DraftBridgeProfile"),
                             text(status).automation_id("BridgeSendStatus"),
                         ))
                         .into()
@@ -1843,6 +1844,15 @@ impl Component for ReaderPanel {
 }
 
 fn reader_notices(blocks: &[crate::html::Block], l: Language, pieces: &mut Vec<View>) {
+    if let Some((claimed, actual)) = crate::html::domains::first_mismatch(blocks) {
+        pieces.push(address_warning(
+            "ReaderLinkMismatch",
+            match l {
+                Language::Cs => format!("Odkaz vede jinam, než uvádí popisek. Službu otevřete přímo.\nPopisek · {claimed}\nCíl · {actual}"),
+                Language::En => format!("A link goes to a different host than shown. Open the service directly.\nLabel · {claimed}\nTarget · {actual}"),
+            },
+        ));
+    }
     if crate::html::images_without_text(blocks) {
         pieces.push(Border::new().background(ThemeBrush::CardBackground).padding(12.).corner_radius(6.)
                     .content(text(l.pick("Zpráva obsahuje obrázky bez běžného textu. Část sdělení může chybět.","This message contains images without body text. Some information may be missing.")).automation_id("ImageOnlyWarning")).into());

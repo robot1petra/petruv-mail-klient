@@ -111,6 +111,15 @@ try {
     if($imap -eq $smtp -or [int]$imap -le 0 -or [int]$smtp -le 0){throw 'Unexpected simulation ports'}
     Set-TestField BridgeUser 'test@example.org'
     Set-TestField BridgeAliases 'alias@work.example; office@work.example'
+    $work=if($Lang -eq 'cs'){'Pracovní'}else{'Work'}
+    if ((Find-PreviewControl BridgeKind).Current.Name -notlike "*$work") { throw 'Default profile is not work' }
+    Set-TestField BridgeName 'wrong@example.org'
+    [void](Find-PreviewControl BridgeNameError)
+    if ((Find-PreviewControl BridgeOnce).Current.IsEnabled) { throw 'Invalid account label accepted' }
+    Set-TestField BridgeName 'Studio'
+    Invoke-A0Control BridgeKind
+    Invoke-A0Control BridgeColor
+    $badge=if($Lang -eq 'cs'){'Studio · Osobní · Modrá · test@example.org'}else{'Studio · Personal · Blue · test@example.org'}
     Set-TestField BridgeCert $certPath
     Set-TestField IMAP $imap
     Set-TestField SMTP $smtp
@@ -143,6 +152,7 @@ try {
     Write-Output "PASS $Lang - changed UIDVALIDITY refreshed the list without opening the reused UID"
     Invoke-A0Control PilotMessage0
     [void](Find-PreviewControl PilotBody)
+    [void](Find-PreviewControl ReaderBridgeProfile $badge)
     Write-Output "PASS $Lang - simulated Bridge HTML in isolated reader"
     if((Find-PreviewControl AttachmentName).Current.Name -notlike '*Agenda.pdf'){throw 'Missing Bridge filename'}
     if((Find-PreviewControl AttachmentDetails).Current.Name -notlike '*.pdf*24000000 B'){throw 'Missing Bridge MIME transfer length'}
@@ -156,6 +166,7 @@ try {
     }
     Invoke-A0Control LocalReply
     [void](Find-PreviewControl BridgeSend)
+    [void](Find-PreviewControl DraftBridgeProfile $badge)
     if($CheckA0){
         if((Find-PreviewControl BridgeSend).Current.IsEnabled -or (Find-PreviewControl DraftFrom).Current.Name.Contains('@')){throw 'Ambiguous reply sender was selected'}
         Write-Output "PASS $Lang - multiple matching identities require a choice before sending"
@@ -178,6 +189,8 @@ try {
     [void](Find-PreviewControl ResumeLocalDraft)
     Invoke-A0Control ResumeLocalDraft
     [void](Find-PreviewControl BridgeSend)
+    [void](Find-PreviewControl DraftBridgeProfile $badge)
+    Write-Output "PASS $Lang - custom account label, type and color persist across draft switches"
     if((Find-PreviewControl DraftFrom).Current.Name -notlike '*office@work.example'){throw 'Draft lost its sender'}
     Write-Output "PASS $Lang - draft retained the selected Bridge identity across account switches"
     Invoke-A0Control DiscardLocalDraft

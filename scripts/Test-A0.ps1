@@ -55,8 +55,14 @@ try {
     Invoke-A0Control PilotSignIn
     [void](Find-PreviewControl PilotLocal)
     Invoke-A0Control PilotMessage0
+    $before=(Find-PreviewControl ReaderLinkMismatch).Current.Name
+    if ($before -notmatch 'label\.example\s+[^\r\n]+target\.example$' -or $before -match '/check|hidden\.example') {
+        throw 'Missing or unsafe technical warning'
+    }
     Invoke-A0Control A0Check
     [void](Find-PreviewControl MiniDecision)
+    if ((Find-PreviewControl ReaderLinkMismatch).Current.Name -cne $before) {throw 'A0 changed the technical warning'}
+    Write-Output "PASS MiniLM $Lang - independent link warning before and after A0"
     if (!(Find-PreviewControl MiniAdvice).Current.Name) {throw 'Missing guidance'}
     $details=(Find-PreviewControl A0Details).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
     if ($details.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {throw 'Metrics initially expanded'}
@@ -67,7 +73,7 @@ try {
     Invoke-A0Control PilotMessage1
     [void](Find-PreviewControl PilotBody)
     $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-    foreach($id in 'MiniMargin','MiniDecision','A0Check','MiniAdvice','A0Details') {
+    foreach($id in 'MiniMargin','MiniDecision','A0Check','MiniAdvice','A0Details','ReaderLinkMismatch') {
         $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
         if ($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)) {throw 'Stale analysis on fallback'}
     }

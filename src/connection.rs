@@ -219,6 +219,14 @@ impl Account {
             .reply_sender(&original.to_recipients, &original.cc_recipients)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn bridge_profile(&self) -> Option<&crate::bridge::Profile> {
+        match &self.source {
+            Source::Proton(bridge, _) => Some(&bridge.config.profile),
+            _ => None,
+        }
+    }
+
     pub fn is_proton(&self) -> bool {
         matches!(self.source, Source::Proton(..))
     }

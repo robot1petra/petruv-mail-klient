@@ -8,6 +8,12 @@
 4. Jednorázové připojení nezapíše heslo do úložiště. Při volbě zapamatovat klient ověří obě služby a uloží přihlašovací údaje odděleně od Microsoftu do Správce pověření Windows. Odpojit odstraní uložený přístup právě otevřeného účtu. Odpojení neruší službu Bridge.
 5. K přepínání použijte tlačítko se jménem druhého poskytovatele dole. Před odesláním zkontrolujte adresu odesílatele a všechny příjemce. Klient odesílá text včetně zobrazené citace bez příloh. Po nejasném výsledku zkontrolujte odeslanou poštu přímo v Protonu.
 
+### Jak rozlišit pracovní a osobní poštu
+
+Při připojení v části **Označení účtu** můžete zadat vlastní název do 32 znaků, například Studio. Tlačítkem **Typ** přepnete výchozí pracovní účet na osobní. Kliknutím na barevný bod s názvem barvy vyberete fialovou, modrou, tyrkysovou nebo oranžovou. V detailu zprávy i při psaní se zobrazí označení a adresa účtu. Skutečného odesílatele určuje pole **Od**.
+
+Při jednorázovém připojení platí označení jen pro danou relaci. Při zapamatování se uloží s ověřeným účtem. Dříve uložené účty Bridge získají výchozí pracovní označení bez změny přihlašovacích údajů.
+
 ### Která adresa se použije pro odeslání
 
 Ve [společném režimu Bridge](https://proton.me/support/difference-combined-addresses-mode-split-addresses-mode) můžete při přidání účtu zadat až 20 dalších vlastních adres, oddělených středníkem. Neopakujte hlavní adresu. Oprávnění odesílat z konkrétní adresy posuzuje Bridge při odesílání. Klient nemá seznam oprávnění z Protonu a při připojení neposílá zkušební poštu. V odděleném režimu vyplňte jen přihlašovací adresu dané schránky. V této verzi lze připojit jeden účet Bridge najednou.

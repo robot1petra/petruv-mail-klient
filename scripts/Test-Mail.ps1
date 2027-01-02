@@ -1376,6 +1376,14 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     $targets = @(Get-PilotElements 'HtmlLinkTarget' | ForEach-Object { $_.Current.Name })
     if ($labels -notmatch 'VISIBLE-DARK' -or $labels -notmatch 'TEST-LINK' -or !$labels.Contains('https://label.example')) { throw 'Visible controls missing.' }
     if ($targets.Count -ne 2 -or !$targets[0].EndsWith(' docs.example') -or !$targets[1].EndsWith(' target.example')) { throw 'Unexpected link targets.' }
+    $mismatch = (Get-PilotElements 'ReaderLinkMismatch').Current.Name
+    $script:stage = 'checking independent mismatched link warning'
+    $caption = if ($Lang -eq 'cs') { 'Popisek' } else { 'Label' }
+    $actual = if ($Lang -eq 'cs') { 'C'+[char]237+'l' } else { 'Target' }
+    $caption += ' '+[char]183+' label.example'
+    $actual += ' '+[char]183+' target.example'
+    if (!$mismatch -or !$mismatch.Contains($caption) -or !$mismatch.EndsWith($actual) -or $mismatch -match 'hidden\.example|/check') { throw 'Incorrect technical warning.' }
+    Write-Host 'PASS  Reader shows mismatched hosts before link review.'
     Write-Host 'PASS  White-on-white text, concealed link, contrasting text and two visible link targets.'
     Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
     $script:stage = 'checking copyable multi-paragraph text'

@@ -76,6 +76,7 @@ pub(crate) fn connect(bridge: Bridge, remember: bool) -> Result<Account, Failure
 #[derive(Clone)]
 pub struct Saved {
     id: u128,
+    pub(crate) profile: Box<crate::bridge::Profile>,
     pub(crate) username: String,
     pub(crate) aliases: Vec<String>,
     pub(crate) imap: crate::bridge::Endpoint,
@@ -86,6 +87,7 @@ impl Saved {
     pub(crate) fn new(id: u128, config: &Config) -> Self {
         Self {
             id,
+            profile: Box::new(config.profile.clone()),
             username: config.username.clone(),
             aliases: config.aliases.clone(),
             imap: config.imap,
@@ -95,6 +97,7 @@ impl Saved {
 
     fn matches(&self, id: u128, config: &Config) -> bool {
         self.id == id
+            && *self.profile == config.profile
             && self.username == config.username
             && self.aliases == config.aliases
             && self.imap.port == config.imap.port
@@ -108,6 +111,7 @@ impl Saved {
         imap: crate::bridge::Endpoint,
         smtp: crate::bridge::Endpoint,
         aliases: Vec<String>,
+        profile: crate::bridge::Profile,
         replacement: Option<(Vec<u8>, Zeroizing<String>)>,
     ) -> Result<Account, Failure> {
         let (id, mut config, mut secret) = read_blob(key(), decode)?.ok_or(Failure::Storage)?;
@@ -118,6 +122,7 @@ impl Saved {
         config.imap = imap;
         config.smtp = smtp;
         config.aliases = aliases;
+        config.profile = profile;
         // Never send a saved password under a different certificate pin.
         if let Some((certificate, password)) = replacement {
             config.certificate = certificate;
@@ -164,6 +169,11 @@ pub(crate) fn forget(id: &str) -> Result<(), Failure> {
 fn roundtrip_and_fail_closed_on_truncation() {
     use crate::bridge::{Endpoint, Mode};
     let config = Config {
+        profile: crate::bridge::Profile {
+            name: "Tým".into(),
+            personal: true,
+            accent: crate::bridge::Accent::Teal,
+        },
         username: "test@example.org".into(),
         aliases: vec!["alias@work.example".into()],
         certificate: vec![0, 255, 1],
@@ -191,9 +201,17 @@ fn roundtrip_and_fail_closed_on_truncation() {
     assert_eq!(copy.certificate, config.certificate);
     assert_eq!(copy.aliases, config.aliases);
     let mut legacy = config.clone();
+    assert!(config.profile == copy.profile);
+    legacy.profile = Default::default();
+    assert!(!saved.matches(7, &legacy));
     legacy.aliases.clear();
     let legacy_bytes = encode(7, &legacy, "x").unwrap();
-    assert!(!legacy_bytes.windows(7).any(|w| w == b"aliases"));
+    assert!(
+        !legacy_bytes
+            .windows(7)
+            .any(|w| w == b"aliases" || w == b"profile")
+    );
+    assert!(decode(&legacy_bytes).unwrap().1.profile == Default::default());
     assert!(decode(&legacy_bytes).unwrap().1.aliases.is_empty());
     assert_eq!(secret.as_str(), "x");
     for len in 0..bytes.len() {
