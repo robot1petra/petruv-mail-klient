@@ -2,6 +2,8 @@
 
 ## Proton Mail Bridge na Windows
 
+Pokud se Bridge zastaví během čtení, spusťte ho znovu a v detailu zvolte **Načíst zprávu znovu**. Při výpadku během obnovy seznamu zůstane otevřená zpráva i místní koncept v paměti. Po návratu Bridge klikněte na **Zkusit obnovit**. Při změně identifikátorů složky vyberte zprávu znovu. Obnova čtení neopakuje odeslání. Při nejistém výsledku odeslání nejprve zkontrolujte Odeslanou poštu.
+
 1. Spusťte [Proton Mail Bridge](https://proton.me/mail/bridge) a přihlaste se přímo v něm. V Bridge vyhledejte připojovací údaje schránky a exportujte veřejný certifikát na místní disk. Soukromý klíč do klienta nevkládejte.
 2. V Petr Mail zvolte **Proton Mail Bridge** nebo **+ Proton Mail** ve stavovém řádku Microsoftu. Zadejte uživatelské jméno a heslo vygenerované v Bridge. Nikdy nezadávejte hlavní heslo účtu Proton.
 3. Zkontrolujte porty IMAP a SMTP. Tlačítko vedle každého portu přepíná STARTTLS a implicitní TLS. Hostitel je pevně 127.0.0.1. Vložte úplnou cestu k veřejnému certifikátu PEM nebo DER získanému přímo z Bridge. Při změně certifikátu se připojení zastaví.
