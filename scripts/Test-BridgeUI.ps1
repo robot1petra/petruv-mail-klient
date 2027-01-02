@@ -183,6 +183,7 @@ try {
     Write-Output "PASS $Lang - simulated Bridge HTML in isolated reader"
     if((Find-PreviewControl AttachmentName).Current.Name -notlike '*Agenda.pdf'){throw 'Missing Bridge filename'}
     if((Find-PreviewControl AttachmentDetails).Current.Name -notlike '*.pdf*24000000 B'){throw 'Missing Bridge MIME transfer length'}
+    if ((Find-PreviewControl AttachmentType).Current.Name -cne 'PDF') { throw 'Missing Bridge PDF marker' }
     Write-Output "PASS $Lang - Bridge attachment metadata without downloading file bytes"
     if($CheckA0){
         if((Find-PreviewControl PilotLive).Current.Name -notlike 'Proton Mail*test@example.org*'){throw 'Not a simulation'}

@@ -342,7 +342,7 @@ pub(crate) fn mixed_sample() -> Result<List, GraphError> {
         _item: (),
     })?);
     let json = r##"{"value":[
-        {"id":"C","@odata.type":"#microsoft.graph.fileAttachment","contentType":"image/png","name":"Navrh.pdf","size":2048,"isInline":false},
+        {"id":"C","@odata.type":"#microsoft.graph.fileAttachment","contentType":"image/png","name":"Navrh-rozpoctu-na-pristi-rok-s-podrobnym-rozpisem-nakladu-a-prilohami-verze-po-pripominkach-komise.pdf","size":2048,"isInline":false},
         {"id":"D","@odata.type":"#microsoft.graph.referenceAttachment","name":"Online.pdf","size":80,"isInline":false},
         {"id":"E","@odata.type":"#microsoft.graph.itemAttachment","name":"Pozvanka","size":900,"isInline":false},
         {"id":"F","@odata.type":"#microsoft.graph.fileAttachment","contentType":"application/octet-stream","name":"Archiv.txt","size":26214401,"isInline":false}
