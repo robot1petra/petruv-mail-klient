@@ -418,17 +418,24 @@ impl Account {
         let term = term.trim();
         self.load_list(self.folder, (!term.is_empty()).then(|| term.to_owned()))
     }
+    #[cfg(windows)]
+    pub(crate) fn discard_bridge_page(&mut self) {
+        if let Source::Proton(_, page) = &mut self.source {
+            page.invalidate();
+            Arc::make_mut(&mut self.data).messages.clear();
+        }
+    }
+
     pub fn more(&self) -> Result<Self, Failure> {
         if let Source::Proton(bridge, page) = &self.source {
-            let (page, rows) = match bridge.page(
-                self.folder,
-                self.other.as_ref(),
-                self.search.as_deref(),
-                Some(page),
-            ) {
-                Err(crate::bridge::Error::Changed) => return self.refresh(),
-                other => other.map_err(Failure::Bridge)?,
-            };
+            let (page, rows) = bridge
+                .page(
+                    self.folder,
+                    self.other.as_ref(),
+                    self.search.as_deref(),
+                    Some(page),
+                )
+                .map_err(Failure::Bridge)?;
             let mut result = self.clone();
             result.source = Source::Proton(bridge.clone(), page);
             Arc::make_mut(&mut result.data).messages.extend(rows);
@@ -574,24 +581,21 @@ impl Account {
         &self,
         index: usize,
         lang: crate::language::Language,
-    ) -> Result<graph::Reading, GraphError> {
+    ) -> Result<graph::Reading, Failure> {
         let row = self
             .data
             .messages
             .get(index)
-            .ok_or(GraphError::InvalidData)?;
+            .ok_or(Failure::Read(GraphError::InvalidData))?;
         match &self.source{
             Source::Proton(bridge,page)=>{
-                let html=bridge.html(page,&row.id).map_err(|e|match e{
-                    crate::bridge::Error::Offline=>GraphError::Network,
-                    _=>GraphError::InvalidData
-                })?;
+                let html=bridge.html(page,&row.id).map_err(Failure::Bridge)?;
                 crate::isolated::read(html,lang).map(graph::Reading::Document).ok_or(GraphError::InvalidData)
             }
             Source::Graph(session)=>session.get(&self.data,|token|graph::reading(token,&row.id,lang)),
             Source::Local if index==1=>self.body(index).map(|body|graph::Reading::UnverifiedText(body.as_str().into())),
             Source::Local=>crate::isolated::read(concat!("<table role='presentation'><tr><td align='center' style='font-size:28px'>Pilot · 123</td></tr></table><p>Čtení <b>HTML</b> · This is an isolated reader test.</p><p>SECOND-PARAGRAPH <i>příliš žluťoučký</i> END-PASSAGE</p><p hidden>PRIVATE-A&#x202e;X</p><p style='opacity:0'>PRIVATE-B</p>",include_str!("../fixtures/white-links.html"),"<blockquote><p>QUOTE-A</p><p>QUOTE-B</p></blockquote><table><tr><th>Plan</th><th>Count</th></tr><tr><td>June</td><td>12</td></tr></table><p>KONEC-HTML</p><img src='cid:sample@local' alt='Pilot CID'>" ).into(),lang).map(graph::Reading::Document).map_or_else(||self.body(index).map(|body|graph::Reading::UnverifiedText(body.as_str().into())),Ok),
-        }
+        }.map_err(Failure::Read)
     }
 
     #[cfg(windows)]

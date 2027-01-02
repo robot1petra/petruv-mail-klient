@@ -55,6 +55,8 @@ pub struct Bridge {
     pub(crate) config: Config,
     pub(crate) secret: Zeroizing<String>,
     tls: TlsConnector,
+    // Unique for this authenticated client, including two sessions with the same address.
+    scope: u128,
 }
 
 #[derive(Clone, Copy)]
@@ -158,7 +160,10 @@ impl Bridge {
             .add_root_certificate(cert)
             .build()
             .map_err(|_| Error::Certificate)?;
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|_| Error::Configuration)?;
         Ok(Self {
+            scope: u128::from_le_bytes(bytes),
             config,
             secret,
             tls,
