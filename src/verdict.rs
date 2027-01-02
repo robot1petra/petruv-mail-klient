@@ -7,7 +7,11 @@ use std::{
     ptr::{null, null_mut},
     time::Duration,
 };
-use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, HANDLE, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Security::Cryptography::*,
+    System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
+};
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy)]
@@ -94,7 +98,26 @@ fn database(parent: &Path) -> Option<Connection> {
     Some(db)
 }
 
+// Thread-affine: HANDLE is a raw pointer, so this guard cannot be sent to a
+// different thread. No file or SQLite transaction stays open during inference.
+pub(crate) struct MessageLock {
+    handle: HANDLE,
+    pub(crate) waited: bool,
+}
+
+impl Drop for MessageLock {
+    fn drop(&mut self) {
+        // SAFETY: constructed only after successful acquisition on this thread.
+        unsafe {
+            ReleaseMutex(self.handle);
+            CloseHandle(self.handle);
+        }
+    }
+}
+
 pub(crate) struct Store {
+    #[cfg(test)]
+    pub(crate) on_wait: Option<Box<dyn Fn() + Send + Sync>>,
     parent: PathBuf,
     provider: i64,
     sealed: Vec<u8>,
@@ -158,6 +181,8 @@ impl Store {
         };
         tx.commit().ok()?;
         Some(Self {
+            #[cfg(test)]
+            on_wait: None,
             parent,
             provider,
             sealed,
@@ -173,6 +198,52 @@ impl Store {
             subject.as_bytes(),
             body.as_bytes(),
         ])
+    }
+
+    pub(crate) fn lock_message(&self, id: &str, subject: &str, body: &str) -> Option<MessageLock> {
+        use std::fmt::Write;
+        // A separate namespace digest keeps even the database tag out of the
+        // kernel object name. The account secret changes on disconnect.
+        let tag = self.tag(id, subject, body);
+        let mut name = String::from(r"Global\PetrMail-A0-");
+        for byte in digest(&[b"message-lock", &self.key[..], &tag]) {
+            write!(name, "{byte:02x}").ok()?;
+        }
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: name is NUL terminated. Request no initial ownership, so
+        // newly created and existing objects have identical wait semantics.
+        let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            return None;
+        }
+        // SAFETY: the handle is live and not shared with another closer.
+        let mut status = unsafe { WaitForSingleObject(handle, 0) };
+        let waited = status == WAIT_TIMEOUT;
+        if waited {
+            #[cfg(test)]
+            if let Some(notify) = &self.on_wait {
+                notify();
+            }
+            // The isolated supervisor allows 90 s for one inference. Never
+            // start a duplicate just because the other process is slow.
+            // SAFETY: the handle remains owned here throughout the wait.
+            status = unsafe { WaitForSingleObject(handle, 95_000) };
+        }
+        if !matches!(status, WAIT_OBJECT_0 | WAIT_ABANDONED) {
+            // SAFETY: the wait completed without ownership.
+            unsafe { CloseHandle(handle) };
+            return None;
+        }
+        let guard = MessageLock { handle, waited };
+        // A concurrent disconnect or re-login invalidates this generation.
+        let db = database(&self.parent)?;
+        db.query_row(
+            "SELECT 1 FROM owners WHERE provider=?1 AND sealed=?2",
+            params![self.provider, self.sealed],
+            |_| Ok(()),
+        )
+        .ok()?;
+        Some(guard)
     }
 
     pub(crate) fn read(&self, id: &str, subject: &str, body: &str) -> Option<Option<Row>> {
@@ -286,6 +357,7 @@ fn persisted_rows_are_bound_to_identity_and_erased_on_disconnect() {
     assert_eq!(ms.read(id, subject, body), None);
     assert_eq!(bridge.read(id, subject, body), Some(None));
     let next = open(Microsoft, account).unwrap();
+    assert!(ms.lock_message(id, subject, body).is_none());
     assert!(ms.write(id, subject, body, row).is_none());
     assert_eq!(next.read(id, subject, body), None);
     next.write(id, subject, body, row).unwrap();

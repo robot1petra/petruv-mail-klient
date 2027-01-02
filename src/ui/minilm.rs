@@ -113,13 +113,26 @@ impl Cache {
             }
         };
         let mut result = slot.lock().ok()?;
-        if result.is_none()
-            && let Some(disk) = store
-        {
-            *result = disk.read(id, subject, body);
+        if let Some(Some(row)) = *result {
+            return Some(Some(row));
         }
+        // Keep ownership through publication. A second process may already
+        // have refreshed a previously unknown result, so always reread it.
+        let _guard = if let Some(disk) = store {
+            let Some(guard) = disk.lock_message(id, subject, body) else {
+                return (mode != Check::Cached).then_some(None);
+            };
+            if let Some(saved) = disk.read(id, subject, body) {
+                *result = Some(saved);
+                if saved.is_some() || guard.waited {
+                    return *result;
+                }
+            }
+            Some(guard)
+        } else {
+            None
+        };
         match *result {
-            Some(Some(row)) => return Some(Some(row)),
             Some(None) if mode != Check::Manual => return Some(None),
             None if mode == Check::Cached => return None,
             _ => {}
@@ -660,6 +673,82 @@ mod tests {
         assert!(
             child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed")
         );
+    }
+
+    #[test]
+    fn concurrent_processes_share_the_first_result_even_when_unknown() {
+        use crate::verdict::{Provider, Scratch, Store};
+        use std::{
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        const CHILD: &str = "PETR_A0_SYNTHETIC_CONCURRENT";
+        let open =
+            |path| Store::at(path, Provider::Microsoft, "synthetic-profile", || true).unwrap();
+        if let Ok(name) = std::env::var(CHILD) {
+            let suffix = name.strip_prefix("petr-a0-").unwrap();
+            assert!(suffix.len() == 32 && suffix.bytes().all(|b| b.is_ascii_hexdigit()));
+            let root = std::env::temp_dir().join(name);
+            let mut disk = open(root.clone());
+            let expected = if std::env::var_os("PETR_A0_TEST_UNKNOWN").is_some() {
+                None
+            } else {
+                Some([0.25; 15])
+            };
+            // Signal only after a real kernel wait observed contention.
+            disk.on_wait = Some(Box::new(move || {
+                std::fs::File::create_new(root.join("waiting")).unwrap();
+            }));
+            let cache = Cache::default();
+            let result = cache.lookup_with(
+                Some(&disk),
+                "same",
+                "subject",
+                "body",
+                Check::Automatic,
+                |_, _| panic!("duplicate inference"),
+            );
+            assert_eq!(result, Some(expected));
+            return;
+        }
+        for expected in [Some([0.25; 15]), None] {
+            let root = Scratch::new();
+            let disk = open(root.0.clone());
+            let mut child = None;
+            let mut calls = 0;
+            let result = Cache::default().lookup_with(Some(&disk),"same","subject","body",
+                Check::Automatic, |_,_| {
+                    calls += 1;
+                    let mut proc = Command::new(std::env::current_exe().unwrap());
+                    proc.args(["--exact","ui::minilm::tests::concurrent_processes_share_the_first_result_even_when_unknown"])
+                        .env(CHILD,root.0.file_name().unwrap())
+                        .env_remove("PETR_A0_TEST_UNKNOWN")
+                        .stdout(Stdio::piped()).stderr(Stdio::piped());
+                    if expected.is_none() {
+                        proc.env("PETR_A0_TEST_UNKNOWN","1");
+                    }
+                    let mut running = proc.spawn().unwrap();
+                    let signal = root.0.join("waiting");
+                    let start = Instant::now();
+                    while !signal.exists() {
+                        assert!(running.try_wait().unwrap().is_none(),"child missed the lock");
+                        assert!(start.elapsed()<Duration::from_secs(20),"no contention signal");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    std::fs::remove_file(signal).unwrap();
+                    child = Some(running);
+                    // The lock must not hold up a different message or SQLite.
+                    disk.write("other","subject","body",Some([0.5;15])).unwrap();
+                    expected
+                });
+            assert_eq!(calls, 1);
+            assert_eq!(result, Some(expected));
+            let output = child.unwrap().wait_with_output().unwrap();
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed")
+            );
+        }
     }
 
     #[test]
