@@ -141,7 +141,9 @@ pub(super) fn explain(error: Failure, l: Language) -> &'static str {
             Configuration=>l.pick("Zkontrolujte adresu, aliasy, porty a cestu k certifikátu Bridge. Zadejte nejvýše 20 různých aliasů bez hlavní adresy.","Check the address, aliases, ports and Bridge certificate path. Use at most 20 distinct aliases excluding the main address."),
             Changed=>l.pick("Složka se změnila. Obnovte seznam.","Folder changed. Refresh the list."),
             Size=>l.pick("Zpráva překračuje limit čtečky.","Message exceeds the reader limit."),
-            Uncertain=>l.pick("Odeslání nepotvrzeno. Před dalším pokusem zkontrolujte odeslané zprávy.","Delivery not confirmed. Check Sent before retrying."),
+            TemporaryRejection=>l.pick("Bridge zprávu dočasně odmítl. Zkuste ji odeslat později.","Bridge temporarily rejected the message. Try sending again later."),
+            Rejected=>l.pick("Bridge zprávu odmítl. Před dalším pokusem zkontrolujte adresáty a obsah.","Bridge rejected the message. Check the recipients and content before trying again."),
+            Uncertain=>l.pick("Odeslání nepotvrzeno. Zkontrolujte Odeslanou poštu. Kvůli možné duplicitě nelze tento koncept odeslat znovu.","Delivery not confirmed. Check Sent. Resending this draft is disabled to prevent duplicates."),
             BodyUnavailable=>l.pick("Zpráva nemá čitelné textové tělo. Přílohy se nestahovaly.","No readable message body is available. Attachments were not downloaded."),
             Protocol=>l.pick("Ověřte nastavení TLS a připojení k Bridge.","Check TLS settings and the Bridge connection."),
         }},
@@ -1515,6 +1517,8 @@ impl Client {
                     Failure::Bridge(crate::bridge::Error::Offline) => "BridgeOffline",
                     _ => "PilotListError",
                 }
+            } else if self.connection.sent {
+                "BridgeAccepted"
             } else if self.connection.refreshed {
                 "PilotRefreshed"
             } else {

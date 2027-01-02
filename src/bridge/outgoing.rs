@@ -10,6 +10,15 @@ pub struct Outgoing {
     pub text: String,
 }
 
+fn submission_reply(stream: &mut impl Read, expected: &[u16]) -> Result<()> {
+    match smtp_reply(stream)?.0 {
+        code if expected.contains(&code) => Ok(()),
+        400..=499 => Err(Error::TemporaryRejection),
+        500..=599 => Err(Error::Rejected),
+        _ => Err(Error::Protocol),
+    }
+}
+
 impl Outgoing {
     fn wire(&self) -> Result<Vec<u8>> {
         let count = self.recipients.iter().map(Vec::len).sum::<usize>();
@@ -70,17 +79,21 @@ impl Outgoing {
 
     fn submit(&self, stream: &mut (impl Read + Write), data: &[u8]) -> Result<()> {
         write!(stream, "MAIL FROM:<{}>\r\n", self.sender)?;
-        smtp_response(stream, "250")?;
+        submission_reply(stream, &[250])?;
         for address in self.recipients.iter().flatten() {
             write!(stream, "RCPT TO:<{address}>\r\n")?;
-            smtp_response(stream, "250")?;
+            submission_reply(stream, &[250, 251])?;
         }
         stream.write_all(b"DATA\r\n")?;
-        smtp_response(stream, "354")?;
+        submission_reply(stream, &[354])?;
         stream.write_all(data)?;
         // Once the terminator may have reached Bridge, never retry or append to Sent.
         stream.write_all(b".\r\n").map_err(|_| Error::Uncertain)?;
-        smtp_response(stream, "250").map_err(|_| Error::Uncertain)?;
+        match submission_reply(stream, &[250]) {
+            Ok(()) => {}
+            Err(e @ (Error::TemporaryRejection | Error::Rejected)) => return Err(e),
+            Err(_) => return Err(Error::Uncertain),
+        }
         let _ = stream.write_all(b"QUIT\r\n");
         Ok(())
     }
@@ -139,6 +152,47 @@ mod tests {
             1
         );
     }
+    #[test]
+    fn only_a_complete_rejection_unlocks_another_explicit_attempt() {
+        let m = message();
+        let data = m.wire().unwrap();
+        for (reply, result) in [
+            ("451 try later\r\n", Err(Error::TemporaryRejection)),
+            ("550-not accepted\r\n550 denied\r\n", Err(Error::Rejected)),
+            ("550", Err(Error::Uncertain)),
+            ("550-still waiting\r\n", Err(Error::Uncertain)),
+            ("550-bad\r\n250 accepted\r\n", Err(Error::Uncertain)),
+            ("250-partial\r\n550 refused\r\n", Err(Error::Uncertain)),
+            ("550bad\r\n", Err(Error::Uncertain)),
+            ("+50 invalid\r\n", Err(Error::Uncertain)),
+            ("354 unexpected\r\n", Err(Error::Uncertain)),
+            ("250-queued\r\n250 accepted\r\n", Ok(())),
+        ] {
+            let mut io = Script::new(&format!("250 ok\r\n251 ok\r\n250 ok\r\n354 go\r\n{reply}"));
+            assert_eq!(m.submit(&mut io, &data), result);
+            let wire = String::from_utf8(io.written).unwrap();
+            assert_eq!(wire.matches("MAIL FROM:").count(), 1);
+            assert_eq!(wire.matches("\r\n.\r\n").count(), 1);
+            assert_eq!(wire.ends_with("QUIT\r\n"), result.is_ok());
+        }
+    }
+
+    #[test]
+    fn recipient_refusal_aborts_the_whole_transaction_before_data() {
+        let m = message();
+        for (reply, error) in [
+            ("450 busy\r\n", Error::TemporaryRejection),
+            ("553 address rejected\r\n", Error::Rejected),
+            ("", Error::Offline),
+        ] {
+            let mut io = Script::new(&format!("250 ok\r\n250 ok\r\n{reply}"));
+            assert_eq!(m.submit(&mut io, &m.wire().unwrap()), Err(error));
+            let wire = String::from_utf8(io.written).unwrap();
+            assert_eq!(wire.matches("RCPT TO:").count(), 2);
+            assert!(!wire.contains("DATA"));
+        }
+    }
+
     #[test]
     fn reject_header_injection_before_connect() {
         let mut m = message();

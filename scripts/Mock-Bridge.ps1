@@ -4,7 +4,12 @@ using namespace System.Security.Cryptography.X509Certificates
 using namespace System.Net
 using namespace System.Net.Sockets
 using namespace System.Net.Security
-param([switch]$Reject,[switch]$ReaderOnly,[switch]$Paging,[switch]$CheckA0,[switch]$Recovery)
+param([switch]$Reject,[switch]$ReaderOnly,[switch]$Paging,[switch]$CheckA0,[switch]$Recovery,
+      [ValidateSet('Accept','Drop')][string]$Submission)
+if($Submission){
+    if($Reject -or $ReaderOnly -or $Paging -or $CheckA0 -or !$Recovery){throw 'Invalid submission simulation'}
+    $ReaderOnly=$true # Reuse the same synthetic inbox and recovery sequence.
+}
 if($Recovery -and (!$ReaderOnly -or $Paging -or $Reject)){throw 'Recovery requires reader mode'}
 $ErrorActionPreference='Stop'
 $rsa=[RSA]::Create(2048)
@@ -68,10 +73,16 @@ try{
     elseif($ReaderOnly){'verify','smtp','page','reset','reloaded','body'}
     else{'verify','smtp','page','body','alias','send','wrong'}
     if($Recovery){$steps+='reloaded','body'}
+    if($Submission){$steps+='temporary','rejected',$Submission}
     $interruptions=0
     foreach($step in $steps){
-        # Reader-only runs never accept a submission.
-        $isMail=$step -in 'send','smtp','alias'
+        $delivery=$step -in 'temporary','rejected','Accept','Drop'
+        if($delivery){
+            # Only a new explicit action may open another SMTP connection.
+            if([Console]::ReadLine() -cne 'attempt' -or $smtp.Pending()){throw 'Unexpected submission'}
+            [Console]::WriteLine('ready-attempt')
+        }
+        $isMail=$delivery -or $step -in 'send','smtp','alias'
         if($isMail){Start-Session $smtp}else{Start-Session $imap}
         try{
             if($isMail){
@@ -81,16 +92,23 @@ try{
                 Write-Reply "250-localhost`r`n250 AUTH PLAIN"
                 $null=Read-Command '^AUTH PLAIN '
                 Write-Reply '235 ok'
-                if($step -in 'send','alias'){
-                    $sender=if($step -eq 'alias'){'alias@work.example'}else{'test@example.org'}
+                if($delivery -or $step -in 'send','alias'){
+                    $sender=if($delivery){'office@work.example'}elseif($step -eq 'alias'){'alias@work.example'}else{'test@example.org'}
                     $null=Read-Command ('^MAIL FROM:<'+[regex]::Escape($sender)+'>$')
                     Write-Reply '250 ok'
-                    $null=Read-Command '^RCPT TO:<test@example.org>$'
+                    if($delivery){$null=Read-Command '^RCPT TO:<sample@example\.org>$'}
+                    else{$null=Read-Command '^RCPT TO:<test@example\.org>$'}
                     Write-Reply '250 ok'
                     $null=Read-Command '^DATA$'
                     Write-Reply '354 ok'
                     $null=Read-Command ('^From: '+[regex]::Escape($sender)+'$')
                     while((Read-Command '.*') -ne '.'){}
+                    if($delivery){
+                        [Console]::WriteLine("submitted-$step")
+                        if($step -eq 'temporary'){Write-Reply '451 unavailable';continue}
+                        if($step -eq 'rejected'){Write-Reply '550 refused';continue}
+                        if($step -eq 'Drop'){continue}
+                    }
                     Write-Reply '250 ok'
                 }
                 $null=Read-Command '^QUIT$'
@@ -182,5 +200,11 @@ try{
             [Console]::WriteLine("ready-$step")
             $interruptions++
         }
+    }
+    if($Submission){
+        if([Console]::ReadLine() -cne 'finish' -or $smtp.Pending() -or $imap.Pending()){
+            throw 'Unexpected retry or extra connection'
+        }
+        [Console]::WriteLine('done-once')
     }
 }finally{$imap.Stop();$smtp.Stop();$cert.Dispose();$rsa.Dispose()}

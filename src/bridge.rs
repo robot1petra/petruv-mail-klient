@@ -22,6 +22,8 @@ pub enum Error {
     Authentication,
     Changed,
     Size,
+    TemporaryRejection,
+    Rejected,
     Uncertain,
 }
 
@@ -218,16 +220,25 @@ fn line(stream: &mut impl Read) -> Result<String> {
     Err(Error::Size)
 }
 
-fn smtp_response(stream: &mut impl Read, expected: &str) -> Result<Vec<String>> {
+/// A multiline reply is authoritative only after a final line with the same code.
+fn smtp_reply(stream: &mut impl Read) -> Result<(u16, Vec<String>)> {
     let mut capabilities = Vec::new();
+    let mut code = None;
     for _ in 0..64 {
         let answer = line(stream)?;
-        let tail = answer.strip_prefix(expected).ok_or(Error::Protocol)?;
+        let (prefix, tail) = answer.split_at_checked(3).ok_or(Error::Protocol)?;
+        if !prefix.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::Protocol);
+        }
+        let current = prefix.parse::<u16>().map_err(|_| Error::Protocol)?;
+        if code.replace(current).is_some_and(|prior| prior != current) {
+            return Err(Error::Protocol);
+        }
         if let Some(value) = tail.strip_prefix('-') {
             capabilities.push(value.to_ascii_uppercase());
         } else if tail.is_empty() || tail.starts_with(' ') {
             capabilities.push(tail.trim().to_ascii_uppercase());
-            return Ok(capabilities);
+            return Ok((current, capabilities));
         } else {
             return Err(Error::Protocol);
         }
@@ -235,9 +246,16 @@ fn smtp_response(stream: &mut impl Read, expected: &str) -> Result<Vec<String>> 
     Err(Error::Protocol)
 }
 
+fn smtp_response(stream: &mut impl Read, expected: u16) -> Result<Vec<String>> {
+    let (code, response) = smtp_reply(stream)?;
+    (code == expected)
+        .then_some(response)
+        .ok_or(Error::Protocol)
+}
+
 fn hello(stream: &mut (impl Read + Write)) -> Result<Vec<String>> {
     stream.write_all(b"EHLO [127.0.0.1]\r\n")?;
-    smtp_response(stream, "250")
+    smtp_response(stream, 250)
 }
 
 fn start_tls(stream: &mut (impl Read + Write), service: Service) -> Result<()> {
@@ -256,12 +274,12 @@ fn start_tls(stream: &mut (impl Read + Write), service: Service) -> Result<()> {
             }
         }
         Service::Smtp => {
-            smtp_response(stream, "220")?;
+            smtp_response(stream, 220)?;
             if !hello(stream)?.iter().any(|v| v == "STARTTLS") {
                 return Err(Error::Protocol);
             }
             stream.write_all(b"STARTTLS\r\n")?;
-            smtp_response(stream, "220")?;
+            smtp_response(stream, 220)?;
         }
     }
     Ok(())
@@ -336,7 +354,7 @@ impl Bridge {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let mut stream = self.connect(Service::Smtp)?;
         if self.config.smtp.mode == Mode::Implicit {
-            smtp_response(&mut stream, "220")?;
+            smtp_response(&mut stream, 220)?;
         }
         if !hello(&mut stream)?.iter().any(|v| {
             v.strip_prefix("AUTH ")
@@ -353,7 +371,7 @@ impl Bridge {
         stream.write_all(b"AUTH PLAIN ")?;
         stream.write_all(blob.as_bytes())?;
         stream.write_all(b"\r\n")?;
-        smtp_response(&mut stream, "235").map_err(|_| Error::Authentication)?;
+        smtp_response(&mut stream, 235).map_err(|_| Error::Authentication)?;
         Ok(stream)
     }
 
