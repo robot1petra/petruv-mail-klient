@@ -787,6 +787,10 @@ function Assert-BodyReview([string] $Label, [string] $ExpectedAddress = '') {
     }
     if ($ExpectedAddress) { Assert-SyntheticLinkWarning ($Label -eq 'https://label.example') }
     Invoke-PilotButton 'CancelLink'
+    if ($owned -and !$Live -and $ExpectedAddress -in 'https://docs.example/help','https://target.example/check') {
+        [void](Wait-PilotControl 'HtmlBody' -Absent 'ReviewAddress')
+        Show-ReaderControl 'HtmlParagraph'
+    }
     [void](Wait-PilotControl 'HtmlParagraph' -Absent 'ReviewAddress')
 }
 
@@ -1023,7 +1027,7 @@ function Show-ReaderControl([string] $Id) {
     $script:stage = "locating $Id in the reader"
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
-        $element = Get-PilotElements $Id
+        $element = Get-PilotElements $Id | Select-Object -First 1
         $body = Get-PilotElements 'HtmlBody'
         if ($element -and $body) { break }
         Start-Sleep -Milliseconds 150
@@ -1035,7 +1039,8 @@ function Show-ReaderControl([string] $Id) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$percent)
             Start-Sleep -Milliseconds 350
         }
-        $element = Get-PilotElements $Id
+        $element = Get-PilotElements $Id | Select-Object -First 1
+        if (!$element) { continue }
         $r = $element.Current.BoundingRectangle
         $view = $body.Current.BoundingRectangle
         if (!$element.Current.IsOffscreen -and !$r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0 -and
@@ -1811,8 +1816,10 @@ function Assert-ReadingStability([string] $Width) {
         Assert-ListLayout $initial "reading at width $Width"
     }
     Invoke-PilotButton 'PilotMessage0'
-    $returned = Wait-PilotControl @('PilotBodyLoading','HtmlParagraph')
-    if ($returned.Current.AutomationId -ne 'HtmlParagraph') { throw 'Returning to HTML started a second load.' }
+    $returned = Wait-PilotControl @('PilotBodyLoading','PilotBody')
+    if ($returned.Current.AutomationId -ne 'PilotBody' -or !(Get-PilotElements 'HtmlParagraph')) {
+        throw 'Returning to HTML started a second load or lost the cached document.'
+    }
     $files = @(Get-PilotElements 'AttachmentName')
     if ((Get-PilotElements 'AttachmentsLoading') -or $files.Count -ne 1 -or
         !$files[0].Current.Name.EndsWith('Program porady.pdf')) { throw 'Attachment metadata not available on return.' }
@@ -1821,6 +1828,8 @@ function Assert-ReadingStability([string] $Width) {
     Assert-ListLayout $initial "return to HTML at width $Width"
     if (((Wait-PilotControl 'ReaderBack').GetRuntimeId() -join '.') -ne $backId) { throw 'Reader toolbar replaced on return.' }
     if (((Wait-PilotControl 'HtmlBody').GetRuntimeId() -join '.') -eq $bodyId) { throw 'Previous body retained on return.' }
+    Show-ReaderControl 'HtmlParagraph'
+    [void](Wait-PilotControl 'HtmlParagraph')
     Write-Host "PASS  Same reader close button and fresh message scroll surface at width $Width."
     Write-Host "PASS  Stable list, search and toolbar across three selections, HTML reused at width $Width."
     Invoke-PilotButton 'PilotMessage1'
@@ -2182,6 +2191,7 @@ try {
             Write-Host 'PASS  Plain Unicode panel has one read-only marker with original line, character and reason.'
             Invoke-PilotButton 'PilotMessage0'
             [void](Wait-PilotControl 'PilotBody')
+            Show-ReaderControl 'HtmlParagraph'
             [void](Wait-PilotControl 'HtmlParagraph')
             if (Get-PilotElements 'IncompleteInspection') { throw 'Fallback warning retained.' }
             if ((Get-PilotElements 'PlainInspectionPanel') -or (Get-PilotElements 'PlainFinding')) { throw 'Old plain finding retained.' }
