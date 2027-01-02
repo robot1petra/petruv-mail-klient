@@ -9,6 +9,7 @@ use crate::{
 use std::rc::Rc;
 mod connected;
 mod document;
+mod inspector;
 pub mod minilm;
 mod reporting;
 mod saving;
@@ -57,7 +58,8 @@ pub enum Command {
     MiniLm,
     CheckA0(AnalysisKey),
     SetAutoA0(AnalysisKey, bool),
-    A0Ready(AnalysisKey, Option<Option<minilm::Row>>),
+    A0Ready(AnalysisKey, Option<Option<minilm::Row>>, Option<u128>),
+    InspectMessage(AnalysisKey, bool),
     Theme(WindowTheme),
     Ignore,
 }
@@ -119,20 +121,19 @@ impl Client {
                 .as_ref()
                 .and_then(|a| a.verdicts.clone());
             self.a0_result = None;
+            self.computed_ms = None;
             self.a0_task = Some((
                 key,
                 cx.spawn_background(move |_| {
-                    Command::A0Ready(
-                        key,
-                        cache.lookup_with(
-                            store.as_deref(),
-                            &id,
-                            &subject,
-                            &body,
-                            mode,
-                            minilm::analyze,
-                        ),
-                    )
+                    let mut elapsed = None;
+                    let result =
+                        cache.lookup_with(store.as_deref(), &id, &subject, &body, mode, |s, b| {
+                            let started = std::time::Instant::now();
+                            let result = minilm::analyze(s, b);
+                            elapsed = Some(started.elapsed().as_millis());
+                            result
+                        });
+                    Command::A0Ready(key, result, elapsed)
                 }),
             ));
         }
@@ -159,6 +160,8 @@ impl Client {
 pub struct Client {
     a0_task: Option<(AnalysisKey, ComponentTask)>,
     a0_result: Option<(AnalysisKey, Option<minilm::Row>)>,
+    computed_ms: Option<u128>,
+    inspector: inspector::State,
     connection: connected::Connection,
     parked: Option<Box<(connected::Connection, Session)>>,
     bridge_restore: Option<ComponentTask>,
@@ -391,6 +394,8 @@ impl Component for Client {
             }),
             a0_task: None,
             a0_result: None,
+            computed_ms: None,
+            inspector: Default::default(),
             lang: options.lang,
             live_links: !options.offline_test && options.fixture.is_none(),
             review: None,
@@ -425,6 +430,22 @@ impl Component for Client {
     fn update(&mut self, cmd: Command, cx: &ComponentContext<Self>) {
         if !matches!(
             &cmd,
+            Command::InspectMessage(..)
+                | Command::Resize(_)
+                | Command::Ignore
+                | Command::Clock
+                | Command::A0Ready(..)
+                | Command::Network(
+                    connected::Request::Attachments(..)
+                        | connected::Request::PollInbox(_)
+                        | connected::Request::Arrivals(..)
+                )
+        ) {
+            self.inspector.target = None;
+            self.inspector.focus_request = None;
+        }
+        if !matches!(
+            &cmd,
             Command::Resize(_)
                 | Command::ConfirmLink(_)
                 | Command::Ignore
@@ -438,6 +459,7 @@ impl Component for Client {
             self.review = None;
         }
         match cmd {
+            Command::InspectMessage(key, open) => self.inspect_message(key, open),
             Command::Reporting(event) => self.report_event(event, cx),
             Command::Draft(saving::Job::Enable(epoch, _)) if epoch != self.session.epoch => {}
             Command::Draft(_)
@@ -628,9 +650,10 @@ impl Component for Client {
             }
             // Drain the pending request even while a composer or calendar covers
             // the reader. A folder change invalidates the key independently.
-            Command::A0Ready(key, result) if self.check_pending(key) => {
+            Command::A0Ready(key, result, elapsed) if self.check_pending(key) => {
                 self.a0_task = None;
                 if self.matches_reader(key) {
+                    self.computed_ms = elapsed;
                     self.a0_result = result.map(|row| (key, row));
                 }
             }
@@ -1048,6 +1071,7 @@ impl Component for Client {
             return self.working_editor(cx, draft, options);
         }
         let layout = Layout::new(self.width, self.folded);
+        self.inspector.focus(cx);
         let draft = a
             .selected
             .filter(|i| a.items[*i].folder == Folder::Drafts && !a.read_only && !self.calendar);

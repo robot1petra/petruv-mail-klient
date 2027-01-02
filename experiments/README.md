@@ -53,6 +53,10 @@ U otevřené zprávy vyberte **Zkontrolovat phishing**. Klient předá místním
 
 Pro otevřený účet lze zvolit **Kontrolovat při otevření · tento účet a relace**. Volba zkontroluje i právě otevřenou zprávu. Platí jen pro zprávy s ověřeným HTML při tomto připojení. Neprochází schránku na pozadí. Při přepnutí účtu se nastavení ani výsledky nepřenášejí. **Vypnout automatické kontroly A0** zastaví nové kontroly. Probíhající výpočet může doběhnout.
 
+Ve čtečce vyberte **••• → Inspektor zprávy** (anglicky **More message actions → Message inspector**). Panel v místě čtečky ukáže dostupné údaje k otevřené zprávě. Zobrazí i cíle odkazů jako neaktivní text. Mohou obsahovat soukromé parametry. Nesdílejte snímky skutečné pošty. Escape nebo křížek vrátí fokus do nabídky akcí. Přechodem k jiné zprávě se panel zavře.
+
+Při dostupném výsledku A0 lze rozbalit všech 15 skóre, rozdíly od prahu a vstup připravený z aktuální zprávy před segmentací. Uvedená doba měří celý pokus o místní kontrolu včetně čekání na izolovaný proces. Výsledek převzatý z paměti nebo z disku je označen jako místní cache. Panel sám nepočítá skóre, nezapisuje obsah ani nevytváří síťové požadavky. Bez modelu zůstanou k dispozici technické údaje. Chybějící ověření původu ani nedostupný výsledek neznamenají bezpečnou zprávu.
+
 Po návratu ke stejné zprávě se dřívější výsledek zobrazí i při vypnuté automatické kontrole. Musí souhlasit ID, předmět i text pro citaci. Chybu můžete ručně zkusit znovu. Automatická kontrola ji při dalším otevření neopakuje. Každý účet má v paměti až 4 096 výsledků včetně chyb, s číselným skóre a otiskem se samostatnými náhodnými klíči pro relaci. Při zaplnění se uvolní nejstarší nepoužívaná položka.
 
 ### Obnova výsledků po restartu
