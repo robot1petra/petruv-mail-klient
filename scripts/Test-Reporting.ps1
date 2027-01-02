@@ -1,7 +1,8 @@
 # Only the disposable self-test window may receive actions from this script.
 param(
     [Parameter(Mandatory)][string]$Exe,
-    [ValidateSet('cs','en')][string]$Lang='cs'
+    [ValidateSet('cs','en')][string]$Lang='cs',
+    [switch]$Dark
 )
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName WindowsBase, UIAutomationTypes, UIAutomationClient
@@ -35,7 +36,9 @@ function Invoke-ReportButton([string]$Id) {
 
 $path=(Resolve-Path -LiteralPath $Exe).Path
 foreach ($action in 'ReportPhishing','ReportSpam','MoveOnly') {
-    $app=Start-Process -FilePath $path -ArgumentList @('--self-test','--width','780','--lang',$Lang) -WindowStyle Hidden -PassThru
+    $options=@('--self-test','--width','780','--lang',$Lang)
+    if ($Dark) {$options+='--dark'}
+    $app=Start-Process -FilePath $path -ArgumentList $options -WindowStyle Hidden -PassThru
     try {
         Invoke-ReportButton PilotSignIn
         Invoke-ReportButton PilotMessage0
@@ -50,20 +53,24 @@ foreach ($action in 'ReportPhishing','ReportSpam','MoveOnly') {
         if ($action -ne 'MoveOnly') {[void](Find-ReportControl SecondaryButton)}
         Invoke-ReportButton CloseButton
         Start-Sleep -Milliseconds 700
-        if ((Find-ReportControl ReportOutcome -Optional) -or (Find-ReportControl ReportBusy -Optional)) {throw 'Cancellation had side effects'}
+        if ((Find-ReportControl ReportOutcome -Optional) -or (Find-ReportControl ReportBusy -Optional) -or (Find-ReportControl ReportThanks -Optional)) {throw 'Cancellation had side effects'}
         Write-Output "PASS $Lang - $action cancellation"
         Invoke-ReportButton $action
         if ((Find-ReportControl PrimaryButton).Current.Name -cne $expected) {throw 'Simulation only'}
         Invoke-ReportButton PrimaryButton
         $result=(Find-ReportControl ReportOutcome).Current.Name
         if ($result -notlike 'Simul*' -or (Find-ReportControl $action -Optional)) {throw 'Unexpected success or duplicate action'}
+        $thanks = Find-ReportControl ReportThanks -Optional
+        if ([bool]$thanks -ne ($action -eq 'ReportPhishing')) {throw 'Unexpected phishing feedback'}
+        Start-Sleep -Milliseconds 1500
+        if ((Find-ReportControl ReportOutcome).Current.Name -cne $result) {throw 'Status did not survive animation'}
         Invoke-ReportButton CloseReport
         [void](Find-ReportControl PilotBody)
         Invoke-ReportButton PilotMessage1
         [void](Find-ReportControl IncompleteInspection)
         Invoke-ReportButton OpenReport
         [void](Find-ReportControl $action)
-        if (Find-ReportControl ReportOutcome -Optional) {throw 'Outcome leaked to another message'}
+        if ((Find-ReportControl ReportOutcome -Optional) -or (Find-ReportControl ReportThanks -Optional)) {throw 'Outcome leaked to another message'}
         Invoke-ReportButton CloseReport
         [void](Find-ReportControl ReaderBack)
         Write-Output "PASS $Lang - $action simulated once and scoped to the selected message"
