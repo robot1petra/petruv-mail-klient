@@ -4,7 +4,7 @@ using namespace System.Security.Cryptography.X509Certificates
 using namespace System.Net
 using namespace System.Net.Sockets
 using namespace System.Net.Security
-param([switch]$Reject,[switch]$ReaderOnly,[switch]$Paging)
+param([switch]$Reject,[switch]$ReaderOnly,[switch]$Paging,[switch]$CheckA0)
 $ErrorActionPreference='Stop'
 $rsa=[RSA]::Create(2048)
 $request=[CertificateRequest]::new('CN=localhost',$rsa,[HashAlgorithmName]::SHA256,[RSASignaturePadding]::Pkcs1)
@@ -59,6 +59,8 @@ try{
     $header="From: Sample <sample@example.org>`r`nSubject: Bridge test`r`nContent-Type: text/html; charset=utf-8`r`n`r`n"
     $single='("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 21 1)'
     $mixed='((("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 8 1)("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 17 1) "ALTERNATIVE")("APPLICATION" "PDF" ("NAME" "Agenda.pdf") NIL NIL "BASE64" 24000000 NIL ("ATTACHMENT" ("FILENAME" "Agenda.pdf"))) "MIXED")'
+    $bodyHtml=if($CheckA0){'<p>Local test</p><p style="color:white;background-color:white">HIDDEN-SAMPLE</p><p hidden>PRIVATE</p><blockquote>QUOTE</blockquote>'}else{'<p>Local test</p>'}
+    $mixed=$mixed.Replace('"7BIT" 17 1',('"7BIT" '+$bodyHtml.Length+' 1'))
     $steps=if($Paging){'first','second','stale','fresh','freshBody','changedAgain'}
     elseif($ReaderOnly){'verify','smtp','page','reset','reloaded','body'}
     else{'verify','smtp','page','body','send','wrong'}
@@ -155,7 +157,7 @@ try{
                         $section="STRUCTURE $mixed BODY[HEADER]"
                     }else{
                         $tag=Read-Command '^\w+ UID FETCH 42 \(UID BODY\.PEEK\[1\.2\]<0\.8388609>\)$'
-                        $raw='<p>Local test</p>'
+                        $raw=$bodyHtml
                         $section='[1.2]<0>'
                     }
                     Write-Reply "* 1 FETCH (UID 42 FLAGS () BODY$section {$($raw.Length)}`r`n$raw)`r`n$tag OK done"

@@ -39,7 +39,8 @@ def prepare(root, sid):
         file.write(vectors)
 
 
-def serve(client, root, sid):
+def serve(client, root, sid, *, check_bridge=False):
+    verified = False
     client.stdin.write(b"PM-A0-v1\n")
     client.stdin.flush()
     try:
@@ -57,13 +58,21 @@ def serve(client, root, sid):
             try:
                 header = client.stdout.read(4)
                 if not header:
-                    return client.wait()
+                    code = client.wait()
+                    if check_bridge and not verified:
+                        raise ValueError("Missing synthetic Bridge request")
+                    return code
                 size, = struct.unpack("<I", header)
                 if not 0 < size <= 524288:
                     raise ValueError("invalid request")
                 payload = client.stdout.read(size)
                 if len(payload) != size:
                     raise ValueError("incomplete request")
+                if check_bridge:
+                    # Fail before any data reaches the model, including on a second request.
+                    if verified or payload != b'["Replacement message\\nLocal test"]':
+                        raise ValueError("Unexpected synthetic Bridge request")
+                    verified = True
                 try:
                     if not ready:
                         raise ValueError("reference preparation failed")
@@ -77,6 +86,10 @@ def serve(client, root, sid):
             finally:
                 if not pending.done():
                     pending.set_result(None)
+                    # An idle job can fail during cleanup. ThreadPoolExecutor
+                    # waits on exit but does not propagate that exception.
+                    if ready:
+                        job.result()
                 del pending
             client.stdin.write(struct.pack("<I", len(scores)) + scores)
             client.stdin.flush()
@@ -88,7 +101,9 @@ def main():
     parser.add_argument("models", type=Path)
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--lang", choices=["cs", "en", "auto"], default="auto")
-    parser.add_argument("--self-test", action="store_true")
+    simulation = parser.add_mutually_exclusive_group()
+    simulation.add_argument("--self-test", action="store_true")
+    simulation.add_argument("--check-bridge", action="store_true")
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
     if exe.name.lower() != "petr-mail.exe":
@@ -101,7 +116,7 @@ def main():
         stage(root, args.archives, args.models, identity, "int8")
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as client:
-            return serve(client, root, sid)
+            return serve(client, root, sid, check_bridge=args.check_bridge)
 
 
 if __name__ == "__main__":
