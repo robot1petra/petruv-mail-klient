@@ -1,13 +1,16 @@
-﻿# Requires an already remembered Microsoft test account. Never opens Microsoft mail or sends.
+﻿# Requires an already remembered Microsoft test account. No messages are sent to any external server.
+# -SimulatedDelivery submits only to the loopback mock with its temporary pinned certificate.
 param(
     [Parameter(Mandatory)][string]$Exe,
     [ValidateSet("cs","en")][string]$Lang="cs",
     [switch]$Live,
     [switch]$CheckA0,
+    [ValidateSet('Accept','Drop')][string]$SimulatedDelivery,
     [string]$Archives,
     [string]$Models
 )
 if(!$Live){throw "Specify -Live to test switching with an existing Microsoft test session."}
+if($SimulatedDelivery -and $CheckA0){throw 'Use a separate run for the local SMTP simulation'}
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName WindowsBase, UIAutomationTypes, UIAutomationClient
 function Find-PreviewControl([string]$Id,[string]$Name='') {
@@ -129,7 +132,9 @@ try {
     $info.RedirectStandardOutput=$true
     $info.RedirectStandardError=$true
     $info.RedirectStandardInput=$true
-    $info.Arguments='-NoProfile -NonInteractive -File "' + (Join-Path $PSScriptRoot 'Mock-Bridge.ps1') + '" -ReaderOnly -Recovery'
+    $info.Arguments='-NoProfile -NonInteractive -File "' + (Join-Path $PSScriptRoot 'Mock-Bridge.ps1') + '" -Recovery'
+    if($SimulatedDelivery){$info.Arguments+=' -Submission '+$SimulatedDelivery}
+    else{$info.Arguments+=' -ReaderOnly'}
     if($CheckA0){$info.Arguments+=' -CheckA0'}
     $mock=[Diagnostics.Process]::Start($info)
     $line=$mock.StandardOutput.ReadLine()
@@ -251,7 +256,7 @@ try {
     Invoke-A0Control PilotRefresh
     [void](Find-PreviewControl PilotRefreshed)
     [void](Find-PreviewControl PilotBody)
-    if(!$mock.WaitForExit(15000) -or $mock.ExitCode -ne 0){throw 'Bridge recovery protocol failed'}
+    if(!$SimulatedDelivery -and (!$mock.WaitForExit(15000) -or $mock.ExitCode -ne 0)){throw 'Bridge recovery protocol failed'}
     Write-Output "PASS $Lang - refresh reloaded the page and same message after reconnect"
     if($CheckA0){
         [void](Find-PreviewControl A0AutoOff)
@@ -284,9 +289,64 @@ try {
     if((Get-DraftValue DraftTo) -cne $to -or (Get-DraftValue DraftBody) -cne 'Local recovery test'){throw 'Draft content changed'}
     Write-Output "PASS $Lang - reply text and recipient survived reconnect and account switches"
     Write-Output "PASS $Lang - draft retained the selected Bridge identity across account switches"
-    Invoke-A0Control DiscardLocalDraft
-    Invoke-A0Control PrimaryButton
-    [void](Find-PreviewControl PilotLive)
+    if($SimulatedDelivery){
+        foreach($step in 'temporary','rejected',$SimulatedDelivery){
+            if($mock.HasExited -or !$file -or $app.Path -ne $path){throw 'Simulation is no longer active'}
+            [void](Find-PreviewControl DraftBridgeProfile $badge)
+            [void](Find-PreviewControl DraftFrom ($chosen+' '+[char]183+' office@work.example'))
+            if((Get-DraftValue DraftTo) -cne $to -or $to -notlike '*sample@example.org*' -or
+               (Get-DraftValue DraftBody) -cne 'Local recovery test'){throw 'Not the synthetic draft'}
+            $send=Find-PreviewControl BridgeSend
+            if($send.Current.ProcessId -ne $app.Id -or !$send.Current.IsEnabled){throw 'Cannot submit synthetic draft'}
+            $mock.StandardInput.WriteLine('attempt')
+            Wait-BridgeSignal ready-attempt
+            $send.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Wait-BridgeSignal "submitted-$step"
+            if($step -eq 'Accept'){
+                $accepted=if($Lang -eq 'cs'){'Bridge přijal zprávu k odeslání.'}else{'Bridge accepted the message.'}
+                if((Find-PreviewControl BridgeAccepted).Current.Name -notlike "$accepted*"){throw 'Missing acceptance'}
+                Write-Output "PASS $Lang - simulated SMTP acceptance closed the draft"
+            }else{
+                $status=switch($step){
+                    'temporary' {if($Lang -eq 'cs'){'Bridge zprávu dočasně odmítl.*'}else{'Bridge temporarily rejected*'}}
+                    'rejected' {if($Lang -eq 'cs'){'Bridge zprávu odmítl.*'}else{'Bridge rejected*'}}
+                    'Drop' {if($Lang -eq 'cs'){'Odeslání nepotvrzeno.*'}else{'Delivery not confirmed.*'}}
+                }
+                $end=[DateTime]::UtcNow.AddSeconds(12)
+                do{
+                    Start-Sleep -Milliseconds 150
+                    $message=(Find-PreviewControl BridgeSendStatus).Current.Name
+                }while($message -notlike $status -and [DateTime]::UtcNow -lt $end)
+                if($message -notlike $status){throw "Missing SMTP status $step"}
+                if((Find-PreviewControl BridgeSend).Current.IsEnabled -ne ($step -ne 'Drop')){
+                    throw "Wrong retry state $step"
+                }
+                if((Get-DraftValue DraftBody) -cne 'Local recovery test'){throw 'Lost text after submission'}
+                Write-Output "PASS $Lang - simulated SMTP $step preserved draft and applied retry policy"
+            }
+        }
+        if($SimulatedDelivery -eq 'Drop'){
+            Set-TestField DraftBody 'Local edit after lost confirmation'
+            Invoke-A0Control KeepLocalDraft
+            Invoke-A0Control ResumeLocalDraft
+            if((Find-PreviewControl BridgeSend).Current.IsEnabled -or
+               (Find-PreviewControl BridgeSendStatus).Current.Name -notlike $status -or
+               (Get-DraftValue DraftBody) -cne 'Local edit after lost confirmation'){
+                throw 'Editing or reopening cleared uncertain send'
+            }
+            Write-Output "PASS $Lang - lost confirmation still blocks resend after edit and reopen"
+        }
+        Start-Sleep -Milliseconds 500
+        $mock.StandardInput.WriteLine('finish')
+        Wait-BridgeSignal done-once
+        if(!$mock.WaitForExit(15000) -or $mock.ExitCode -ne 0){throw 'Submission protocol failed'}
+        Write-Output "PASS $Lang - one submission per explicit click and no extra IMAP connection"
+    }
+    if($SimulatedDelivery -ne 'Accept'){
+        Invoke-A0Control DiscardLocalDraft
+        Invoke-A0Control PrimaryButton
+        [void](Find-PreviewControl PilotLive)
+    }
     $completed=$true
 } finally {
     if ($file){$file.Dispose()}

@@ -62,7 +62,7 @@ fn upgrade_consumes_only_plaintext() {
 fn bound_greeting_and_reject_malformed_multiline() {
     assert_eq!(line(&mut Script::new(&"A".repeat(4096))), Err(Error::Size));
     assert_eq!(
-        smtp_response(&mut Script::new("250-test\r\n220 ok\r\n"), "250"),
+        smtp_response(&mut Script::new("250-test\r\n220 ok\r\n"), 250),
         Err(Error::Protocol)
     );
 }

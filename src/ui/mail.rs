@@ -1137,6 +1137,10 @@ impl Client {
                         l.pick("Odeslat", "Send")
                     };
                     let status = match draft.send_error {
+                        None if draft.sending.is_some() => l.pick(
+                            "Zprávu zatím neupravujte ani neodesílejte znovu.",
+                            "Please wait before editing or resending.",
+                        ),
                         Some(crate::bridge::Error::Configuration) => l.pick(
                             "Zkontrolujte adresáty, předmět a text.",
                             "Check recipients, subject and message.",

@@ -482,7 +482,7 @@ impl Component for Client {
                     .is_some_and(crate::connection::Account::is_proton) => {}
             Command::Draft(job) => self.connection.save_job(job, cx),
             Command::Resize(size) => self.width = size.width.max(360.),
-            Command::UnsavedClose
+            Command::UnsavedClose | Command::Network(connected::Request::Disconnect)
                 if self
                     .connection
                     .writing
@@ -586,6 +586,10 @@ impl Component for Client {
                     subject: item.mail.subject.clone(),
                     text: crate::graph::drafts::visible_body(item),
                 };
+                // Retire commands queued by the previous button, even if a rejection
+                // finishes before a second click reaches the UI thread.
+                link.edit_version += 1;
+                let version = link.edit_version;
                 draft.send_error = None;
                 draft.sending = Some(cx.spawn_background(move |_| {
                     Command::BridgeSent(epoch, version, account.send_bridge(&msg))
@@ -654,6 +658,9 @@ impl Component for Client {
                         }
                         draft.guard.dirty.set(true);
                         draft.item.edit(field, value);
+                        if draft.send_error != Some(crate::bridge::Error::Uncertain) {
+                            draft.send_error = None;
+                        }
                         draft.sync.changed(cx);
                     }
                     Action::ApproveRecipients(_) if draft.item.review => draft.item.approved = true,
