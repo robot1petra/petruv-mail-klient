@@ -83,14 +83,26 @@ try {
         if($field.Current.ProcessId -ne $app.Id){throw 'Wrong target'}
         $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
     }
-    Set-TestField IMAP '31143'
-    Set-TestField BridgeUser 'test@example.org'
+    # UI Automation can return from SetValue before the next WinUI render.
+    # Check only these two synthetic, non-secret inputs. Never read the password.
+    $expectedSetup=[ordered]@{IMAP='31143';BridgeUser='test@example.org'}
+    foreach($entry in $expectedSetup.GetEnumerator()){
+        Set-TestField $entry.Key $entry.Value
+        $deadline=[DateTime]::UtcNow.AddSeconds(5)
+        $confirmed=0
+        do {
+            Start-Sleep -Milliseconds 100
+            if ((Get-DraftValue $entry.Key) -ceq $entry.Value) { $confirmed++ }
+            else { $confirmed=0 }
+        } while ($confirmed -lt 2 -and [DateTime]::UtcNow -lt $deadline)
+        if ($confirmed -lt 2) { throw "Bridge input not applied before submit: $($entry.Key)" }
+    }
     Invoke-A0Control BridgeOnce
     [void](Find-PreviewControl BridgeError)
     Write-Output "PASS $Lang - incomplete setup rejected"
-    foreach($entry in @{IMAP='31143';BridgeUser='test@example.org'}.GetEnumerator()) {
+    foreach($entry in $expectedSetup.GetEnumerator()) {
         $pattern=(Find-PreviewControl $entry.Key).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-        if($pattern.Current.Value -ne $entry.Value){throw 'Bridge setup lost a non-secret field'}
+        if($pattern.Current.Value -cne $entry.Value){throw "Bridge setup lost field after rejection: $($entry.Key)"}
     }
     Write-Output "PASS $Lang - setup retained username and custom port after failure"
     Invoke-A0Control BackMicrosoft
