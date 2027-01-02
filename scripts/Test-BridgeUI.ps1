@@ -189,9 +189,12 @@ try {
         $reason=if($Lang -eq 'cs'){'zaměnitelné znaky'}else{'look-alike characters'}
         if((Find-PreviewControl MessageReplyTo).Current.Name -notlike "*$reason*example.org*examp1e.org*"){throw 'Missing technical warning before A0'}
         Write-Output "PASS $Lang - reader explains look-alike reply domain before A0"
+        [void](Find-PreviewControl A0AutoOn)
         Invoke-A0Control A0Check
         [void](Find-PreviewControl MiniDecision)
         [void](Find-PreviewControl MiniAdvice)
+        Invoke-A0Control A0AutoOn
+        [void](Find-PreviewControl A0AutoOff)
         Write-Output "PASS $Lang - isolated A0 received only the synthetic subject and visible body"
     }
     Invoke-A0Control LocalReply
@@ -237,11 +240,29 @@ try {
     [void](Find-PreviewControl PilotBody)
     if(!$mock.WaitForExit(15000) -or $mock.ExitCode -ne 0){throw 'Bridge recovery protocol failed'}
     Write-Output "PASS $Lang - refresh reloaded the page and same message after reconnect"
+    if($CheckA0){
+        [void](Find-PreviewControl A0AutoOff)
+        [void](Find-PreviewControl MiniDecision)
+        Write-Output "PASS $Lang - Bridge refresh restored the A0 result without re-running inference"
+    }
     Invoke-A0Control SwitchProvider
     [void](Find-PreviewControl PilotLive)
     if((Find-PreviewControl PilotLive).Current.Name -like 'Proton Mail*'){throw 'Switch to Microsoft failed'}
+    if($CheckA0){
+        foreach($id in 'A0AutoOff','MiniDecision','MiniAdvice'){
+            $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+            if($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)){throw 'Bridge analysis carried over to Microsoft'}
+        }
+    }
     Invoke-A0Control SwitchProvider
     [void](Find-PreviewControl ResumeLocalDraft)
+    if($CheckA0){
+        [void](Find-PreviewControl A0AutoOff)
+        [void](Find-PreviewControl MiniDecision)
+        Invoke-A0Control A0AutoOff
+        [void](Find-PreviewControl A0AutoOn)
+        Write-Output "PASS $Lang - A0 mode and result restored only on returning to Bridge"
+    }
     Invoke-A0Control ResumeLocalDraft
     [void](Find-PreviewControl BridgeSend)
     [void](Find-PreviewControl DraftBridgeProfile $badge)

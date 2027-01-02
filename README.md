@@ -30,7 +30,7 @@ Při čtení zprávy klient porovná adresu uvedenou v popisku odkazu se skuteč
 
 Tlačítkem **MiniLM** vedle upozornění ve schránce otevřete šest umělých zpráv a výsledky pro 15 témat. Stejnou ukázku spustí `petr-mail.exe --minilm --lang cs` i bez přihlášení. Klient zobrazuje uložené výsledky. [Návod pro nový místní výpočet](experiments/README.md) používá izolovaný MiniLM INT8 na CPU.
 
-Při ověřování po skupinách zachytila varianta A0 celkem 44 z 90 umělých podvodů a chybně označila 5 ze 120 legitimních zpráv. [Volitelná kontrola zpráv v místní čtečce](experiments/README.md#místní-kontrola-otevřené-zprávy) používá pevný práh 0,180238. Kontrolu spustíte sami. Výsledek nepotvrzuje bezpečnost a klient nic automaticky nepřesouvá.
+Při ověřování po skupinách zachytila varianta A0 celkem 44 z 90 umělých podvodů a chybně označila 5 ze 120 legitimních zpráv. [Volitelná kontrola zpráv v místní čtečce](experiments/README.md#místní-kontrola-otevřené-zprávy) používá pevný práh 0,180238. Výchozí kontrola je ruční. Volitelně lze pro tento účet do konce relace zapnout kontrolu při otevření zprávy. Dřívější výsledek se v téže relaci obnoví i bez dalšího kliknutí. Výsledek nepotvrzuje bezpečnost a klient nic automaticky nepřesouvá.
 
 ## Jednorázový test doručení
 

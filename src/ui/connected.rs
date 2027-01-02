@@ -33,6 +33,7 @@ pub(super) struct WorkingDraft {
 pub(super) struct Connection {
     bridge: Option<proton::Form>,
     pub checks: Arc<minilm::Cache>,
+    pub auto_a0: bool,
     pub reports: reporting::State,
     pub writer: Option<Arc<crate::graph::drafts::Writer>>,
     watch: Option<alerts::Watch>,
@@ -201,6 +202,8 @@ Login(_) => l.pick(
 
 impl Client {
     fn disconnect(&mut self, issue: Option<Failure>) {
+        self.a0_task = None;
+        self.a0_result = None;
         self.clock = None;
         self.period = calendar::Period::new(chrono::Local::now().date_naive(), false);
         self.spiral = false;
@@ -234,7 +237,7 @@ impl Client {
                     && d.sync.idle()
             })
     }
-    pub(super) fn switch_mailbox(&mut self) {
+    pub(super) fn switch_mailbox(&mut self, cx: &ComponentContext<Self>) {
         let next_epoch = self.session.epoch + 1;
         let old = self.parked.take();
         self.a0_task = None;
@@ -269,6 +272,7 @@ impl Client {
         self.selected_event = None;
         self.spiral = false;
         self.clear_spiral_mark();
+        self.revisit_a0(cx);
     }
 
     fn reset_bridge_folder(&mut self, cx: &ComponentContext<Self>) {
@@ -318,7 +322,7 @@ impl Client {
                             && link.address.is_empty()
                             && link.bridge.is_none()
                         {
-                            self.switch_mailbox();
+                            self.switch_mailbox(cx);
                         }
                     }
                     Err(error) => self.bridge_error = Some(error),
@@ -333,7 +337,7 @@ impl Client {
                     && can_switch
                     && (link.account.is_some() || self.parked.is_some()) =>
             {
-                self.switch_mailbox();
+                self.switch_mailbox(cx);
                 return;
             }
             Restored(result) if link.restoring => {
@@ -342,7 +346,7 @@ impl Client {
                     Ok(None) => {
                         link.task = None;
                         if self.parked.is_some() {
-                            self.switch_mailbox()
+                            self.switch_mailbox(cx)
                         }
                         return;
                     }
@@ -360,7 +364,7 @@ impl Client {
                     && link.account.is_none() =>
             {
                 if !show && self.parked.is_some() {
-                    self.switch_mailbox();
+                    self.switch_mailbox(cx);
                     return;
                 }
                 link.bridge = show.then(|| {
@@ -461,6 +465,7 @@ impl Client {
                             link.writer = None;
                             link.reports = Default::default();
                             link.checks = Default::default();
+                            link.auto_a0 = false;
                             link.watch = None;
                         }
                         link.body_task = None;
@@ -566,7 +571,8 @@ impl Client {
                         self.session.set_body(index, body)
                     }
                     Ok(crate::graph::Reading::Document(doc)) => {
-                        self.session.set_document(index, doc)
+                        self.session.set_document(index, doc);
+                        self.revisit_a0(cx);
                     }
                     Err(error @ Failure::Read(GraphError::Access | GraphError::WrongAccount)) => {
                         self.disconnect(Some(error))
@@ -837,7 +843,7 @@ impl Client {
                 };
                 self.disconnect(error);
                 if error.is_none() && self.parked.is_some() {
-                    self.switch_mailbox()
+                    self.switch_mailbox(cx)
                 }
             }
             _ => {}
@@ -919,6 +925,7 @@ impl Client {
             // request number still invalidates replies for the previous row.
             if self.session.has_document(index) {
                 self.connection.body_task = None;
+                self.revisit_a0(cx);
                 return;
             }
             self.connection.body_task = Some(cx.spawn_background(move |_| {
