@@ -44,6 +44,46 @@ def context_scores(encoder, texts):
     return rows
 
 
+def contrast_scores(encoder, texts):
+    """Fixed reference-only directions. No evaluation labels enter this worker."""
+    import numpy as np
+    from bank import TAGS
+    from minilm_cpu import margins
+
+    refs = references(encoder)
+    pos, neg = (np.vstack([refs[tag][side] for tag in TAGS]).astype(np.float64)
+                for side in range(2))
+    diff = pos - neg
+    center = (pos + neg).mean(axis=0) / 2
+    # Dual ridge with unit L2 penalty. All training targets are fixed by bank order.
+    def direction(x, y):
+        return x.T @ np.linalg.solve(x @ x.T + np.eye(len(x)), y)
+
+    signed = np.vstack([pos, neg]) - center
+    axes = np.stack([diff.mean(axis=0),
+                     direction(diff, np.ones(len(diff))),
+                     direction(signed, np.repeat([1., -1.], len(diff)))])
+    norms = np.linalg.norm(axes, axis=1)
+    if not np.isfinite(norms).all() or (norms < 1e-8).any():
+        raise ValueError("Invalid reference direction")
+    axes /= norms[:, None]
+    rows = []
+    for text in texts:
+        chunks = encoder.encode(text)
+        original = max(margins(chunks, refs).values())
+        # Retain short closing requests. Never average across the message.
+        evidence = (chunks - center) @ axes.T
+        # Diagnostic only. The last chunk alone is not a deployable detector.
+        paired = evidence[:, 1]
+        lengths = np.array([len(ids)-2 for ids in encoder.chunks(text)])
+        weight = np.sqrt(np.minimum(lengths / 12., 1.))
+        # Shrink only positive evidence from tiny fragments towards zero.
+        weighted = np.where(paired > 0, paired * weight, paired)
+        scores = [*evidence.max(axis=0), weighted.max(), paired[-1]]
+        rows.append([len(chunks), round(original, 6), *[round(float(x), 6) for x in scores]])
+    return rows
+
+
 def analyze(encoder=None):
     from minilm_cpu import Encoder, margins
     # Load the model while the reader is idle, before consuming the single request.
@@ -56,6 +96,9 @@ def analyze(encoder=None):
     if (type(texts)!=list or not 1<=len(texts)<=1000 or
         any(type(t)!=str or not t.strip() or "\0" in t for t in texts)):
         raise ValueError()
+
+    if sys.argv[2:] == ["contrast-v1"]:
+        return contrast_scores(encoder, texts)
 
     if sys.argv[2:] == ["context-v1"]:
         return context_scores(encoder, texts)
