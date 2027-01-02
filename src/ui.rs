@@ -288,31 +288,52 @@ fn initials(name: &str, size: f64) -> Border {
         )
 }
 
-fn mail_tab(label: &str, active: bool, theme: WindowTheme, callback: Callback<()>) -> View {
+fn compose_button(label: &str, show: bool) -> Button {
+    tool(Symbol::Add, label, show)
+        .style(ButtonStyle::Accent)
+        .background(AZURE)
+        .resource_overrides(
+            ResourceOverrides::new()
+                .set("AccentButtonForeground", WHITE)
+                .set("AccentButtonForegroundPointerOver", WHITE)
+                .set("AccentButtonBackgroundPointerOver", Color::rgb(0, 100, 159))
+                .set("AccentButtonBackgroundPressed", Color::rgb(0, 83, 133))
+                .set("AccentButtonForegroundPressed", WHITE),
+        )
+}
+
+fn mail_tab(label: &str, active: bool, theme: WindowTheme, show: bool, button: Button) -> View {
     if !active {
-        return tab(label, Symbol::Mail, false, callback);
+        return Border::new()
+            .padding(Thickness::new(0., 0., 0., 3.))
+            .content(button)
+            .into();
     }
     let ink = if theme == WindowTheme::Dark {
         Color::rgb(112, 207, 255)
     } else {
         AZURE
     };
+    let mail = FontIcon::new()
+        .glyph("\u{e715}")
+        .font_size(18.)
+        .foreground(ink);
+    let content: View = if show {
+        hbox(8.)
+            .children((
+                mail,
+                inline(label)
+                    .foreground(ink)
+                    .font_weight(FontWeight::SEMI_BOLD),
+            ))
+            .into()
+    } else {
+        mail.into()
+    };
     Border::new()
         .border_thickness(Thickness::new(0., 0., 0., 3.))
         .border_brush(AZURE)
-        .content(
-            tool(Symbol::Mail, label, true).on_click(callback).content(
-                hbox(8.).children((
-                    FontIcon::new()
-                        .glyph("\u{e715}")
-                        .font_size(18.)
-                        .foreground(ink),
-                    inline(label)
-                        .foreground(ink)
-                        .font_weight(FontWeight::SEMI_BOLD),
-                )),
-            ),
-        )
+        .content(button.content(content))
         .into()
 }
 
@@ -1315,11 +1336,13 @@ impl Client {
                 .tooltip(label)
             });
         }
+        let mail = l.pick("Pošta", "Mail");
         tabs.push(mail_tab(
-            l.pick("Pošta", "Mail"),
+            mail,
             !self.calendar,
             self.theme,
-            cx.message(Command::Calendar(false)),
+            true,
+            tool(Symbol::Mail, mail, true).on_click(cx.message(Command::Calendar(false))),
         ));
         tabs.push(tab(
             l.pick("Kalendář", "Calendar"),
@@ -1331,17 +1354,7 @@ impl Client {
         if !self.calendar {
             let new = l.pick("Nová zpráva", "New message");
             actions.push(
-                tool(Symbol::Add, new, self.width >= 550.)
-                    .style(ButtonStyle::Accent)
-                    .background(AZURE)
-                    .resource_overrides(
-                        ResourceOverrides::new()
-                            .set("AccentButtonForeground", WHITE)
-                            .set("AccentButtonForegroundPointerOver", WHITE)
-                            .set("AccentButtonBackgroundPointerOver", Color::rgb(0, 100, 159))
-                            .set("AccentButtonBackgroundPressed", Color::rgb(0, 83, 133))
-                            .set("AccentButtonForegroundPressed", WHITE),
-                    )
+                compose_button(new, self.width >= 550.)
                     .automation_id("Compose")
                     .on_click(self.act(cx, Action::Write))
                     .tooltip(new),

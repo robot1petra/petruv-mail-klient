@@ -1302,12 +1302,15 @@ impl Client {
                 true,
             ),
         ] {
-            let b = Border::new().content(
-                tool(icon, label, self.width >= 470.)
-                    .automation_id(id)
-                    .on_click(cx.message(Command::Calendar(cal)))
-                    .tooltip(label),
-            );
+            let show = self.width >= 470.;
+            let button = tool(icon, label, show)
+                .automation_id(id)
+                .on_click(cx.message(Command::Calendar(cal)));
+            if !cal {
+                tabs.push(mail_tab(label, !self.calendar, self.theme, show, button).tooltip(label));
+                continue;
+            }
+            let b = Border::new().content(button.tooltip(label));
             tabs.push(
                 if self.calendar == cal {
                     b.border_thickness(Thickness::new(0., 0., 0., 3.))
@@ -1325,20 +1328,21 @@ impl Client {
             } else {
                 l.pick("Nová zpráva", "New message")
             };
+            let draft = if resume {
+                tool(Symbol::Edit, label, self.width >= 1170.)
+            } else {
+                compose_button(label, self.width >= 1170.)
+            };
             tabs.push(
-                tool(
-                    if resume { Symbol::Edit } else { Symbol::Add },
-                    label,
-                    self.width >= 1170.,
-                )
-                .automation_id(if resume {
-                    "ResumeLocalDraft"
-                } else {
-                    "NewLocalDraft"
-                })
-                .is_enabled(self.connection.task.is_none() && !self.parked_draft())
-                .on_click(cx.message(Command::Prepare(epoch, Action::Write)))
-                .tooltip(label),
+                draft
+                    .automation_id(if resume {
+                        "ResumeLocalDraft"
+                    } else {
+                        "NewLocalDraft"
+                    })
+                    .is_enabled(self.connection.task.is_none() && !self.parked_draft())
+                    .on_click(cx.message(Command::Prepare(epoch, Action::Write)))
+                    .tooltip(label),
             );
         }
         if !self.calendar
