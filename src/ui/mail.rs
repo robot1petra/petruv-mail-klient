@@ -1669,12 +1669,17 @@ fn address_label(value: &str, l: Language) -> &str {
 }
 
 fn reply_addresses(item: &Item, l: Language) -> String {
-    item.mail
+    let addresses = item
+        .mail
         .reply_to
         .iter()
         .map(|value| address_label(value, l))
         .collect::<Vec<_>>()
-        .join("; ")
+        .join("; ");
+    match crate::mailbox::origin::reply_warning(&item.mail.from, &item.mail.reply_to, l) {
+        Some(reason) => format!("{addresses}\n{reason}"),
+        None => addresses,
+    }
 }
 
 fn address_warning(id: &'static str, value: String) -> View {

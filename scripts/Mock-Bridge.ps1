@@ -58,6 +58,7 @@ try{
     }
     [Console]::WriteLine("$($imap.LocalEndpoint.Port) $($smtp.LocalEndpoint.Port) $([Convert]::ToBase64String($public))")
     $header="From: Sample <sample@example.org>`r`nTo: alias@work.example`r`nSubject: Bridge test`r`nContent-Type: text/html; charset=utf-8`r`n`r`n"
+    if($Recovery -and $CheckA0){$header=$header.Replace("Subject: Bridge test","Reply-To: sample@examp1e.org`r`nSubject: Bridge test")}
     if($CheckA0){$header=$header.Replace('Subject: Bridge test',"Cc: office@work.example`r`nSubject: Bridge test")}
     $single='("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 21 1)'
     $mixed='((("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 8 1)("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 17 1) "ALTERNATIVE")("APPLICATION" "PDF" ("NAME" "Agenda.pdf") NIL NIL "BASE64" 24000000 NIL ("ATTACHMENT" ("FILENAME" "Agenda.pdf"))) "MIXED")'

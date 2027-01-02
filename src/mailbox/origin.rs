@@ -1,4 +1,4 @@
-//! Sender warnings for the offline work account. No directory lookup.
+//! Local reply-domain comparisons and offline work-account fixtures. No directory lookup.
 use super::{Item, Language, Rc};
 use std::collections::HashSet;
 
@@ -51,6 +51,93 @@ fn one_edit(a: &str, b: &str) -> bool {
     }
     let i = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     a[i + usize::from(a.len() == b.len())..] == b[i + 1..]
+}
+
+// Compare registrable domains, never mailbox names, URL fragments or arbitrary
+// pairs of subdomains. Display only canonical ASCII to avoid repeating a spoof.
+fn registered(address: &str) -> Option<String> {
+    let (local, raw) = address.split_once('@')?;
+    if local.is_empty()
+        || raw.len() > 1024
+        || address.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let raw = raw.strip_suffix('.').unwrap_or(raw);
+    let host = idna::domain_to_ascii_strict(raw).ok()?;
+    if host.ends_with('.') || host.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    psl::domain_str(&host).map(str::to_owned)
+}
+
+// Deliberately limited to common visual substitutions. No network lookup,
+// reputation claim or blanket warning for non-Latin names.
+fn shape(label: &str) -> Option<String> {
+    let (decoded, result) = idna::domain_to_unicode(label);
+    result.ok()?;
+    decoded
+        .chars()
+        .map(|c| {
+            Some(match c {
+                'а' | 'α' => 'a',
+                'с' => 'c',
+                'е' | 'ε' => 'e',
+                'і' | '1' | 'l' => 'i',
+                'о' | 'ο' | '0' => 'o',
+                'р' | 'ρ' => 'p',
+                'ѕ' => 's',
+                'х' | 'χ' => 'x',
+                'у' => 'y',
+                c if c.is_ascii() => c,
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Similarity {
+    Confusable,
+    OneEdit,
+}
+
+fn similar(a: &str, b: &str) -> Option<Similarity> {
+    let (left, suffix) = a.split_once('.')?;
+    let (right, other) = b.split_once('.')?;
+    if suffix != other || left == right {
+        return None;
+    }
+    if let (Some(x), Some(y)) = (shape(left), shape(right))
+        && x.len() >= 4
+        && x == y
+    {
+        return Some(Similarity::Confusable);
+    }
+    // Never measure edit distance on the encoded bytes of international names.
+    (left.len().min(right.len()) >= 6
+        && !left.starts_with("xn--")
+        && !right.starts_with("xn--")
+        && one_edit(left, right))
+    .then_some(Similarity::OneEdit)
+}
+
+pub(crate) fn reply_warning(from: &str, replies: &[String], l: Language) -> Option<String> {
+    let sender = registered(from)?;
+    replies.iter().find_map(|address| {
+        let reply = registered(address)?;
+        let reason = match similar(&sender, &reply)? {
+            Similarity::Confusable => l.pick(
+                "Domény odesílatele a odpovědi obsahují zaměnitelné znaky",
+                "Sender and reply domains contain look-alike characters",
+            ),
+            Similarity::OneEdit => l.pick(
+                "Domény odesílatele a odpovědi se liší o jeden znak",
+                "Sender and reply domains differ by one character",
+            ),
+        };
+        Some(format!("{reason} · {sender} → {reply}"))
+    })
 }
 
 fn caution(
@@ -157,6 +244,69 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn compare_reply_domains_without_treating_external_mail_as_phishing() {
+        for other in [
+            "other@sender.example",
+            "other@lists.sender.example",
+            "other@sender.co.uk",
+            "x@unknown.example",
+            "x@sender.example.invalid",
+            "x@sender.example..",
+            "x@@senderr.example",
+            "x@senderr.example/path",
+            "x@senderr.example:8080",
+            "x@[::1]",
+            "missing",
+            "",
+        ] {
+            assert_eq!(
+                reply_warning("a@Sender.example.", &[other.into()], Language::En),
+                None,
+                "{other}"
+            );
+        }
+        assert_eq!(
+            reply_warning("", &["a@sender.example".into()], Language::En),
+            None
+        );
+        assert_eq!(similar("ab.com", "ac.com"), None);
+        assert_eq!(
+            similar("example.org", "examp1e.org"),
+            Some(Similarity::Confusable)
+        );
+        assert_eq!(
+            similar("example.org", "exammple.org"),
+            Some(Similarity::OneEdit)
+        );
+        assert_eq!(
+            similar("example.org", "exqmple.org"),
+            Some(Similarity::OneEdit)
+        );
+        assert_eq!(
+            similar("example.org", "exmple.org"),
+            Some(Similarity::OneEdit)
+        );
+    }
+
+    #[test]
+    fn canonicalizes_international_domains_and_finds_a_later_similar_reply() {
+        let spoof = "mail@еxаmple.co.uk"; // Cyrillic e and a
+        let ascii = registered(spoof).unwrap();
+        assert!(ascii.starts_with("xn--"));
+        for l in [Language::Cs, Language::En] {
+            for target in [spoof.to_owned(), format!("other@{ascii}")] {
+                let reason =
+                    reply_warning("private@mail.EXAMPLE.co.uk", &["bad".into(), target], l)
+                        .unwrap();
+                assert!(reason.contains(l.pick("zaměnitelné znaky", "look-alike characters")));
+                assert!(reason.ends_with(&format!("example.co.uk → {ascii}")));
+                assert!(!reason.contains('@'));
+            }
+            assert!(reply_warning(spoof, &[format!("a@{ascii}")], l).is_none());
+        }
+    }
+
     #[test]
     fn cautions_use_whole_domains_and_multiword_names() {
         let names = HashSet::from([normalized("Jana Malá").unwrap()]);
