@@ -88,7 +88,13 @@ impl Client {
         if let Some(index) = self.session.active().selected {
             let mode = if self.connection.auto_a0 {
                 minilm::Check::Automatic
-            } else if self.connection.checks.unused() {
+            } else if self.connection.checks.unused()
+                && self
+                    .connection
+                    .account
+                    .as_ref()
+                    .is_none_or(|a| a.verdicts.is_none())
+            {
                 return;
             } else {
                 minilm::Check::Cached
@@ -107,13 +113,25 @@ impl Client {
             let subject = item.mail.subject.clone();
             let body = crate::html::citation(blocks);
             let cache = self.connection.checks.clone();
+            let store = self
+                .connection
+                .account
+                .as_ref()
+                .and_then(|a| a.verdicts.clone());
             self.a0_result = None;
             self.a0_task = Some((
                 key,
                 cx.spawn_background(move |_| {
                     Command::A0Ready(
                         key,
-                        cache.lookup(&id, &subject, &body, mode, minilm::analyze),
+                        cache.lookup_with(
+                            store.as_deref(),
+                            &id,
+                            &subject,
+                            &body,
+                            mode,
+                            minilm::analyze,
+                        ),
                     )
                 }),
             ));

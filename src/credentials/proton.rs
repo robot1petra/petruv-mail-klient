@@ -53,6 +53,12 @@ fn decode(mut bytes: &[u8]) -> Result<(u128, Config, Zeroizing<String>), Failure
     Ok((id, config, Zeroizing::new(secret.to_owned())))
 }
 
+fn remembered(account: Account, id: u128) -> Account {
+    account.with_verdicts(|| {
+        read_blob(key(), |blob| Ok(blob.starts_with(&id.to_le_bytes()))) == Ok(Some(true))
+    })
+}
+
 pub(crate) fn connect(bridge: Bridge, remember: bool) -> Result<Account, Failure> {
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| Failure::Storage)?;
@@ -68,6 +74,7 @@ pub(crate) fn connect(bridge: Bridge, remember: bool) -> Result<Account, Failure
             return Err(Failure::Storage);
         }
         write_blob(key(), blob)?;
+        return Ok(remembered(account, id));
     }
     Ok(account)
 }
@@ -138,7 +145,7 @@ impl Saved {
             return Err(Failure::Storage);
         }
         write_blob(key(), updated)?;
-        Ok(account)
+        Ok(remembered(account, id))
     }
 }
 
@@ -152,7 +159,7 @@ pub(crate) fn restore() -> Restoration {
     Bridge::new(config, secret)
         .map_err(Failure::Bridge)
         .and_then(|bridge| Account::proton(bridge, format!("{id:032x}")))
-        .map(Some)
+        .map(|account| Some(remembered(account, id)))
         .map_err(|e| (e, Some(saved)))
 }
 pub(crate) fn forget(id: &str) -> Result<(), Failure> {
@@ -161,6 +168,7 @@ pub(crate) fn forget(id: &str) -> Result<(), Failure> {
         && format!("proton-{saved:032x}") == id
     {
         delete_blob(key())?;
+        crate::verdict::forget(crate::verdict::Provider::Proton).ok_or(Failure::Storage)?;
     }
     Ok(())
 }

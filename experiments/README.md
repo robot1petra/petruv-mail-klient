@@ -51,7 +51,15 @@ U otevřené zprávy vyberte **Zkontrolovat phishing**. Klient předá místním
 
 Pro otevřený účet lze zvolit **Kontrolovat při otevření · tento účet a relace**. Volba zkontroluje i právě otevřenou zprávu. Platí jen pro zprávy s ověřeným HTML při tomto připojení. Neprochází schránku na pozadí. Při přepnutí účtu se nastavení ani výsledky nepřenášejí. **Vypnout automatické kontroly A0** zastaví nové kontroly. Probíhající výpočet může doběhnout.
 
-Po návratu ke stejné zprávě se dřívější výsledek zobrazí i při vypnuté automatické kontrole. Musí souhlasit ID, předmět i text pro citaci. Chybu můžete ručně zkusit znovu. Automatická kontrola ji při dalším otevření neopakuje. Každý účet má v paměti až 4 096 výsledků včetně chyb, s číselným skóre a otiskem se samostatnými náhodnými klíči pro relaci. Při zaplnění se uvolní nejstarší nepoužívaná položka. Po odpojení ani restartu se výsledky neobnovují.
+Po návratu ke stejné zprávě se dřívější výsledek zobrazí i při vypnuté automatické kontrole. Musí souhlasit ID, předmět i text pro citaci. Chybu můžete ručně zkusit znovu. Automatická kontrola ji při dalším otevření neopakuje. Každý účet má v paměti až 4 096 výsledků včetně chyb, s číselným skóre a otiskem se samostatnými náhodnými klíči pro relaci. Při zaplnění se uvolní nejstarší nepoužívaná položka.
+
+### Obnova výsledků po restartu
+
+Při spuštění s A0 může klient pro zapamatované připojení Microsoftu nebo Protonu použít místní databázi `%LOCALAPPDATA%\PetrMail-A0-v1\verdict.db`. Při dalším otevření stejné zprávy se načte i dřívější výsledek bez nové kontroly. Nastavení automatické kontroly se po restartu opět vypne. Spuštění bez A0 nic nevyhodnotí. Jednorázový účet, ukázkové schránky a režim testovacího odeslání výsledky na disk nezapisují.
+
+Každý poskytovatel má pro zapamatovaný účet vlastní náhodný klíč chráněný [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) v kontextu uživatele. Uložení je podmíněno kontrolou vlastníka a přístupových práv místního adresáře i souborů. Databáze obsahuje číslo poskytovatele, neprůhledné otisky a chráněné hodnoty. Neukládáme předmět, tělo, adresy, původní ID zprávy ani tokeny. Počet záznamů a velikost souboru nejsou skryté. Ochrana nepokrývá škodlivý program spuštěný pod stejným uživatelem.
+
+Pro vyhledání se používá varianta A0, identifikátor zprávy v účtu, předmět a text pro citaci. U Microsoftu se používá Immutable ID, u Bridge se při změně složky či UIDVALIDITY může změnit totožnost zprávy. Verze modelu je součástí chráněného záznamu. Aktualizace sama nevyhodnotí historii. Uložený neúspěch vyžaduje ruční opakování. Pokud úložiště není dostupné, zůstává k dispozici paměť relace. Při odpojení klient odstraní z databáze výsledky a klíč daného poskytovatele. Pozdní výsledek staré relace se po odpojení nemůže zapsat do nové generace.
 
 Spouštěč připraví dočasné soubory runtime a vektory 600 umělých vzorů. Obsah vybrané zprávy předá pouze v paměti anonymními rourami do izolovaného procesu Windows AppContainer bez síťových schopností. Čtečka nezmění zprávu, neotevírá odkazy a na výpočet čeká na pozadí. Běžné spuštění EXE žádný model nespouští. Pro každou novou kontrolu se dopředu načte nový izolovaný proces. První kontrola i dvě rychlé kontroly za sebou mohou čekat na načtení. Po zavření klienta se ukončí i čekající proces.
 

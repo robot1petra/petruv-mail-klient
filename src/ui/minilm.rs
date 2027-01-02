@@ -29,7 +29,7 @@ pub fn connect() -> bool {
         && READY.set(()).is_ok()
 }
 
-pub(super) fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     READY.get().is_some()
 }
 
@@ -63,8 +63,21 @@ impl Cache {
         self.entries.try_lock().is_ok_and(|e| e.values.is_empty())
     }
 
-    pub(super) fn lookup(
+    #[cfg(test)]
+    fn lookup(
         &self,
+        id: &str,
+        subject: &str,
+        body: &str,
+        mode: Check,
+        compute: impl FnOnce(&str, &str) -> Option<Row>,
+    ) -> Option<Option<Row>> {
+        self.lookup_with(None, id, subject, body, mode, compute)
+    }
+
+    pub(super) fn lookup_with(
+        &self,
+        store: Option<&crate::verdict::Store>,
         id: &str,
         subject: &str,
         body: &str,
@@ -84,7 +97,7 @@ impl Cache {
             if let Some(slot) = entries.values.get(&key) {
                 slot.clone()
             } else {
-                if mode == Check::Cached {
+                if mode == Check::Cached && store.is_none() {
                     return None;
                 }
                 if entries.values.len() >= 4096 {
@@ -100,13 +113,22 @@ impl Cache {
             }
         };
         let mut result = slot.lock().ok()?;
+        if result.is_none()
+            && let Some(disk) = store
+        {
+            *result = disk.read(id, subject, body);
+        }
         match *result {
             Some(Some(row)) => return Some(Some(row)),
             Some(None) if mode != Check::Manual => return Some(None),
             None if mode == Check::Cached => return None,
             _ => {}
         }
-        *result = Some(compute(subject, body));
+        let row = compute(subject, body);
+        if let Some(disk) = store {
+            disk.write(id, subject, body, row);
+        }
+        *result = Some(row);
         *result
     }
 
@@ -582,6 +604,61 @@ mod tests {
         assert_eq!(
             cache.lookup("id", "subject", "edited", Check::Cached, never),
             None
+        );
+    }
+
+    #[test]
+    fn remembered_result_survives_a_new_process_without_repeating_inference() {
+        use crate::verdict::{Provider, Scratch, Store};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const CHILD: &str = "PETR_A0_SYNTHETIC_RESTART";
+        let open =
+            |path| Store::at(path, Provider::Microsoft, "synthetic-profile", || true).unwrap();
+        let calls = AtomicUsize::new(0);
+        let lookup = |cache: &Cache, disk: Option<&Store>, mode| {
+            cache.lookup_with(
+                disk,
+                "immutable-1",
+                "fixture subject",
+                "fixture body",
+                mode,
+                |_, _| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Some([0.25; 15])
+                },
+            )
+        };
+        let expected = Some(Some([0.25; 15]));
+        if let Ok(name) = std::env::var(CHILD) {
+            let suffix = name.strip_prefix("petr-a0-").unwrap();
+            assert!(suffix.len() == 32 && suffix.bytes().all(|b| b.is_ascii_hexdigit()));
+            let disk = open(std::env::temp_dir().join(name));
+            let cache = Cache::default();
+            assert_eq!(lookup(&cache, Some(&disk), Check::Cached), expected);
+            assert_eq!(lookup(&cache, Some(&disk), Check::Automatic), expected);
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+            return;
+        }
+        let root = Scratch::new();
+        let disk = open(root.0.clone());
+        let cache = Cache::default();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| assert_eq!(lookup(&cache, Some(&disk), Check::Automatic), expected));
+            }
+        });
+        // A fresh in-memory index models moving the same immutable ID.
+        assert_eq!(
+            lookup(&Cache::default(), Some(&disk), Check::Automatic),
+            expected
+        );
+        assert_eq!(lookup(&Cache::default(), None, Check::Cached), None);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let child=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","ui::minilm::tests::remembered_result_survives_a_new_process_without_repeating_inference"])
+            .env(CHILD,root.0.file_name().unwrap()).output().unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed")
         );
     }
 
