@@ -838,12 +838,6 @@ impl Client {
                 let mut controls: Vec<View> = Vec::new();
                 if let Some((_, Some(row))) = self.a0_result.filter(|(k, _)| *k == key) {
                     controls.push(minilm::reader_verdict(&row, l));
-                } else if self.a0_task.is_some() {
-                    controls.push(
-                        text(l.pick("Probíhá místní analýza…", "Local analysis in progress…"))
-                            .automation_id("A0Busy")
-                            .into(),
-                    );
                 } else {
                     if self.a0_result.is_some_and(|(k, v)| k == key && v.is_none()) {
                         controls.push(text(l.pick("Zprávu se nepodařilo vyhodnotit. Může chybět ověřený text nebo není dostupný model.","Unable to assess this message. Verified text or the model may be unavailable.")).automation_id("A0Unavailable").into());
@@ -851,6 +845,7 @@ impl Client {
                     controls.push(
                         Button::new()
                             .automation_id("A0Check")
+                            .is_enabled(!self.check_pending(key))
                             .horizontal_alignment(HorizontalAlignment::Left)
                             .content(
                                 text(

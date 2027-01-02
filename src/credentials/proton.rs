@@ -72,12 +72,78 @@ pub(crate) fn connect(bridge: Bridge, remember: bool) -> Result<Account, Failure
     Ok(account)
 }
 
-pub(crate) fn restore() -> Result<Option<Account>, Failure> {
-    let Some((id, config, secret)) = read_blob(key(), decode)? else {
+// Only public connection settings cross the UI boundary.
+#[derive(Clone)]
+pub struct Saved {
+    id: u128,
+    pub(crate) username: String,
+    pub(crate) imap: crate::bridge::Endpoint,
+    pub(crate) smtp: crate::bridge::Endpoint,
+}
+
+impl Saved {
+    pub(crate) fn new(id: u128, config: &Config) -> Self {
+        Self {
+            id,
+            username: config.username.clone(),
+            imap: config.imap,
+            smtp: config.smtp,
+        }
+    }
+
+    fn matches(&self, id: u128, config: &Config) -> bool {
+        self.id == id
+            && self.username == config.username
+            && self.imap.port == config.imap.port
+            && self.imap.mode == config.imap.mode
+            && self.smtp.port == config.smtp.port
+            && self.smtp.mode == config.smtp.mode
+    }
+
+    pub(crate) fn repair(
+        self,
+        imap: crate::bridge::Endpoint,
+        smtp: crate::bridge::Endpoint,
+        replacement: Option<(Vec<u8>, Zeroizing<String>)>,
+    ) -> Result<Account, Failure> {
+        let (id, mut config, mut secret) = read_blob(key(), decode)?.ok_or(Failure::Storage)?;
+        if !self.matches(id, &config) {
+            return Err(Failure::Storage);
+        }
+        let original = encode(id, &config, &secret)?;
+        config.imap = imap;
+        config.smtp = smtp;
+        // Never send a saved password under a different certificate pin.
+        if let Some((certificate, password)) = replacement {
+            config.certificate = certificate;
+            secret = password;
+        }
+        let bridge = Bridge::new(config, secret).map_err(Failure::Bridge)?;
+        bridge.verify().map_err(Failure::Bridge)?;
+        let updated = encode(id, &bridge.config, &bridge.secret)?;
+        let account = Account::proton(bridge, format!("{id:032x}"))?;
+        let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
+        let current = read_blob(key(), |data| Ok(data == original.as_slice()))?;
+        if current != Some(true) {
+            return Err(Failure::Storage);
+        }
+        write_blob(key(), updated)?;
+        Ok(account)
+    }
+}
+
+pub(crate) type Restoration = Result<Option<Account>, (Failure, Option<Saved>)>;
+
+pub(crate) fn restore() -> Restoration {
+    let Some((id, config, secret)) = read_blob(key(), decode).map_err(|e| (e, None))? else {
         return Ok(None);
     };
-    let bridge = Bridge::new(config, secret).map_err(Failure::Bridge)?;
-    Account::proton(bridge, format!("{id:032x}")).map(Some)
+    let saved = Saved::new(id, &config);
+    Bridge::new(config, secret)
+        .map_err(Failure::Bridge)
+        .and_then(|bridge| Account::proton(bridge, format!("{id:032x}")))
+        .map(Some)
+        .map_err(|e| (e, Some(saved)))
 }
 pub(crate) fn forget(id: &str) -> Result<(), Failure> {
     let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
@@ -104,6 +170,15 @@ fn roundtrip_and_fail_closed_on_truncation() {
             port: 1025,
         },
     };
+    let saved = Saved::new(7, &config);
+    assert!(saved.matches(7, &config));
+    assert!(!saved.matches(8, &config));
+    let mut changed = config.clone();
+    changed.smtp.port += 1;
+    assert!(!saved.matches(7, &changed));
+    changed = config.clone();
+    changed.username = "other@example.org".into();
+    assert!(!saved.matches(7, &changed));
     let bytes = encode(7, &config, "x").unwrap();
     let (id, copy, secret) = decode(&bytes).unwrap();
     assert_eq!(id, 7);

@@ -36,20 +36,28 @@ try {
     }
     if(!(Find-PreviewControl BridgePassword).Current.IsPassword){throw "Unprotected password field"}
     Write-Output "PASS $Lang - Bridge setup and protected password control"
+    function Set-TestField([string]$id,[string]$value){
+        $field=Find-PreviewControl $id
+        if($field.Current.ProcessId -ne $app.Id){throw 'Wrong target'}
+        $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+    }
+    Set-TestField IMAP '31143'
+    Set-TestField BridgeUser 'test@example.org'
     Invoke-A0Control BridgeOnce
     [void](Find-PreviewControl BridgeError)
     Write-Output "PASS $Lang - incomplete setup rejected"
+    foreach($entry in @{IMAP='31143';BridgeUser='test@example.org'}.GetEnumerator()) {
+        $pattern=(Find-PreviewControl $entry.Key).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        if($pattern.Current.Value -ne $entry.Value){throw 'Bridge setup lost a non-secret field'}
+    }
+    Write-Output "PASS $Lang - setup retained username and custom port after failure"
     Invoke-A0Control BackMicrosoft
     [void](Find-PreviewControl PilotLive)
     [void](Find-PreviewControl SwitchProvider)
     Write-Output "PASS $Lang - original account available after failed setup"
     Invoke-A0Control SwitchProvider
     [void](Find-PreviewControl BridgeUser)
-    function Set-TestField([string]$id,[string]$value){
-        $field=Find-PreviewControl $id
-        if($field.Current.ProcessId -ne $app.Id){throw 'Wrong target'}
-        $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
-    }
+
     $info=[Diagnostics.ProcessStartInfo]::new((Get-Command pwsh.exe).Source)
     $info.UseShellExecute=$false
     $info.CreateNoWindow=$true

@@ -77,6 +77,11 @@ impl Client {
             revision: self.session.revision,
         }
     }
+    fn check_pending(&self, key: AnalysisKey) -> bool {
+        self.a0_task
+            .as_ref()
+            .is_some_and(|(active, _)| *active == key)
+    }
     fn analysis_current(&self, key: AnalysisKey) -> bool {
         minilm::enabled()
             && self.analysis_key(key.index) == key
@@ -88,12 +93,15 @@ impl Client {
 }
 
 pub struct Client {
-    a0_task: Option<ComponentTask>,
+    a0_task: Option<(AnalysisKey, ComponentTask)>,
     a0_result: Option<(AnalysisKey, Option<minilm::Row>)>,
     connection: connected::Connection,
     parked: Option<Box<(connected::Connection, Session)>>,
     bridge_restore: Option<ComponentTask>,
-    bridge_error: Option<crate::connection::Failure>,
+    bridge_error: Option<(
+        crate::connection::Failure,
+        Option<crate::credentials::proton::Saved>,
+    )>,
     lang: Language,
     session: Session,
     width: f64,
@@ -696,7 +704,7 @@ impl Component for Client {
             Command::Addresses => self.addresses = !self.addresses,
             Command::Initials => self.initials = !self.initials,
             Command::CheckA0(key) => {
-                if self.a0_task.is_none()
+                if !self.check_pending(key)
                     && self.analysis_current(key)
                     && let Some(item) = self.session.active().items.get(key.index)
                     && let Some(blocks) = &item.html
@@ -706,17 +714,24 @@ impl Component for Client {
                     let id = item.mail.id.clone();
                     let cache = self.connection.checks.clone();
                     self.a0_result = None;
-                    self.a0_task = Some(cx.spawn_background(move |_| {
-                        Command::A0Ready(key, cache.check(&id, &subject, &body, minilm::analyze))
-                    }));
+                    self.a0_task = Some((
+                        key,
+                        cx.spawn_background(move |_| {
+                            Command::A0Ready(
+                                key,
+                                cache.check(&id, &subject, &body, minilm::analyze),
+                            )
+                        }),
+                    ));
                 }
             }
-            Command::A0Ready(key, result) => {
+            Command::A0Ready(key, result) if self.check_pending(key) => {
                 self.a0_task = None;
                 if self.analysis_current(key) {
                     self.a0_result = Some((key, result));
                 }
             }
+            Command::A0Ready(..) => {}
             Command::MiniLm => {
                 if let Ok(exe) = std::env::current_exe() {
                     let _ = std::process::Command::new(exe)

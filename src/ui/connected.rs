@@ -79,7 +79,7 @@ pub enum Request {
     BridgePassword(Arc<zeroize::Zeroizing<String>>),
     ConnectBridge(bool),
     RetryBridge,
-    BridgeRestored(Result<Option<Account>, Failure>),
+    BridgeRestored(crate::credentials::proton::Restoration),
     Switch(u64),
     InstallBridge,
     ToggleAlerts(u64),
@@ -255,8 +255,10 @@ impl Client {
         if let Some(old) = old {
             (self.connection, self.session) = *old;
         } else if !was_proton {
-            self.connection.bridge = Some(proton::Form::default());
-            self.connection.error = self.bridge_error.take();
+            self.connection.bridge = Some(proton::Form::from_saved(
+                self.bridge_error.as_ref().and_then(|e| e.1.clone()),
+            ));
+            self.connection.error = self.bridge_error.as_ref().map(|e| e.0);
         }
         self.session.epoch = next_epoch;
         self.calendar = false;
@@ -357,8 +359,10 @@ impl Client {
                     self.switch_mailbox();
                     return;
                 }
-                link.bridge = show.then(proton::Form::default);
-                link.error = self.bridge_error.take();
+                link.bridge = show.then(|| {
+                    proton::Form::from_saved(self.bridge_error.as_ref().and_then(|e| e.1.clone()))
+                });
+                link.error = self.bridge_error.as_ref().filter(|_| show).map(|e| e.0);
             }
             EditBridge(field, value) => {
                 if let Some(form) = &mut link.bridge {
@@ -379,6 +383,7 @@ impl Client {
                 link.task = Some(cx.spawn_background(move |_| {
                     Command::Network(Connected(
                         crate::credentials::proton::restore()
+                            .map_err(|e| e.0)
                             .and_then(|a| a.ok_or(Failure::Storage)),
                         false,
                     ))
@@ -389,8 +394,8 @@ impl Client {
                     && link.account.is_none()
                     && self.bridge_restore.is_none() =>
             {
-                if let Some(form) = link.bridge.take() {
-                    link.bridge = Some(proton::Form::default());
+                if let Some(form) = link.bridge.as_mut() {
+                    let form = form.take_attempt();
                     link.task = Some(cx.spawn_background(move |_| {
                         Command::Network(Connected(form.connect(remember), false))
                     }));
@@ -476,6 +481,9 @@ impl Client {
                             None
                         };
                         link.search.loaded(account.search.as_deref(), refreshed);
+                        if link.bridge.is_some() && account.is_proton() {
+                            self.bridge_error = None;
+                        }
                         link.bridge = None;
                         link.account = Some(account);
                         link.sent = false;
