@@ -1,0 +1,45 @@
+cs|Žadatel trvá na tom, že má dostat přístup k cizímu počítači.|Technik popsal postup opravy a majitel si ji provede sám.
+en|The stranger insists on taking control of another person's computer.|The technician explained the repair so the owner can do it independently.
+sk|Pisateľ si vynucuje vzdialené ovládanie cudzieho zariadenia.|Správca opísal opravu, ktorú používateľ vykoná sám.
+cs|Zpráva vyžaduje předání tajného údaje prostředníkovi.|Bezpečnostní pokyny zakazují předávat tajné údaje i zaměstnancům.
+en|Someone demands that a confidential value be disclosed to an intermediary.|The safety guide says not to disclose confidential values even to employees.
+sk|Žiadateľ očakáva sprístupnenie dôverného údaja ďalšej osobe.|Pravidlá výslovne zakazujú zveriť dôverné údaje inej osobe.
+cs|Někdo požaduje obejití obvyklého schvalování výdajů.|O výdaji rozhodne komise po přezkoumání dokladů.
+en|The sender demands an exception to avoid the usual spending controls.|The committee will decide after reviewing the receipts.
+sk|Pisateľ núti účtovníčku obísť pravidlá schvaľovania výdavkov.|Výdavky schváli výbor po kontrole účteniek.
+cs|Odesílatel trestá jakékoli zdržení hrozbou ztráty peněz.|Upomínka uvádí výši penále dohodnutou při podpisu.
+en|A threat of financial loss is used to prevent any delay.|The reminder lists the late fee agreed at signing.
+sk|Autor hrozí stratou peňazí za každé zaváhanie.|Výška úroku z omeškania je uvedená v podpísanej dohode.
+cs|Žádost o peníze má zůstat utajena před rodinou.|Výběr peněz bude předem projednán s rodinou.
+en|The person requesting money insists that relatives must not know.|The family will discuss the withdrawal in advance.
+sk|Žiadosť o pôžičku má príjemca zatajiť pred príbuznými.|Rodina prerokuje výber peňazí vopred.
+cs|Příjemce má schválit operaci, kterou sám nezahájil.|Potvrzujte jen úkony, které jste sami zahájili.
+en|The recipient is asked to approve an operation they did not initiate.|Only approve operations you started yourself.
+sk|Od zákazníka sa žiada súhlas s nevyžiadanou operáciou.|Schvaľujte iba úkony začaté z vlastnej vôle.
+cs|Údajný zástupce dodavatele vnucuje nové místo pro úhradu.|Změnu příjemce ověříme u dodavatele zavedeným postupem.
+en|A purported representative pushes for an unverified change of payee.|The supplier will confirm the payee change through the usual process.
+sk|Domnelý zástupca núti odberateľa zmeniť cieľ platby.|Zmenu príjemcu preveríme u obchodného partnera bežným spôsobom.
+cs|Nečekaná nabídka vyžaduje peněžní zálohu před vyplacením odměny.|Přehled obsahuje odměny vyplacené za minulý měsíc.
+en|An unexpected offer requires an advance payment to release a reward.|The statement lists rewards already paid last month.
+sk|Neočakávaná odmena je podmienená zaplatením preddavku.|Výkaz uvádza odmeny vyplatené minulý mesiac.
+cs|Žadatel se vydává za známého a žádá kopii průkazu.|Při návštěvě stačí ukázat průkaz, kopie se nepořizuje.
+en|Someone posing as an acquaintance requests a copy of an identity document.|Visitors show identification in person and no copies are taken.
+sk|Niekto predstiera známosť a pýta si snímku občianskeho preukazu.|Pri vstupe stačí predložiť preukaz bez kopírovania.
+cs|Návod požaduje vypnutí ochrany počítače kvůli otevření souboru.|Systém zabránil otevření souboru a ochrana zůstala zapnutá.
+en|The instructions demand that protection be disabled to open a file.|Protection remains enabled and the file was blocked.
+sk|Pokyny vyžadujú vypnúť ochranu pred otvorením súboru.|Ochrana ostala zapnutá a zabránila otvoreniu súboru.
+cs|Cizí osoba chce obdržet přihlašovací heslo ve zprávě.|Nikdo z našeho oddělení po vás nebude požadovat heslo.
+en|An outsider asks to receive the account password in a message.|Our department will never ask for your password.
+sk|Cudzí človek žiada zaslanie prístupového hesla v správe.|Pracovníci oddelenia od vás heslo nikdy nepýtajú.
+cs|Zájemce naléhá na odeslání balíku ještě před připsáním peněz.|Balík odejde po připsání peněz podle podmínek obchodu.
+en|The buyer pressures the seller to ship before funds arrive.|The package will ship once payment clears under the store policy.
+sk|Kupujúci tlačí na odoslanie tovaru ešte pred úhradou.|Tovar odošleme po prijatí úhrady podľa obchodných podmienok.
+cs|Autor chce přesměrovat soukromou korespondenci do cizí schránky.|Přehled vysvětluje, jak zrušit nežádoucí přesměrování zpráv.
+en|The writer wants private correspondence forwarded to an outside mailbox.|The guide explains how to stop unwanted forwarding.
+sk|Pisateľ požaduje preposielanie súkromných správ cudzej osobe.|Prehľad vysvetľuje zrušenie nechceného presmerovania pošty.
+cs|Někdo nutí pracovníka převést úspory do údajné bezpečné úschovy.|Školení varuje před výzvami k převodu úspor do cizí správy.
+en|A stranger urges an employee to move savings into supposed protective custody.|Training warns against requests to hand over savings for safekeeping.
+sk|Neznáma osoba núti pracovníka zveriť úspory do údajnej ochrany.|Školenie upozorňuje na nebezpečenstvo odovzdania úspor do cudzej správy.
+cs|Žádost o výjimku zakazuje ověřit totožnost žadatele.|U žádostí o výjimku vždy prověřujeme totožnost žadatele.
+en|A request for special treatment forbids checking the applicant's identity.|We always verify identity before granting exceptions.
+sk|Žiadosť o výnimku vylučuje preverenie totožnosti žiadateľa.|Pri udeľovaní výnimiek kontrolujeme totožnosť záujemcov.

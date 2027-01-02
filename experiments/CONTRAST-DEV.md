@@ -25,6 +25,8 @@ Po prvním porovnání jsme doplnili dvě diagnostiky. Weighted_pair tlumí klad
 
 Kalibrace vybírá nejvyšší záchyt při nejvýše 5 % falešných poplachů na trénovací části. Krátké zprávy vynechávají vždy celé hodnocené téma, dlouhé přebírají odpovídající práh z krátké sady. Pilot vynechává celou rodinu. Přenos použije na celý pilot jediný práh spočítaný ze všech krátkých zpráv. Například INT8 ridge_pair tak klesne ze 60 na 40 zásahů. Rozpad podle jazyků, intervaly, počty chyb, prahy, pořadí a skóre s otisky zpráv jsou v JSON.
 
+[Navazující experiment s celými větami](ACTION-DEV.md) porovnává nové vzory, jejich kombinaci s weighted_pair a citlivost na zalomení textu.
+
 ## Opakování
 
 Připravte [lokální soubory včetně FP32](CONTEXT-DEV.md). Stačí Windows, Python 3.11 a již připravené ověřené archivy. Nepotřebujete účet. Pokud nemáte původní vývojovou sadu, vynechte parametr `--pilot`. Její generátor je v [revizi společného experimentu](https://github.com/robot1petra/petruv-mail-klient/blob/bff20c5cf40f1ebbea6df32e6ecf4edfdf5cb125/experiments/synthetic.py). Z jeho výstupu tento nástroj načítá pouze dva soubory dev s pevnými otisky.
