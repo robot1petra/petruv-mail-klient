@@ -1,7 +1,9 @@
 """Opt-in local A0 supervisor. No mailbox API, message files or network requests."""
 import argparse
 from concurrent.futures import Future, ThreadPoolExecutor
+import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -11,7 +13,56 @@ import tempfile
 # Run with python -I -B. Import only the adjacent trusted application modules.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from appcontainer import profile, run
-from minilm_box import stage, unique
+from minilm_box import ARCHIVES, stage, unique
+
+# The only persistent addition is the byte-identical public reference matrix.
+# A saved matrix cannot supply its own integrity metadata.
+BANK_SIZE = 15 * 2 * 20 * 384 * 4
+BANK_SHA = "9fa5df9bd5da60929cafee84a748c5685959ba9089c35751c1bd53e82db56eb0"
+RECIPE_SHA = "5dc8b465ea5387b36ba65d8d12f5aa2a13fbeaa56eff073eeb005350f77f9cfd"
+BANK_NAME = f"minilm-a0-{BANK_SHA[:16]}.f32"
+
+
+def recipe(root):
+    digest = hashlib.sha256()
+    for name in ("bank.py", "references-v1.txt", "minilm_worker.py", "minilm_cpu.py",
+                 "segments.py", "models.json"):
+        # Git may check the same sources out with either LF or CRLF.
+        data = (root / name).read_text(encoding="utf-8").encode()
+        digest.update(hashlib.sha256(data).digest())
+    for _, pin in sorted(ARCHIVES.items()):
+        digest.update(bytes.fromhex(pin))
+    return digest.hexdigest()
+
+
+def read_bank(path):
+    try:
+        if path.is_file() and path.stat().st_size == BANK_SIZE:
+            with path.open("rb") as stream:
+                data = stream.read(BANK_SIZE + 1)
+            if len(data) == BANK_SIZE and hashlib.sha256(data).hexdigest() == BANK_SHA:
+                return data
+    except OSError:
+        pass
+    return None
+
+
+def publish_bank(path, data):
+    if len(data) != BANK_SIZE or hashlib.sha256(data).hexdigest() != BANK_SHA:
+        return
+    try:
+        # Publish only a complete file. Never replace a file or link, even when
+        # two supervisors prepare the same version concurrently.
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            candidate = Path(tmp) / BANK_NAME
+            with candidate.open("xb") as stream:
+                stream.write(data)
+            # Windows rename fails when the destination already exists.
+            if sys.platform == "win32":
+                os.rename(candidate, path)
+    except OSError:
+        # Read-only model folder or a competing writer.
+        pass
 
 
 def result(raw):
@@ -28,23 +79,33 @@ def result(raw):
     return json.dumps(rows[0], allow_nan=False, separators=(",", ":")).encode("ascii")
 
 
-def prepare(root, sid):
-    # No message is sent for this one-time step. Only the 600 synthetic vectors
-    # are kept in the temporary runtime directory until the client exits.
-    vectors, _ = run(root/"python.exe",
-                     ["-I", "-B", "minilm_worker.py", "int8", "prepare-bank-v1"], sid)
-    if len(vectors) != 921600:
-        raise ValueError("unexpected reference size")
+def prepare(root, sid, models=None):
+    cache = None
+    if models is not None and recipe(root) == RECIPE_SHA:
+        cache = models / BANK_NAME
+    vectors = read_bank(cache) if cache else None
+    reused = vectors is not None
+    if not reused:
+        # No message has entered this worker. On a different CPU a fresh
+        # matrix may round differently. Use it for this run only.
+        vectors, _ = run(root/"python.exe",
+                         ["-I", "-B", "minilm_worker.py", "int8", "prepare-bank-v1"], sid)
+        if len(vectors) != BANK_SIZE:
+            raise ValueError("unexpected reference size")
+        if cache:
+            publish_bank(cache, vectors)
+    # Copy the bytes just verified, never grant the sandbox the model directory.
     with (root/"bank.f32").open("xb") as file:
         file.write(vectors)
+    return reused
 
 
-def serve(client, root, sid, *, check_bridge=False):
+def serve(client, root, sid, *, check_bridge=False, models=None):
     verified = False
     client.stdin.write(b"PM-A0-v1\n")
     client.stdin.flush()
     try:
-        prepare(root, sid)
+        prepare(root, sid, models)
         ready = True
     except Exception:
         ready = False
@@ -116,7 +177,7 @@ def main():
         stage(root, args.archives, args.models, identity, "int8")
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as client:
-            return serve(client, root, sid, check_bridge=args.check_bridge)
+            return serve(client, root, sid, check_bridge=args.check_bridge, models=args.models)
 
 
 if __name__ == "__main__":
