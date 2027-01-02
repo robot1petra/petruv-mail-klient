@@ -10,6 +10,8 @@ Multilingual MiniLM L12 v2 v provedení INT8 AVX2 porovnává úseky zprávy o n
 
 Pevný práh A0 je **0,180238**. Rozhoduje nejvyšší skóre z 15 témat včetně rovnosti. Při [ověření se střídáním sedmi rodin šablon](https://github.com/robot1petra/petruv-mail-klient/blob/22a6d2ceb55dc0fcf6891acd37e0e1d686d7ea27/experiments/FROZEN-PILOT.md) s povolenými 5 % falešných poplachů při kalibraci vyšel záchyt 44/90 (48,9 %) a 5/120 (4,2 %) falešných poplachů. Každá skupina měla svůj práh. Pevný práh vybraný na všech 210 umělých příkladech na stejných datech zachytil 45/90 při 5/120 falešných poplaších. To je výsledek ladění. Přesnost na reálné poště neznáme. Skóre není pravděpodobnost a výsledek pod prahem nepotvrzuje bezpečnost.
 
+[Párová kontrola kontextu](CONTEXT-DEV.md) porovnává A0 s dalšími způsoby vyhodnocení na krátkých i dlouhých umělých zprávách.
+
 ## Nový místní výpočet
 
 Na Windows x64 s AVX2, Pythonem 3.11 x64 a PowerShellem 7 spusťte z kořene důvěryhodné kopie projektu. Jen příprava souborů potřebuje síť. Manifest uvádí verze, zdroje, licence a SHA-256. Kód odmítne změněné archivy a modely. Při distribuci závislostí je potřeba znovu posoudit verze a licence.
@@ -19,7 +21,11 @@ New-Item -ItemType Directory -Force .build/minilm-offline,.build/ph-models | Out
 Invoke-WebRequest https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip -OutFile .build/minilm-offline/python-3.11.9-embed-amd64.zip
 python -m pip download --only-binary=:all: --no-deps --require-hashes -r experiments/wheels.txt -d .build/minilm-offline
 Get-Content experiments/models.json -Raw | ConvertFrom-Json | ForEach-Object {
-    foreach ($asset in $_) { Invoke-WebRequest $asset.url -OutFile (Join-Path .build/ph-models $asset.file) }
+    foreach ($asset in $_) {
+        if ($asset.file -ne 'minilm.onnx') {
+            Invoke-WebRequest $asset.url -OutFile (Join-Path .build/ph-models $asset.file)
+        }
+    }
 }
 ```
 

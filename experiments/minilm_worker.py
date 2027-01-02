@@ -21,6 +21,29 @@ def build_bank():
     return array.tobytes()
 
 
+def context_scores(encoder, texts):
+    import numpy as np
+    from bank import TAGS
+    from minilm_cpu import margins
+
+    refs = references(encoder)
+    negatives = np.vstack([refs[tag][1] for tag in TAGS])
+    rows = []
+    for text in texts:
+        row = []
+        for passage in (text, " ".join(text.splitlines())):
+            vectors = encoder.encode(passage)
+            original = margins(vectors, refs)
+            baseline = (vectors @ negatives.T).max(axis=1)
+            pooled = {tag: float(((vectors @ refs[tag][0].T).max(axis=1) - baseline).max())
+                      for tag in TAGS}
+            for scores in (original, pooled):
+                winner = max(TAGS, key=scores.get)
+                row.append([TAGS.index(winner), round(scores[winner], 6), len(vectors)])
+        rows.append(row)
+    return rows
+
+
 def analyze(encoder=None):
     from minilm_cpu import Encoder, margins
     # Load the model while the reader is idle, before consuming the single request.
@@ -33,6 +56,9 @@ def analyze(encoder=None):
     if (type(texts)!=list or not 1<=len(texts)<=1000 or
         any(type(t)!=str or not t.strip() or "\0" in t for t in texts)):
         raise ValueError()
+
+    if sys.argv[2:] == ["context-v1"]:
+        return context_scores(encoder, texts)
 
     if sys.argv[2:] in (["bank-v1"], ["reader-v1"]):
         import numpy as np
