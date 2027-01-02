@@ -33,6 +33,7 @@ pub(super) struct WorkingDraft {
 pub(super) struct Connection {
     bridge: Option<proton::Form>,
     pub checks: Arc<minilm::Cache>,
+    pub reports: reporting::State,
     pub writer: Option<Arc<crate::graph::drafts::Writer>>,
     watch: Option<alerts::Watch>,
     pub writing: Option<WorkingDraft>,
@@ -221,6 +222,7 @@ impl Client {
     pub(super) fn can_switch(&self) -> bool {
         let link = &self.connection;
         self.bridge_restore.is_none()
+            && !link.reports.pending()
             && link.task.is_none()
             && link.body_task.is_none()
             && link.resume_task.is_none()
@@ -456,6 +458,7 @@ impl Client {
                         }) {
                             link.writing = None;
                             link.writer = None;
+                            link.reports = Default::default();
                             link.checks = Default::default();
                             link.watch = None;
                         }

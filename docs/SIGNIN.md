@@ -24,6 +24,20 @@ Nová zpráva a přeposlání začínají s přihlašovací adresou. V odpovědi
 
 > Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro čtení zadejte adresu Outlook.com nebo adresu či přihlašovací jméno (UPN) pracovního nebo školního účtu Microsoft 365. Před načtením pošty a kalendáře se musí shodovat s mail nebo userPrincipalName v profilu Microsoft Graph. Klient používá jako primární adresu mail, při chybějící hodnotě UPN. Přístup k organizační schránce vyžaduje ověření na testovacím tenantu.
 
+## Ruční hlášení a přesun
+
+V otevřené zprávě Microsoftu použijte na liště **Nahlásit nebo přesunout**. Zkontrolujte účet, předmět a odesílatele. V Doručené poště, Archivu a vlastní složce lze zvolit spam nebo phishing. V Nevyžádané poště slouží **Není spam** k opravě klasifikace. Tato volba neodvolá již předaná data. Ve výsledcích hledání otevřete zprávu přímo v její složce. V režimu testu doručení, u Protonu, v konceptech, odeslaných a odstraněných zprávách není tato funkce dostupná.
+
+- **Nahlásit** požádá službu o vyhodnocení a přesun. K analýze může být předána zpráva i přílohy. Zpracování výlučně v EU ani směrování do konkrétní firemní schránky není ověřeno. V organizaci vyžadující konkrétní trasu funkci před ověřením správcem nepoužívejte.
+- **Jen přesunout** požádá o přesun do Nevyžádané pošty nebo zpět do Doručené pošty bez hlášení.
+- **Zrušit** zavře potvrzení bez žádosti o zápis. MiniLM ani kontrola odkazů nic neodesílají.
+
+Po potvrzení se otevře prohlížeč pro samostatné přihlášení s User.Read a Mail.ReadWrite. Klient neukládá obnovovací token této operace. Souhlas u Microsoftu může zůstat platný. Před zápisem se kontroluje ID účtu, primární adresa, neměnné ID zprávy a původní složka. Hlášení využívá [reportMessage](https://learn.microsoft.com/en-us/graph/api/message-reportmessage?view=graph-rest-1.0), samotný přesun [move](https://learn.microsoft.com/en-us/graph/api/message-move?view=graph-rest-1.0).
+
+Výsledek najdete v panelu příslušné zprávy. Přijetí hlášení ještě nepotvrzuje cílovou složku. Klient ji zkontroluje samostatně. Po zápisu obnovte seznam zpráv. Při nejasném výsledku se požadavek neopakuje. V rámci připojení klient další pokus pro stejnou zprávu a směr zablokuje. Po odpojení nebo restartu se místní historie nezachová.
+
+Ověření pomocí `scripts/Test-Reporting.ps1 -Exe .\petr-mail.exe -Lang cs` spouští jen vlastní umělé okno. Pro angličtinu změňte jazyk na en. Skutečné hlášení ani přesun na serveru nejsou součástí tohoto testu.
+
 ## Volitelné ukládání konceptu
 
 V editoru zvolte **Automaticky ukládat do Outlooku** pouze u zprávy, kterou chcete uložit do schránky. Microsoft může vyžádat souhlas s oprávněním Mail.ReadWrite. To umožňuje také měnit a mazat poštu. Tato funkce pouze zakládá a upravuje vlastní textový koncept. Odeslání není součástí tohoto oprávnění. Přístup pro zápis se uchovává v paměti odděleně od přihlášení pro čtení. Pro každý nový koncept zapněte ukládání samostatně.

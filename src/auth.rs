@@ -115,7 +115,7 @@ pub(crate) fn delivery_sign_in() -> Result<Grant, AuthError> {
 }
 
 #[cfg(windows)]
-pub(crate) fn draft_sign_in() -> Result<Grant, AuthError> {
+pub(crate) fn mail_write_sign_in() -> Result<Grant, AuthError> {
     run_flow(
         crate::connection::CLIENT_ID,
         Flow::Drafts,

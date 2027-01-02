@@ -526,6 +526,17 @@ impl Client {
         let read_only = self.session.active().read_only;
         let bar = if read_only {
             let mut actions = Vec::new();
+            if self.report_target(i).is_some() {
+                let name = l.pick("Nahlásit nebo přesunout", "Report or move");
+                actions.push(
+                    tool(Symbol::ReportHacked, name, false)
+                        .automation_id("OpenReport")
+                        .on_click(cx.message(Command::Reporting(reporting::Event::Open(
+                            self.analysis_key(i),
+                        ))))
+                        .tooltip(name),
+                );
+            }
             if item.folder == Folder::Drafts
                 && !self.parked_draft()
                 && self.connection.writing.is_none()
@@ -1056,6 +1067,9 @@ impl Client {
                     ))
                     .into(),
             );
+        }
+        if let Some(view) = self.report_panel(cx, i, item) {
+            return view;
         }
         let content = StackPanel::new()
             .spacing(if minilm::enabled() { 10. } else { 16. })
