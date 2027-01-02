@@ -636,7 +636,9 @@ impl Account {
             Source::Graph(session) => {
                 session.get(&self.data, |token| graph::attachments::list(token, &row.id))
             }
-            Source::Proton(..) => Err(GraphError::MailboxUnavailable),
+            Source::Proton(_, page) => page
+                .attachments(&row.id)
+                .map_err(|_| GraphError::InvalidData),
             Source::Local => graph::attachments::sample(false),
         }
     }

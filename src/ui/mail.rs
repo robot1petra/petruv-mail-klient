@@ -1475,9 +1475,14 @@ fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::Lis
                 .font_weight(FontWeight::SEMI_BOLD)
                 .into(),
             text(format!(
-                "{} {} · {} B",
+                "{} {} · {}{} B",
                 l.pick("Přípona", "Extension"),
                 suffix,
+                if entry.transfer_size {
+                    l.pick("po zakódování ", "encoded ")
+                } else {
+                    ""
+                },
                 entry.bytes
             ))
             .automation_id("AttachmentDetails")
@@ -1516,7 +1521,14 @@ fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::Lis
             reasons.push(reason);
         }
         if entry.oversized() {
-            reasons.push(l.pick("Překročen limit 25 MiB", "Exceeds 25 MiB limit"));
+            reasons.push(if entry.transfer_size {
+                l.pick(
+                    "Zakódovaná část přesahuje 25 MiB",
+                    "Encoded part exceeds 25 MiB",
+                )
+            } else {
+                l.pick("Překročen limit 25 MiB", "Exceeds 25 MiB limit")
+            });
         }
         if !reasons.is_empty() {
             rows.push(

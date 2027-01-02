@@ -57,6 +57,14 @@ fn local_tls_bridge() {
     assert_eq!(rows.len(), 1);
     assert!(rows[0].unread);
     assert_eq!(rows[0].subject, "Bridge test");
+    assert!(rows[0].attachment);
+    let list = page.attachments(&rows[0].id).unwrap();
+    assert_eq!(list.entries.len(), 1);
+    let file = &list.entries[0];
+    assert_eq!(file.name, "Agenda.pdf");
+    assert_eq!(file.extension.as_deref(), Some(".pdf"));
+    assert_eq!(file.bytes, 24000000);
+    assert!(file.transfer_size);
     assert_eq!(
         client.html(&page, &rows[0].id).unwrap(),
         "<p>Local test</p>"

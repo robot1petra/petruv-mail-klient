@@ -4,7 +4,9 @@ Jeden nativní klient pro Windows 11 x64. Používá Rust, Windows Reactor 0.101
 
 ## Proton Mail Bridge · zkušební verze
 
-Postup najdete v [návodu k přihlášení](docs/SIGNIN.md). K jednomu účtu Microsoft lze připojit jeden účet Bridge. Nabízí seznam složek, hledání v aktuální složce, čtení a odesílání prostého textu pod přihlašovací adresou. Koncept zůstává v paměti. Po návratu z editoru do pošty lze přepnout na druhý připojený účet a později pokračovat v původním konceptu. Současně lze mít rozepsaný jeden koncept. Přílohy, výběr aliasu, kalendář Protonu a změny příznaků nejsou dostupné. Úplná přejímka na skutečném Bridge dosud neproběhla.
+Postup najdete v [návodu k přihlášení](docs/SIGNIN.md). K jednomu účtu Microsoft lze připojit jeden účet Bridge. Nabízí seznam složek, hledání v aktuální složce, čtení a odesílání prostého textu pod přihlašovací adresou. Koncept zůstává v paměti. Po návratu z editoru do pošty lze přepnout na druhý připojený účet a později pokračovat v původním konceptu. Současně lze mít rozepsaný jeden koncept. Ukládání a přidávání příloh, výběr aliasu, kalendář Protonu a změny příznaků nejsou dostupné. Úplná přejímka na skutečném Bridge dosud neproběhla.
+
+Proton v seznamu označuje zprávy s přílohami podle struktury MIME. Při otevření žádá přes IMAP jen vybranou textovou část. Pro HTML a prostý text používá stejnou izolovanou čtečku. Názvy a velikosti souborů pocházejí z metadat Bridge. U kódovaných příloh je uvedena délka po zakódování. Ta se může lišit od velikosti původního souboru. Čtečka nezobrazuje náhledy těchto souborů. Pokud chybí podporovaná textová část, neotevře místo ní přílohu.
 
 [Spuštění a ověření na PC](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/WINDOWS-TEST.md) · [Přihlášení](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/SIGNIN.md) · [Testy čtečky](https://github.com/robot1petra/petruv-mail-klient/blob/main/docs/TESTING.md)
 

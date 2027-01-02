@@ -57,6 +57,8 @@ try{
     }
     [Console]::WriteLine("$($imap.LocalEndpoint.Port) $($smtp.LocalEndpoint.Port) $([Convert]::ToBase64String($public))")
     $header="From: Sample <sample@example.org>`r`nSubject: Bridge test`r`nContent-Type: text/html; charset=utf-8`r`n`r`n"
+    $single='("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 21 1)'
+    $mixed='((("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 8 1)("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 17 1) "ALTERNATIVE")("APPLICATION" "PDF" ("NAME" "Agenda.pdf") NIL NIL "BASE64" 24000000 NIL ("ATTACHMENT" ("FILENAME" "Agenda.pdf"))) "MIXED")'
     $steps=if($Paging){'first','second','stale','fresh','freshBody','changedAgain'}
     elseif($ReaderOnly){'verify','smtp','page','reset','reloaded','body'}
     else{'verify','smtp','page','body','send','wrong'}
@@ -111,9 +113,9 @@ try{
                             continue
                         }
                         if($step -eq 'freshBody'){
-                            $tag=Read-Command '^\w+ UID FETCH 51 .*BODY\.PEEK\[\]<0\.8388609>'
-                            $raw=$header+'<p>New generation</p>'
-                            Write-Reply "* 1 FETCH (UID 51 FLAGS () BODY[]<0> {$($raw.Length)}`r`n$raw)`r`n$tag OK done"
+                            $tag=Read-Command '^\w+ UID FETCH 51 \(UID BODY\.PEEK\[1\]<0\.8388609>\)$'
+                            $raw='<p>New generation</p>'
+                            Write-Reply "* 1 FETCH (UID 51 FLAGS () BODY[1]<0> {$($raw.Length)}`r`n$raw)`r`n$tag OK done"
                             continue
                         }
                         if($step -eq 'second'){
@@ -127,12 +129,12 @@ try{
                             $expected=51..2 -join ','
                             $ids=2..51
                         }
-                        $tag=Read-Command ('^\w+ UID FETCH '+$expected+' \(UID FLAGS BODY\.PEEK\[HEADER\]\)$')
+                        $tag=Read-Command ('^\w+ UID FETCH '+$expected+' \(UID FLAGS BODYSTRUCTURE BODY\.PEEK\[HEADER\]\)$')
                         $batch=[Text.StringBuilder]::new()
                         foreach($uid in $ids){
                             $raw=$header.Replace("Bridge test","Test $validity-$uid")
                             $flags=if($uid -eq 2){'\Seen'}else{''}
-                            [void]$batch.Append("* $uid FETCH (UID $uid FLAGS ($flags) BODY[HEADER] {$($raw.Length)}`r`n$raw)`r`n")
+                            [void]$batch.Append("* $uid FETCH (UID $uid FLAGS ($flags) BODYSTRUCTURE $single BODY[HEADER] {$($raw.Length)}`r`n$raw)`r`n")
                         }
                         Write-Reply "$batch$tag OK done"
                         continue
@@ -148,13 +150,13 @@ try{
                     if($step -in 'page','reloaded'){
                         $tag=Read-Command '^\w+ UID SEARCH ALL$'
                         Write-Reply "* SEARCH 42`r`n$tag OK done"
-                        $tag=Read-Command '^\w+ UID FETCH 42 .*BODY\.PEEK\[HEADER\]'
+                        $tag=Read-Command '^\w+ UID FETCH 42 \(UID FLAGS BODYSTRUCTURE BODY\.PEEK\[HEADER\]\)$'
                         $raw=$header
-                        $section='[HEADER]'
+                        $section="STRUCTURE $mixed BODY[HEADER]"
                     }else{
-                        $tag=Read-Command '^\w+ UID FETCH 42 .*BODY\.PEEK\[\]<0\.8388609>'
-                        $raw=$header+'<p>Local test</p>'
-                        $section='[]<0>'
+                        $tag=Read-Command '^\w+ UID FETCH 42 \(UID BODY\.PEEK\[1\.2\]<0\.8388609>\)$'
+                        $raw='<p>Local test</p>'
+                        $section='[1.2]<0>'
                     }
                     Write-Reply "* 1 FETCH (UID 42 FLAGS () BODY$section {$($raw.Length)}`r`n$raw)`r`n$tag OK done"
                 }

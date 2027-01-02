@@ -1,5 +1,6 @@
 //! Local Proton Mail Bridge. No configurable host, TLS fallback or protocol logging.
 mod inbox;
+mod mime;
 mod outgoing;
 pub use outgoing::Outgoing;
 #[cfg(test)]
@@ -17,6 +18,7 @@ pub enum Error {
     Offline,
     Certificate,
     Protocol,
+    BodyUnavailable,
     Authentication,
     Changed,
     Size,
