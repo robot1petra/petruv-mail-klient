@@ -1062,7 +1062,19 @@ function Assert-FormattedSelection {
         throw 'Missing formatted group.'
     }
     $element = $group[0]
-    if ($element.Current.ProcessId -ne $app.Id -or $element.Current.IsOffscreen) {throw 'Expected visible body.'}
+    # The independent link warning can push the paragraphs below the fold.
+    # Scroll the actual reader before requiring a visible native selection.
+    $script:stage = 'bringing both synthetic paragraphs into the reader viewport'
+    foreach ($percent in 0,10,20,30,40,50,60,70,80,90,100) {
+        if ($element.Current.ProcessId -ne $app.Id) { throw 'Wrong process.' }
+        $area = $element.Current.BoundingRectangle
+        $view = $body.Current.BoundingRectangle
+        if (!$element.Current.IsOffscreen -and !$area.IsEmpty -and $area.Height -gt 0 -and
+            $area.Top -ge $view.Top -and $area.Bottom -le $view.Bottom) { break }
+        if (!$scroll.Current.VerticallyScrollable -or $percent -eq 100) { throw 'Expected visible body.' }
+        $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,($percent+10))
+        Start-Sleep -Milliseconds 350
+    }
     $script:stage = 'reading the native range spanning two paragraphs'
     $tp = [System.Windows.Automation.TextPattern]
     $pattern = $element.GetCurrentPattern($tp::Pattern)
@@ -1980,6 +1992,9 @@ function Assert-UnsavedPrompt([string] $Reason, [switch] $Discard) {
     }
     Invoke-PilotButton 'CloseButton'
     [void](Wait-PilotControl 'LocalDraftStatus' -Absent 'PrimaryButton')
+    # WinUI removes the button before the dialog's Closed callback runs.
+    # Allow the close transition to finish before the next WM_CLOSE.
+    Start-Sleep -Milliseconds 500
     if ((Get-PilotElements 'DraftBody').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -cne 'LOCAL-ONLY-TEST') {
         throw 'Cancellation lost unsaved text.'
     }
