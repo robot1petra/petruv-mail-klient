@@ -6,6 +6,8 @@ Ve čtečce po ruční kontrole uvidíte při překročení nebo dosažení prah
 
 [Zmrazená sada 1 000 syntetických zpráv](HOLDOUT.md) má oddělené vstupy a štítky. Slouží pro závěrečné měření po uzavření konfigurací. Nepoužívejte ji ke kalibraci.
 
+[Porovnání A1 na vývojových datech](LOGISTIC-DEV.md) obsahuje postup, naměřená skóre pro přepočet bez modelu a citlivost na výběr trénovacích skupin. Čtečka nadále používá A0.
+
 ## Co skóre znamená
 
 Multilingual MiniLM L12 v2 v provedení INT8 AVX2 porovnává úseky zprávy o nejvýše 128 tokenech s 20 podvodnými a 20 běžnými formulacemi pro každé z 15 témat. Pro každý úsek odečte nejvyšší kosinovou podobnost s běžnými vzory od nejvyšší podobnosti s podvodnými. V každém tématu zobrazíme největší rozdíl ze všech úseků. Vzory vznikly kombinací čtyř dvojic formulací s pěti kontexty. Šest ilustrací v okně nepoužíváme jako test přesnosti.
