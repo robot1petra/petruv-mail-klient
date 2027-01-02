@@ -1,4 +1,6 @@
+import hashlib
 import io
+import tempfile
 import json
 import struct
 import sys
@@ -21,6 +23,64 @@ def reply(values):
 
 @unittest.skipUnless(sys.platform == "win32", "Windows supervisor")
 class ReaderTests(unittest.TestCase):
+    def test_recipe_matches_packaged_inputs(self):
+        self.assertEqual(reader.recipe(Path(reader.__file__).parent), reader.RECIPE_SHA)
+
+    def test_matrix_verified_before_use_and_never_granted_in_place(self):
+        data = b"v" * reader.BANK_SIZE
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(reader, "BANK_SHA", hashlib.sha256(data).hexdigest()), \
+                patch.object(reader, "recipe", return_value=reader.RECIPE_SHA) as recipe, \
+                patch.object(reader, "run", return_value=(data, None)) as worker:
+            folder = Path(tmp)
+            def stage(name):
+                root = folder/name
+                root.mkdir()
+                return reader.prepare(root, None, folder)
+            self.assertFalse(stage("initial"))
+            self.assertTrue(stage("hit"))
+            self.assertEqual(worker.call_count, 1)
+            stored = folder/reader.BANK_NAME
+            self.assertFalse(stored.samefile(folder/"hit"/"bank.f32"))
+            self.assertEqual((folder/"hit"/"bank.f32").read_bytes(), data)
+            recipe.return_value = "changed"
+            self.assertFalse(stage("different_model"))
+            self.assertEqual(worker.call_count, 2)
+            recipe.return_value = reader.RECIPE_SHA
+            for i, bad in enumerate((b"", data[:-1], data+b"x", b"x"+data[1:])):
+                stored.write_bytes(bad)
+                self.assertFalse(stage(str(i)))
+                self.assertEqual(stored.read_bytes(), bad)
+                self.assertEqual((folder/str(i)/"bank.f32").read_bytes(), data)
+            self.assertEqual(worker.call_count, 6)
+
+    def test_unknown_cpu_matrix_is_transient_and_readonly_folder_is_allowed(self):
+        data = b"0" * reader.BANK_SIZE
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(reader, "recipe", return_value=reader.RECIPE_SHA), \
+                patch.object(reader, "run", return_value=(data, None)):
+            models = Path(tmp)
+            root = models/"stage"
+            root.mkdir()
+            self.assertFalse(reader.prepare(root, None, models))
+            self.assertFalse((models/reader.BANK_NAME).exists())
+            root = models/"stage2"
+            root.mkdir()
+            with patch.object(reader, "BANK_SHA", hashlib.sha256(data).hexdigest()), \
+                    patch.object(reader.os, "rename", side_effect=PermissionError()):
+                self.assertFalse(reader.prepare(root, None, models))
+                self.assertEqual((root/"bank.f32").read_bytes(), data)
+            self.assertEqual(set(models.iterdir()), {root, models/"stage"})
+
+    def test_bad_worker_output_cannot_seed_model_directory(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(reader, "recipe", return_value=reader.RECIPE_SHA), \
+                patch.object(reader, "run", return_value=(b"short", None)):
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                reader.prepare(root, None, root)
+            self.assertFalse(list(root.iterdir()))
+
     def test_idle_process_is_signalled_before_stage_cleanup(self):
         with patch.object(appcontainer, "wait", side_effect=[258, 0]) as wait, \
                 patch.object(appcontainer, "api") as api:

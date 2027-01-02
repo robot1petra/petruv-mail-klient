@@ -73,6 +73,16 @@ Název [zámku Windows](https://learn.microsoft.com/en-us/windows/win32/api/sync
 
 Spouštěč připraví dočasné soubory runtime a vektory 600 umělých vzorů. Obsah vybrané zprávy předá pouze v paměti anonymními rourami do izolovaného procesu Windows AppContainer bez síťových schopností. Čtečka nezmění zprávu, neotevírá odkazy a na výpočet čeká na pozadí. Běžné spuštění EXE žádný model nespouští. Pro každou novou kontrolu se dopředu načte nový izolovaný proces. První kontrola i dvě rychlé kontroly za sebou mohou čekat na načtení. Po zavření klienta se ukončí i čekající proces.
 
+Při prvním spuštění A0 se vedle modelu může uložit `minilm-a0-9fa5df9bd5da6092.f32` (921 600 bajtů). Obsahuje výhradně vektory 600 syntetických vzorů. Je oddělený od uložených výsledků zpráv chráněných DPAPI. Před použitím se kontroluje otisk zdrojů výpočtu, délka a SHA-256 vektorů (`9fa5df9bd5da60929cafee84a748c5685959ba9089c35751c1bd53e82db56eb0`). Kontroly modelu a prostředí zůstávají aktivní. Pokud soubor chybí nebo nevyhoví, vektory se spočítají pro aktuální relaci. Existující soubor se nepřepisuje. Při zákazu zápisu nebo odlišných bajtech výsledku na jiném procesoru může být příprava pomalejší. Pro obnovení poškozeného souboru po zavření klienta smažte pouze uvedený soubor .f32.
+
+Měření z kořene repozitáře s připravenými offline soubory a novou výstupní složkou:
+
+```powershell
+python -I -B experiments/benchmark_bank.py .build/minilm-offline .build/ph-models .build/bank-comparison
+```
+
+Na testovacím Windows x64 v pěti dvojicích se střídáním pořadí klesl medián přípravy vektorů ze 7 826 na 12 ms a čas od začátku přípravy prostředí po první výsledek z 13,21 na 7,31 s. Měření používá dočasnou složku a ověřuje přesnou shodu všech 15 skóre na každé ze čtyř umělých zpráv. Čas zahrnuje načtení prostředí a ukončení prvního výpočetního procesu. Dobu čekání v GUI ani přesnost detekce tento test neměří.
+
 Test bez přihlášení s místním modelem spustíte přes `scripts\Test-A0.ps1 -Exe .\petr-mail.exe -Archives .build\minilm-offline -Models .build\ph-models -Lang cs` ve Windows PowerShellu 5.1. Pro anglické rozhraní použijte `-Lang en`.
 
 Použitý runtime zahrnuje CPython 3.11.9 (PSF), NumPy (BSD), ONNX Runtime (MIT), tokenizers (Apache-2.0) a packaging (Apache-2.0 nebo BSD). Pro kontrolu bez stažení modelu spusťte `python -B -m unittest discover -s experiments`. Kontrolu izolace spouští také Windows CI.
