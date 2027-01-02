@@ -118,8 +118,11 @@ try {
     if ($before -notmatch 'label\.example\s+[^\r\n]+target\.example$' -or $before -match '/check|hidden\.example') {
         throw 'Missing or unsafe technical warning'
     }
+    $blocked=(Find-PreviewControl ReaderSensitiveFields).Current.Name
+    if(!$blocked){throw 'Missing sensitive field warning'}
     [void](Find-PreviewControl A0Check)
     Open-MessageInspector
+    [void](Find-PreviewControl InspectorSensitiveFields $blocked)
     [void](Find-PreviewControl InspectorStatus)
     Close-MessageInspector
     Write-Output "PASS $Lang - message inspector before opt-in"
@@ -129,6 +132,8 @@ try {
     Write-Output "PASS MiniLM $Lang - automatic checks are opt-in"
     if ((Find-PreviewControl ReaderLinkMismatch).Current.Name -cne $before) {throw 'A0 changed the technical warning'}
     Write-Output "PASS MiniLM $Lang - independent link warning before and after A0"
+    [void](Find-PreviewControl ReaderSensitiveFields $blocked)
+    Write-Output "PASS MiniLM $Lang - sensitive field warning in reader and inspector independent of A0"
     if (!(Find-PreviewControl MiniAdvice).Current.Name) {throw 'Missing guidance'}
     $details=(Find-PreviewControl A0Details).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
     if ($details.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {throw 'Metrics initially expanded'}
@@ -150,7 +155,7 @@ try {
     Invoke-A0Control PilotMessage1
     [void](Find-PreviewControl PilotBody)
     $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-    foreach($id in 'MiniMargin','MiniDecision','A0Check','A0AutoOn','A0AutoOff','MiniAdvice','A0Details','ReaderLinkMismatch') {
+    foreach($id in 'MiniMargin','MiniDecision','A0Check','A0AutoOn','A0AutoOff','MiniAdvice','A0Details','ReaderLinkMismatch','ReaderSensitiveFields') {
         $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
         if ($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)) {throw 'Stale analysis on fallback'}
     }

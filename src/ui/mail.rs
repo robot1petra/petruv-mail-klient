@@ -1998,10 +1998,14 @@ fn reader_notices(blocks: &[crate::html::Block], l: Language, pieces: &mut Vec<V
     }
     for block in blocks.iter() {
         if let crate::html::Block::Inspection {
+            fields,
             entries,
             incomplete,
         } = block
         {
+            if let Some(notice) = fields.warning(l) {
+                pieces.push(address_warning("ReaderSensitiveFields", notice));
+            }
             if *incomplete {
                 pieces.push(incomplete_warning(l));
             }

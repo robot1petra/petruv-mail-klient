@@ -1408,6 +1408,12 @@ function Assert-WhiteLinks([switch] $LocalSample) {
     $actual += ' '+[char]183+' target.example'
     if (!$mismatch -or !$mismatch.Contains($caption) -or !$mismatch.EndsWith($actual) -or $mismatch -match 'hidden\.example|/check') { throw 'Incorrect technical warning.' }
     Write-Host 'PASS  Reader shows mismatched hosts before link review.'
+    if($LocalSample){
+        $fields=(Get-PilotElements 'ReaderSensitiveFields').Current.Name
+        $expected=if($Lang -eq 'cs'){'heslo, jednor'+[char]225+'zov'+[char]253+' k'+[char]243+'d'}else{'password, one-time code'}
+        if(!$fields -or !$fields.Contains($expected)){throw 'Missing independent sensitive field warning.'}
+        Write-Host 'PASS  Blocked password and one-time code fields are identified without AI.'
+    }
     Write-Host 'PASS  White-on-white text, concealed link, contrasting text and two visible link targets.'
     Write-Host 'PASS  Hidden sections and readable paragraphs remain separate.'
     $script:stage = 'checking copyable multi-paragraph text'

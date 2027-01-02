@@ -67,7 +67,7 @@ try{
     if($CheckA0){$header=$header.Replace('Subject: Bridge test',"Cc: office@work.example`r`nSubject: Bridge test")}
     $single='("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 21 1)'
     $mixed='((("TEXT" "PLAIN" ("CHARSET" "utf-8") NIL NIL "7BIT" 8 1)("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "7BIT" 17 1) "ALTERNATIVE")("APPLICATION" "PDF" ("NAME" "Agenda.pdf") NIL NIL "BASE64" 24000000 NIL ("ATTACHMENT" ("FILENAME" "Agenda.pdf"))) "MIXED")'
-    $bodyHtml=if($CheckA0){'<p>Local test</p><p style="color:white;background-color:white">HIDDEN-SAMPLE</p><p hidden>PRIVATE</p><blockquote>QUOTE</blockquote>'}else{'<p>Local test</p>'}
+    $bodyHtml=if($CheckA0){'<p>Local test</p><p style="color:white;background-color:white">HIDDEN-SAMPLE</p><p hidden>PRIVATE</p><form><input autocomplete="cc-number" value="SYNTHETIC-ONLY"></form><blockquote>QUOTE</blockquote>'}else{'<p>Local test</p>'}
     $mixed=$mixed.Replace('"7BIT" 17 1',('"7BIT" '+$bodyHtml.Length+' 1'))
     $steps=if($Paging){'first','second','stale','fresh','freshBody','changedAgain'}
     elseif($ReaderOnly){'verify','smtp','page','reset','reloaded','body'}

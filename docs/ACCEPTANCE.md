@@ -2,6 +2,12 @@
 
 Větev je určena pro vývojové ověření. Zelený běh sestavení nezastupuje přejímku PRD. Uvedené výsledky platí pro konkrétní zkoušku. Do veřejných protokolů nevkládejte poštu, adresy, autentizační data ani snímky živé schránky.
 
+## Kontrola citlivých polí v e-mailu
+
+V místní ukázce Pilot · 123 ověřte v češtině a angličtině samostatné upozornění na zablokovaná pole pro heslo a jednorázový kód. Stejná informace patří do přehledu inspektoru zprávy a zůstává dostupná bez AI. Test s místním simulátorem Bridge a přepínačem `-CheckA0` má rozpoznat pole platební karty bez předání jeho hodnoty modelu. Po změně zprávy se důvod nesmí přenést. Formulář je vždy neaktivní.
+
+Kontrola vychází z deklarovaných účelů polí input (typ password nebo údaje autocomplete). Nerozpoznává žádosti v obrázcích ani v samotném textu. Běžný formulář či cizí doména samy ke spuštění tohoto upozornění nestačí. Nepřítomnost upozornění nezaručuje bezpečnost zprávy.
+
 ## Doložené dílčí výsledky
 
 - Odeslání přes místní simulátor Proton Bridge prošlo ve Windows v obou jazycích, vždy zvlášť s potvrzením a s výpadkem po předání dat. Před posledním krokem simulátor odpověděl nejprve 451 a pak 550. V obou případech zůstal text v konceptu a další pokus vyžadoval kliknutí. Po 250 klient zavřel koncept. Po výpadku zůstalo odeslání blokované i po úpravě textu a opětovném otevření. Simulátor ověřil adresu odesílatele, příjemce, počet předání a nepřítomnost dalšího spojení IMAP během testu. Skutečné doručení a počet kopií v Odeslané poště placeného Protonu zbývá ověřit.

@@ -191,6 +191,17 @@ impl Client {
         {
             rows.push(text(reason).into());
         }
+        for block in blocks {
+            if let crate::html::Block::Inspection { fields, .. } = block
+                && let Some(warning) = fields.warning(l)
+            {
+                rows.push(
+                    text(warning)
+                        .automation_id("InspectorSensitiveFields")
+                        .into(),
+                );
+            }
+        }
         rows.push(
             text("AI / SLM")
                 .font_size(18.)
@@ -330,6 +341,7 @@ impl Client {
             if let crate::html::Block::Inspection {
                 entries,
                 incomplete,
+                ..
             } = block
             {
                 let reasons = entries

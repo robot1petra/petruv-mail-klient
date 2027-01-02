@@ -207,10 +207,15 @@ try {
         $reason=if($Lang -eq 'cs'){'zaměnitelné znaky'}else{'look-alike characters'}
         if((Find-PreviewControl MessageReplyTo).Current.Name -notlike "*$reason*example.org*examp1e.org*"){throw 'Missing technical warning before A0'}
         Write-Output "PASS $Lang - reader explains look-alike reply domain before A0"
+        $blocked=(Find-PreviewControl ReaderSensitiveFields).Current.Name
+        $kind=if($Lang -eq 'cs'){'údaje platební karty'}else{'payment card details'}
+        if(!$blocked.Contains($kind) -or $blocked.Contains('SYNTHETIC-ONLY')){throw 'Wrong sensitive field notice'}
         [void](Find-PreviewControl A0AutoOn)
         Invoke-A0Control A0Check
         [void](Find-PreviewControl MiniDecision)
         [void](Find-PreviewControl MiniAdvice)
+        [void](Find-PreviewControl ReaderSensitiveFields $blocked)
+        Write-Output "PASS $Lang - independent payment field warning survived A0 without revealing input value"
         Invoke-A0Control A0AutoOn
         [void](Find-PreviewControl A0AutoOff)
         Write-Output "PASS $Lang - isolated A0 received only the synthetic subject and visible body"

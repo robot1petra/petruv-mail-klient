@@ -92,6 +92,7 @@ impl std::fmt::Debug for Review {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Block {
     Inspection {
+        fields: crate::inspection::SensitiveFields,
         entries: Vec<crate::inspection::Finding>,
         incomplete: bool,
     },
@@ -1093,8 +1094,9 @@ pub(crate) fn convert(input: &str, l: Language) -> Vec<Block> {
             i += 1;
             keep
         });
-        if incomplete || !findings.entries.is_empty() {
+        if incomplete || !findings.entries.is_empty() || findings.fields != Default::default() {
             b.blocks.push(Block::Inspection {
+                fields: findings.fields,
                 entries: findings.entries,
                 incomplete,
             });
@@ -1782,7 +1784,7 @@ mod tests {
             let blocks = convert(&input, En);
             assert!(!plain(&blocks).contains("PRIVATE"), "{size}");
             assert_eq!(citation(&blocks), "First\nLast", "{size}");
-            assert!(blocks.iter().any(|b|matches!(b,Block::Inspection{entries,incomplete:false} if entries.iter().any(|e|e.text=="PRIVATE" && e.reason.contains("1 px")))),"{size}");
+            assert!(blocks.iter().any(|b|matches!(b,Block::Inspection{entries,incomplete:false,..} if entries.iter().any(|e|e.text=="PRIVATE" && e.reason.contains("1 px")))),"{size}");
         }
     }
 
@@ -1855,7 +1857,7 @@ mod tests {
         );
         assert!(!plain(&blocks).contains("HIDDEN"));
         assert_eq!(citation(&blocks).trim(), "Visible");
-        assert!(blocks.iter().any(|b|matches!(b,Block::Inspection{entries,incomplete:false} if entries.iter().any(|e|e.text.contains("HIDDEN")))));
+        assert!(blocks.iter().any(|b|matches!(b,Block::Inspection{entries,incomplete:false,..} if entries.iter().any(|e|e.text.contains("HIDDEN")))));
     }
 
     #[test]
@@ -2128,7 +2130,7 @@ mod tests {
             let text = citation(&blocks);
             assert!(!text.contains("PREVIEW") && !text.contains("example"));
             assert!(
-                matches!(blocks.last(),Some(Block::Inspection{entries,incomplete:false}) if entries.len()==1 && entries[0].preview)
+                matches!(blocks.last(),Some(Block::Inspection{entries,incomplete:false,..}) if entries.len()==1 && entries[0].preview)
             );
             let cells = blocks
                 .iter()
@@ -2640,7 +2642,7 @@ mod tests {
                 assert!(text.contains(expected), "{expected}");
             }
             assert!(
-                matches!(blocks.last(),Some(Block::Inspection{entries,incomplete:false}) if entries.len()==3 && entries.iter().all(|e|e.position>0 && !e.preview && e.text.contains("[U+")))
+                matches!(blocks.last(),Some(Block::Inspection{entries,incomplete:false,..}) if entries.len()==3 && entries.iter().all(|e|e.position>0 && !e.preview && e.text.contains("[U+")))
             );
         }
     }
@@ -2650,6 +2652,66 @@ mod tests {
         assert!(plain(&b).contains("a[U+200B]b"));
         assert!(matches!(b.last(),Some(Block::Inspection{entries,..}) if entries.len()==1));
     }
+    #[test]
+    fn blocked_sensitive_fields_are_independent_of_hidden_text_and_links() {
+        for lang in [Cs, En] {
+            let mut blocks = convert(
+                r#"<p>Notice</p><form action="https://unused.example/">
+                <input TYPE=PASSWORD name=PRIVATE-NAME value=PRIVATE-VALUE>
+                <input autocomplete="section-blue ONE-TIME-CODE">
+                <input autocomplete="billing cc-number"><input autocomplete=cc-csc>
+                </form>"#,
+                lang,
+            );
+            assert!(validate(&mut blocks));
+            assert_eq!(citation(&blocks), "Notice");
+            let wire = serde_json::to_string(&blocks).unwrap();
+            assert!(!wire.contains("PRIVATE-") && !wire.contains("unused.example"));
+            let Some(Block::Inspection {
+                fields, entries, ..
+            }) = blocks.last()
+            else {
+                panic!()
+            };
+            assert!(entries.is_empty());
+            let notice = fields.warning(lang).unwrap();
+            for label in [
+                lang.pick("heslo", "password"),
+                lang.pick("jednorázový kód", "one-time code"),
+                lang.pick("údaje platební karty", "payment card details"),
+            ] {
+                assert_eq!(notice.matches(label).count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn sensitive_form_evidence_is_structural() {
+        for html in [
+            "<input type=password>",
+            "<form hidden><input autocomplete=current-password></form>",
+            "<input autocomplete=new-password>",
+            "<input autocomplete=cc-csc>",
+            "<input autocomplete=one-time-code>",
+        ] {
+            assert!(convert(html, En).iter().any(
+                |b| matches!(b,Block::Inspection {fields,..} if fields.warning(En).is_some())
+            ));
+        }
+        for html in [
+            "<form action='https://outside.example'><input type=email><button>Subscribe</button></form>",
+            "<input type=hidden autocomplete=cc-number>",
+            "<input type=password readonly><input disabled autocomplete=one-time-code>",
+            "<input autocomplete=not-one-time-code><input autocomplete=off>",
+            "<template><input type=password></template>",
+            "<p>Password and one-time code</p><input placeholder='cc-number'>",
+        ] {
+            assert!(!convert(html, En).iter().any(
+                |b| matches!(b,Block::Inspection {fields,..} if fields.warning(En).is_some())
+            ));
+        }
+    }
+
     #[test]
     fn white_on_white_and_hidden_link_stay_out_of_body_and_quote() {
         for lang in [Cs, En] {
@@ -2931,6 +2993,7 @@ mod tests {
             let Some(Block::Inspection {
                 entries,
                 incomplete: false,
+                ..
             }) = blocks.last()
             else {
                 panic!("missing inspection")

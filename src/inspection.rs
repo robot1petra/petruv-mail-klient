@@ -13,8 +13,84 @@ pub struct Finding {
     pub text: String,
     pub preview: bool,
 }
+/// Only field purposes cross the reader boundary. Never collect field values,
+/// names, labels or submission destinations for this diagnostic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SensitiveFields {
+    password: bool,
+    code: bool,
+    card: bool,
+}
+
+impl SensitiveFields {
+    fn observe(&mut self, el: Element<'_>) {
+        if el.value().name() != "input"
+            || el.attr("disabled").is_some()
+            || el.attr("readonly").is_some()
+        {
+            return;
+        }
+        let kind = el.attr("type").unwrap_or("text").trim();
+        if [
+            "hidden", "button", "submit", "reset", "image", "radio", "checkbox", "file",
+        ]
+        .iter()
+        .any(|k| kind.eq_ignore_ascii_case(k))
+        {
+            return;
+        }
+        if el
+            .ancestors()
+            .filter_map(Element::wrap)
+            .take(64)
+            .any(|a| a.value().name() == "template")
+        {
+            return;
+        }
+        self.password |= kind.eq_ignore_ascii_case("password");
+        for token in el
+            .attr("autocomplete")
+            .unwrap_or_default()
+            .split_ascii_whitespace()
+        {
+            self.password |= token.eq_ignore_ascii_case("current-password")
+                || token.eq_ignore_ascii_case("new-password");
+            self.code |= token.eq_ignore_ascii_case("one-time-code");
+            self.card |=
+                token.eq_ignore_ascii_case("cc-number") || token.eq_ignore_ascii_case("cc-csc");
+        }
+    }
+
+    pub(crate) fn warning(self, lang: Language) -> Option<String> {
+        let mut fields = Vec::new();
+        if self.password {
+            fields.push(lang.pick("heslo", "password"));
+        }
+        if self.code {
+            fields.push(lang.pick("jednorázový kód", "one-time code"));
+        }
+        if self.card {
+            fields.push(lang.pick("údaje platební karty", "payment card details"));
+        }
+        if fields.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "{} · {}\n{}",
+            lang.pick("Zablokovaná pole", "Blocked fields"),
+            fields.join(", "),
+            lang.pick(
+                "Citlivé údaje nezadávejte z e-mailu. Otevřete službu přímo.",
+                "Do not enter sensitive details from an email. Open the service directly."
+            )
+        ))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Report {
+    pub fields: SensitiveFields,
     pub typography: HashMap<usize, Typography>,
     // Text-node addresses are valid only during this immutable DOM conversion.
     pub joins: HashMap<usize, usize>,
@@ -820,6 +896,8 @@ pub(crate) fn inspect(html: &Html, lang: Language) -> Report {
             report.suppressed.insert(key(html.root_element()));
             break;
         }
+        // A form hidden by the sender still contains a sensitive control.
+        report.fields.observe(el);
         let parent = el.parent().and_then(Element::wrap).map(key);
         if parent.is_some_and(|p| report.suppressed.contains(&p)) {
             report.suppressed.insert(key(el));
