@@ -21,6 +21,7 @@ pub(super) struct CachedRows {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Appearance {
+    theme: WindowTheme,
     interactive: bool,
     read_only: bool,
     selected: Option<usize>,
@@ -163,20 +164,12 @@ impl RowStyle {
                 .into(),
         ];
         if m.unread {
-            children.push(
-                inline("●")
-                    .font_size(11.)
-                    .foreground(ThemeBrush::AccentText)
-                    .into(),
-            );
+            children.push(inline("●").font_size(11.).foreground(AZURE).into());
         }
         if self.appearance.initials {
             children.push(
-                PersonPicture::new()
-                    .display_name(&from)
+                initials(&from, 32.)
                     .grid_column(1)
-                    .width(32.)
-                    .height(32.)
                     .vertical_alignment(VerticalAlignment::Center)
                     .into(),
             );
@@ -271,10 +264,10 @@ impl RowStyle {
             .content(Grid::new().columns([G::STAR, G::Auto]).children(actions));
         if selected {
             row = row
-                .border_brush(ThemeBrush::Accent)
+                .border_brush(AZURE)
                 .border_thickness(Thickness::new(3., 0., 0., 0.))
                 .padding(Thickness::new(0., 0., 0., 1.))
-                .background(ThemeBrush::CardBackground);
+                .background(selection(self.appearance.theme));
         }
         if let Some(name) = group {
             StackPanel::new()
@@ -373,6 +366,7 @@ impl Client {
             .into()
         } else {
             let appearance = Appearance {
+                theme: self.theme,
                 interactive,
                 read_only: a.read_only,
                 selected: a.selected,
@@ -707,10 +701,7 @@ impl Client {
                 .columns([G::Pixel(44.), G::STAR, G::Auto])
                 .column_spacing(6.)
                 .children((
-                    PersonPicture::new()
-                        .display_name(&m.name)
-                        .height(40.)
-                        .width(40.),
+                    initials(&m.name, 40.),
                     text(&m.name)
                         .automation_id("MessageDisplayName")
                         .automation_name(&m.name)
@@ -1565,6 +1556,42 @@ fn pane(bar: View, content: StackPanel, id: &str) -> View {
         ])
         .into()
 }
+fn file_size(bytes: u64, lang: Language) -> String {
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let (unit, divisor) = match bytes {
+        ..=999_949 => ("kB", 1000u128),
+        999_950..=999_949_999 => ("MB", 1_000_000),
+        _ => ("GB", 1_000_000_000),
+    };
+    let tenths = (u128::from(bytes) * 10 + divisor / 2) / divisor;
+    let whole = tenths / 10;
+    let digit = tenths % 10;
+    if digit == 0 {
+        format!("{whole} {unit}")
+    } else {
+        format!("{whole}{}{digit} {unit}", lang.pick(",", "."))
+    }
+}
+
+#[test]
+fn attachment_sizes_use_decimal_units_and_local_separator() {
+    for (bytes, cs, en) in [
+        (0, "0 B", "0 B"),
+        (999, "999 B", "999 B"),
+        (1000, "1 kB", "1 kB"),
+        (1536, "1,5 kB", "1.5 kB"),
+        (184000, "184 kB", "184 kB"),
+        (999950, "1 MB", "1 MB"),
+        (24000000, "24 MB", "24 MB"),
+        (u64::MAX, "18446744073,7 GB", "18446744073.7 GB"),
+    ] {
+        assert_eq!(file_size(bytes, Language::Cs), cs);
+        assert_eq!(file_size(bytes, Language::En), en);
+    }
+}
+
 fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::List, l: Language) {
     use crate::graph::attachments::Declaration;
     for entry in &list.entries {
@@ -1578,24 +1605,55 @@ fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::Lis
             .as_deref()
             .unwrap_or(l.pick("neurčena", "unknown"));
         let mut rows: Vec<View> = vec![
-            text(format!("{} · {}", kind, entry.name))
+            text(&entry.name)
                 .automation_id("AttachmentName")
+                .automation_name(format!("{kind} · {}", entry.name))
                 .font_weight(FontWeight::SEMI_BOLD)
                 .into(),
+        ];
+        let encoded = if entry.transfer_size {
+            l.pick("po zakódování ", "encoded ")
+        } else {
+            ""
+        };
+        let size = file_size(entry.bytes, l);
+        rows.push(
             text(format!(
-                "{} {} · {}{} B",
-                l.pick("Přípona", "Extension"),
-                suffix,
-                if entry.transfer_size {
-                    l.pick("po zakódování ", "encoded ")
+                "{}{encoded}{size}",
+                if entry.inline {
+                    l.pick("Vložená · ", "Inline · ")
                 } else {
                     ""
-                },
+                }
+            ))
+            .font_size(12.)
+            .opacity(0.78)
+            .automation_id("AttachmentDetails")
+            .automation_name(format!(
+                "{} {} · {encoded}{} B",
+                l.pick("Přípona", "Extension"),
+                suffix,
                 entry.bytes
             ))
-            .automation_id("AttachmentDetails")
             .into(),
-        ];
+        );
+        let mark = entry.extension.as_deref().map_or_else(
+            || "?".to_owned(),
+            |ext| ext.trim_start_matches('.').to_ascii_uppercase(),
+        );
+        let sheet = StackPanel::new()
+            .spacing(1.)
+            .vertical_alignment(VerticalAlignment::Center)
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .children((
+                icon(Symbol::Document).horizontal_alignment(HorizontalAlignment::Center),
+                text(mark)
+                    .automation_id("AttachmentType")
+                    .font_size(11.)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .max_width(68.)
+                    .horizontal_alignment(HorizontalAlignment::Center),
+            ));
         let mut reasons = Vec::new();
         if entry.suspicious {
             reasons.push(l.pick("Podezřelý název přílohy", "Suspicious attachment name"));
@@ -1650,12 +1708,24 @@ fn attachment_rows(pieces: &mut Vec<View>, list: &crate::graph::attachments::Lis
         }
         pieces.push(
             Border::new()
-                .background(ThemeBrush::CardBackground)
-                .border_thickness(1.)
-                .border_brush(ThemeBrush::CardStroke)
-                .corner_radius(6.)
-                .padding(10.)
-                .content(StackPanel::new().spacing(5.).children(rows))
+                .automation_id("AttachmentCard")
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .background(Color::argb(30, 128, 128, 128))
+                .corner_radius(8.)
+                .padding(Thickness::xy(12., 8.))
+                .content(
+                    Grid::new()
+                        .columns([G::Auto, G::STAR])
+                        .column_spacing(10.)
+                        .children((
+                            sheet,
+                            StackPanel::new()
+                                .grid_column(1)
+                                .vertical_alignment(VerticalAlignment::Center)
+                                .spacing(2.)
+                                .children(rows),
+                        )),
+                )
                 .into(),
         );
     }

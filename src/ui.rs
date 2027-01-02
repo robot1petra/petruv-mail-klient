@@ -253,6 +253,69 @@ fn subject(item: &Item, l: Language) -> &str {
         &item.mail.subject
     }
 }
+const AZURE: Color = Color::rgb(0, 120, 185);
+const PALE: Color = Color::rgb(223, 243, 255);
+const WHITE: Color = Color::rgb(255, 255, 255);
+
+fn selection(theme: WindowTheme) -> Color {
+    // System can switch at runtime. Over white this composites to #DFF3FF.
+    if theme == WindowTheme::Light {
+        PALE
+    } else {
+        Color::argb(32, 0, 159, 255)
+    }
+}
+
+fn initials(name: &str, size: f64) -> Border {
+    let mut parts = name.split_whitespace();
+    let mut letters = String::new();
+    for part in [parts.next(), parts.next_back()].into_iter().flatten() {
+        if let Some(ch) = part.chars().find(|c| c.is_alphanumeric()) {
+            letters.extend(ch.to_uppercase().take(1));
+        }
+    }
+    Border::new()
+        .width(size)
+        .height(size)
+        .corner_radius(size / 2.)
+        .background(PALE)
+        .content(
+            inline(letters)
+                .font_size(size * 0.39)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .foreground(Color::rgb(0, 91, 146))
+                .horizontal_alignment(HorizontalAlignment::Center),
+        )
+}
+
+fn mail_tab(label: &str, active: bool, theme: WindowTheme, callback: Callback<()>) -> View {
+    if !active {
+        return tab(label, Symbol::Mail, false, callback);
+    }
+    let ink = if theme == WindowTheme::Dark {
+        Color::rgb(112, 207, 255)
+    } else {
+        AZURE
+    };
+    Border::new()
+        .border_thickness(Thickness::new(0., 0., 0., 3.))
+        .border_brush(AZURE)
+        .content(
+            tool(Symbol::Mail, label, true).on_click(callback).content(
+                hbox(8.).children((
+                    FontIcon::new()
+                        .glyph("\u{e715}")
+                        .font_size(18.)
+                        .foreground(ink),
+                    inline(label)
+                        .foreground(ink)
+                        .font_weight(FontWeight::SEMI_BOLD),
+                )),
+            ),
+        )
+        .into()
+}
+
 fn tab(label: &str, symbol: Symbol, active: bool, callback: Callback<()>) -> View {
     let b = Border::new().content(tool(symbol, label, true).on_click(callback));
     if active {
@@ -1252,10 +1315,10 @@ impl Client {
                 .tooltip(label)
             });
         }
-        tabs.push(tab(
+        tabs.push(mail_tab(
             l.pick("Pošta", "Mail"),
-            Symbol::Mail,
             !self.calendar,
+            self.theme,
             cx.message(Command::Calendar(false)),
         ));
         tabs.push(tab(
@@ -1270,6 +1333,15 @@ impl Client {
             actions.push(
                 tool(Symbol::Add, new, self.width >= 550.)
                     .style(ButtonStyle::Accent)
+                    .background(AZURE)
+                    .resource_overrides(
+                        ResourceOverrides::new()
+                            .set("AccentButtonForeground", WHITE)
+                            .set("AccentButtonForegroundPointerOver", WHITE)
+                            .set("AccentButtonBackgroundPointerOver", Color::rgb(0, 100, 159))
+                            .set("AccentButtonBackgroundPressed", Color::rgb(0, 83, 133))
+                            .set("AccentButtonForegroundPressed", WHITE),
+                    )
                     .automation_id("Compose")
                     .on_click(self.act(cx, Action::Write))
                     .tooltip(new),
@@ -1519,7 +1591,19 @@ impl Client {
                                 } else {
                                     FontWeight::NORMAL
                                 }),
-                                inline(badge).grid_column(2).font_size(12.),
+                                Border::new()
+                                    .grid_column(2)
+                                    .background(AZURE)
+                                    .corner_radius(10.)
+                                    .vertical_alignment(VerticalAlignment::Center)
+                                    .padding(Thickness::xy(7., 2.))
+                                    .opacity(if count > 0 { 1. } else { 0. })
+                                    .content(
+                                        inline(badge)
+                                            .foreground(WHITE)
+                                            .font_size(12.)
+                                            .font_weight(FontWeight::SEMI_BOLD),
+                                    ),
                             )),
                     );
             }
@@ -1528,9 +1612,9 @@ impl Client {
                 .content(button.tooltip(&name));
             if selected {
                 row = row
-                    .background(ThemeBrush::CardBackground)
+                    .background(selection(self.theme))
                     .border_thickness(Thickness::new(3., 0., 0., 0.))
-                    .border_brush(ThemeBrush::Accent);
+                    .border_brush(AZURE);
             }
             rows.push(row.into());
         }

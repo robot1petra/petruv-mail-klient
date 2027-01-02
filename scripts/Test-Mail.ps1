@@ -1579,6 +1579,11 @@ function Assert-ExternalSample([string]$Theme) {
                 @('does not match','Cloud links','Outlook items','No specific file type')
             }
             if ($files.Count -ne 6 -or $alerts.Count -ne 4) { throw 'Incorrect attachment warning count.' }
+            $types = @(Get-PilotElements 'AttachmentType')
+            if ($types.Count -ne 6 -or $types[2].Current.Name -cne 'PDF' -or
+                $files[2].Current.Name.Length -lt 100 -or !$files[2].Current.Name.EndsWith('.pdf')) {
+                throw 'Missing file type or long attachment label.'
+            }
             Assert-TaggedAttachment '20260101-100000-123' -MixedSample
             foreach ($k in 0..3) {
                 if (!$alerts[$k].Current.Name.Contains($labels[$k])) { throw 'Unexpected attachment warning.' }
@@ -2109,6 +2114,7 @@ try {
             $fileSize = Wait-PilotControl 'AttachmentDetails'
             $stage = 'checking synthetic attachment metadata'
             if (!$fileLabel.Current.Name.EndsWith('Program porady.pdf') -or !$fileSize.Current.Name.EndsWith(".pdf $([char]0x00b7) 184000 B") -or (Get-PilotElements 'AttachmentWarning')) { throw 'Bad attachment metadata.' }
+            if ((Wait-PilotControl 'AttachmentType').Current.Name -cne 'PDF') { throw 'Missing PDF on file card.' }
             Write-Host 'PASS  Synthetic attachment name, extension and byte length.'
             Assert-WhiteLinks -LocalSample
             Assert-FormattedSelection
