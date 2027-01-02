@@ -44,14 +44,14 @@ def pilot(folder):
     return result
 
 
-def checked(raw, controls):
+def checked(raw, controls, methods=METHODS):
     if not raw or len(raw) > 65536:
         raise ValueError("Invalid response size")
     rows = json.loads(raw.decode("ascii"))
     if type(rows) != list or len(rows) != len(controls):
         raise ValueError("Invalid response count")
     for row, c in zip(rows, controls, strict=True):
-        if (type(row) != list or len(row) != len(METHODS)+1
+        if (type(row) != list or len(row) != len(methods)+1
                 or type(row[0]) != int or not (2 if c.long else 1) <= row[0] <= 128
                 or any(type(x) not in (int, float) or not -2 <= x <= 2 for x in row[1:])):
             raise ValueError("Invalid score")
@@ -89,14 +89,14 @@ def ordering(scores):
                 reversed=sum(x < 0 for x in delta))
 
 
-def compare(controls, rows, paired):
+def compare(controls, rows, paired, methods=METHODS):
     if len(set(controls)) != len(controls) or not paired.issubset(controls):
         raise ValueError("Missing or repeated controls")
     groups = {"short": [c for c in controls if c in paired and not c.long],
               "long": [c for c in controls if c in paired and c.long],
               "pilot": [c for c in controls if c not in paired]}
     result = {}
-    for i, method in enumerate(METHODS, 1):
+    for i, method in enumerate(methods, 1):
         all_scores = {c: row[i] for c, row in zip(controls, rows, strict=True)}
         subset = {name: {c: all_scores[c] for c in group}
                   for name, group in groups.items() if group}
