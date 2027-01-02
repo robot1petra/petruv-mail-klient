@@ -1,5 +1,12 @@
 # Requires an already remembered Microsoft test account. Never opens Microsoft mail or sends.
-param([Parameter(Mandatory)][string]$Exe,[ValidateSet("cs","en")][string]$Lang="cs",[switch]$Live)
+param(
+    [Parameter(Mandatory)][string]$Exe,
+    [ValidateSet("cs","en")][string]$Lang="cs",
+    [switch]$Live,
+    [switch]$CheckA0,
+    [string]$Archives,
+    [string]$Models
+)
 if(!$Live){throw "Specify -Live to test switching with an existing Microsoft test session."}
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName WindowsBase, UIAutomationTypes, UIAutomationClient
@@ -26,8 +33,35 @@ function Invoke-A0Control([string]$Id) {
     (Find-PreviewControl $Id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 $path=(Resolve-Path -LiteralPath $Exe).Path
-$app=Start-Process -FilePath $path -ArgumentList @('--lang',$Lang) -WindowStyle Hidden -PassThru
+$app=$null
+$hostProcess=$null
 try {
+    if($CheckA0) {
+        if(!$Archives -or !$Models){throw 'Specify -Archives and -Models for the isolated A0 test'}
+        $launcher=(Resolve-Path "$PSScriptRoot/../experiments/reader_a0.py").Path
+        $archivesPath=(Resolve-Path -LiteralPath $Archives).Path
+        $modelsPath=(Resolve-Path -LiteralPath $Models).Path
+        $argsList="-I -B `"$launcher`" `"$archivesPath`" `"$modelsPath`" --exe `"$path`" --lang $Lang --check-bridge"
+        $start=[Diagnostics.ProcessStartInfo]::new((Get-Command python.exe).Source)
+        $start.UseShellExecute=$false
+        $start.CreateNoWindow=$true
+        $start.Arguments=$argsList
+        $hostProcess=[Diagnostics.Process]::Start($start)
+        $end=[DateTime]::UtcNow.AddSeconds(120)
+        do {
+            if ($hostProcess.HasExited) {throw 'Local supervisor stopped'}
+            $children=Get-CimInstance Win32_Process -Filter "ParentProcessId=$($hostProcess.Id)" -Property ProcessId,ExecutablePath |
+                Where-Object { $_.ExecutablePath -eq $path }
+            foreach ($child in $children) {
+                $candidate=Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+                if ($candidate -and $candidate.Path -eq $path) {$app=$candidate;break}
+            }
+            if (!$app) { Start-Sleep -Milliseconds 500 }
+        } while (!$app -and [DateTime]::UtcNow -lt $end)
+        if (!$app) { throw 'No Bridge test client' }
+    }else{
+        $app=Start-Process -FilePath $path -ArgumentList @('--lang',$Lang) -WindowStyle Hidden -PassThru
+    }
     [void](Find-PreviewControl PilotLive)
     Write-Output "PASS $Lang - automatic Microsoft restore"
     Invoke-A0Control SwitchProvider
@@ -64,6 +98,7 @@ try {
     $info.RedirectStandardOutput=$true
     $info.RedirectStandardError=$true
     $info.Arguments='-NoProfile -NonInteractive -File "' + (Join-Path $PSScriptRoot 'Mock-Bridge.ps1') + '" -ReaderOnly'
+    if($CheckA0){$info.Arguments+=' -CheckA0'}
     $mock=[Diagnostics.Process]::Start($info)
     $line=$mock.StandardOutput.ReadLine()
     if($line -notmatch '^\d+ \d+ [a-zA-Z0-9+/=]+$'){throw 'Invalid simulator response'}
@@ -111,6 +146,13 @@ try {
     if((Find-PreviewControl AttachmentName).Current.Name -notlike '*Agenda.pdf'){throw 'Missing Bridge filename'}
     if((Find-PreviewControl AttachmentDetails).Current.Name -notlike '*.pdf*24000000 B'){throw 'Missing Bridge MIME transfer length'}
     Write-Output "PASS $Lang - Bridge attachment metadata without downloading file bytes"
+    if($CheckA0){
+        if((Find-PreviewControl PilotLive).Current.Name -notlike 'Proton Mail*test@example.org*'){throw 'Not a simulation'}
+        Invoke-A0Control A0Check
+        [void](Find-PreviewControl MiniDecision)
+        [void](Find-PreviewControl MiniAdvice)
+        Write-Output "PASS $Lang - isolated A0 received only the synthetic subject and visible body"
+    }
     Invoke-A0Control LocalReply
     [void](Find-PreviewControl BridgeSend)
     Invoke-A0Control KeepLocalDraft
@@ -126,5 +168,9 @@ try {
 } finally {
     if ($file){$file.Dispose()}
     if ($mock -and !$mock.HasExited) { [void]$mock.WaitForExit(22000) }
-    if (!$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(9000)){throw "Close timeout"}}
+    if($app -and !$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(9000)){throw "Close timeout"}}
+    if($hostProcess){
+        if(!$hostProcess.WaitForExit(30000) -or $hostProcess.ExitCode -ne 0){throw 'Bridge A0 supervisor failed'}
+        Write-Output "PASS $Lang - supervisor exited after exactly one validated request"
+    }
 }

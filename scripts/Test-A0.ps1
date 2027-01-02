@@ -33,7 +33,11 @@ $launcher=(Resolve-Path "$PSScriptRoot/../experiments/reader_a0.py").Path
 $archivesPath=(Resolve-Path -LiteralPath $Archives).Path
 $modelsPath=(Resolve-Path -LiteralPath $Models).Path
 $argsList="-I -B `"$launcher`" `"$archivesPath`" `"$modelsPath`" --exe `"$path`" --lang $Lang --self-test"
-$hostProcess=Start-Process -FilePath python.exe -ArgumentList $argsList -WindowStyle Hidden -PassThru
+$start=[Diagnostics.ProcessStartInfo]::new((Get-Command python.exe).Source)
+$start.UseShellExecute=$false
+$start.CreateNoWindow=$true
+$start.Arguments=$argsList
+$hostProcess=[Diagnostics.Process]::Start($start)
 $app=$null
 try {
     $end=[DateTime]::UtcNow.AddSeconds(120)
@@ -81,4 +85,8 @@ try {
         if (!$app.WaitForExit(7000)) {$app.Kill()}
     }
     if (!$hostProcess.WaitForExit(30000)) {throw 'Supervisor did not clean up'}
+    if ($hostProcess.ExitCode -ne 0) {throw 'A0 supervisor failed during shutdown'}
+    if ($app -and $app.HasExited -and $app.ExitCode -eq 0) {
+        Write-Output "PASS MiniLM $Lang - client and isolated supervisor closed cleanly"
+    }
 }

@@ -94,6 +94,18 @@ def metrics(handle):
     return dict(peak_working_set=mem.peak_working_set,peak_commit=mem.peak_commit,
                 cpu_ms=round((times[2].value+times[3].value)/10000,3))
 
+def finish_worker(process,job):
+    # Closing a kill-on-close job alone is asynchronous. Keep both handles
+    # until Windows releases the executable and DLL mappings in the stage.
+    status=wait(process,0)
+    if status==0:
+        return
+    if status!=258:
+        raise OSError("Cannot query isolated worker")
+    require(api(K,"TerminateJobObject",w.BOOL,P,D)(job,1))
+    if wait(process,5000)!=0:
+        raise OSError("Isolated worker did not stop")
+
 def run(exe,args,sid,timeout=120,payload=b"",stats=None,*,pending=None):
     if pending is not None and (payload or args!=["-I","-B","minilm_worker.py","int8","reader-v1"]):
         raise ValueError("Invalid pending request")
@@ -137,6 +149,7 @@ def run(exe,args,sid,timeout=120,payload=b"",stats=None,*,pending=None):
                        c.byref(startup),c.byref(proc)))
         stack.callback(close,proc.process)
         stack.callback(close,proc.thread)
+        stack.callback(finish_worker,proc.process,job)
         for f in (stdin,stdout,stderr):
             f.close()
         verify_token(proc.process,sid)
@@ -183,8 +196,7 @@ def run(exe,args,sid,timeout=120,payload=b"",stats=None,*,pending=None):
             t.start()
         status=wait(proc.process,int(timeout*1000))
         if status:
-            require(api(K,"TerminateJobObject",w.BOOL,P,D)(job,1))
-            wait(proc.process,5000)
+            finish_worker(proc.process,job)
         for t in threads:
             t.join(2)
         if status==258:
