@@ -10,6 +10,7 @@ use std::rc::Rc;
 mod connected;
 mod document;
 pub mod minilm;
+mod reporting;
 mod saving;
 mod spiral;
 mod unsaved;
@@ -18,6 +19,7 @@ use windows_reactor::{GridLength as G, *};
 #[derive(Clone)]
 pub enum Command {
     Network(connected::Request),
+    Reporting(reporting::Event),
     Resize(WindowSize),
     Logo(u64, usize),
     ImageLayout(u64, usize, bool),
@@ -291,6 +293,7 @@ impl Component for Client {
             self.review = None;
         }
         match cmd {
+            Command::Reporting(event) => self.report_event(event, cx),
             Command::Draft(saving::Job::Enable(epoch, _)) if epoch != self.session.epoch => {}
             Command::Draft(_)
                 if self

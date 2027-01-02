@@ -9,6 +9,8 @@ pub mod drafts;
 pub mod folders;
 #[cfg(any(test, windows))]
 pub(crate) mod images;
+#[cfg(windows)]
+pub mod reporting;
 
 use crate::mailbox::Folder;
 use std::io::Read;

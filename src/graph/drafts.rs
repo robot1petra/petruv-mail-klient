@@ -234,7 +234,7 @@ impl Writer {
         let access = if local {
             None
         } else {
-            let grant = crate::auth::draft_sign_in().map_err(|_| Failure::Permission)?;
+            let grant = crate::auth::mail_write_sign_in().map_err(|_| Failure::Permission)?;
             verify_renewed(&grant.access, &address, &owner).map_err(read_error)?;
             Some(grant.access)
         };

@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/6ef3d89f-a958-4421-ad4d-723357068c33
 
 Podívejte se, jak klient zobrazí HTML bez webového prohlížeče, odhalí skrytý pokyn pro umělou inteligenci a ukáže skutečný cíl odkazu ještě před kliknutím.
 
-Ukázka používá testovací data. V tomto sestavení je hlášení phishingu Microsoftu simulované a detekce skrytého obsahu zatím nepokrývá všechny případy.
+V ukázce a při spuštění s `--self-test` je hlášení simulované. V připojené poště Microsoftu vyžaduje [ruční hlášení](docs/SIGNIN.md#ruční-hlášení-a-přesun) výslovné potvrzení a jednorázový přístup k zápisu. Detekce skrytého obsahu zatím nepokrývá všechny případy.
 
 ## Experiment s rozpoznáváním phishingu
 
@@ -46,7 +46,7 @@ Pouze s parametrem `--test-delivery` je k dispozici [živý test odeslání sob�
 
 Používejte pouze testovací schránky s umělými daty. Balíček je nepodepsaný. Lze připojit jeden účet Microsoft a jeden účet Proton Mail. Zprávy a schůzky zůstávají v paměti. Při zapamatování se přihlašovací údaje obou poskytovatelů ukládají odděleně do Správce pověření Windows.
 
-U Microsoftu lze po dalším souhlasu ukládat textové koncepty. Odesílání běžných zpráv je v této verzi dostupné jen přes SMTP služby Bridge. Zatím chybí skutečné hlášení spamu, přidávání příloh, ukládání pošty offline a správa schůzek.
+U Microsoftu lze po dalším souhlasu ukládat textové koncepty. Odesílání běžných zpráv je v této verzi dostupné jen přes SMTP služby Bridge. Zatím chybí přidávání příloh, ukládání pošty offline a správa schůzek.
 
 Čtečka převádí HTML v odděleném procesu AppContainer na nativní odstavce, nadpisy a tabulky. Při selhání převodu může u Microsoftu požádat Graph o prostý text. U Protonu oznámí chybu čtení. Úplná detekce skrytého obsahu B12–B15 zatím chybí. Původní styly, přílohy ani vzdálené obrázky se neotevírají. Vstupy z pošty a kalendáře vždy považujte za nedůvěryhodné. Velké či nepodporované odpovědi klient odmítne. Při chybě kalendáře se zobrazí důvod místo prázdného týdne.
 
