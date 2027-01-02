@@ -2,6 +2,8 @@
 
 Ve schránce klikněte dole vedle upozornění na **MiniLM**. Prohlížeč funguje i bez účtu přes `petr-mail.exe --minilm --lang cs`. V běžném balíčku jsou jen pevné ukázky a jejich skóre. Model a interpret se nespouštějí při čtení pošty.
 
+Ve čtečce po ruční kontrole uvidíte při překročení nebo dosažení prahu téma a konkrétní doporučení. Například u žádosti o ověřovací kód vás klient upozorní, abyste ho nikomu nesdělovali. Téma je odhad podle podobnosti textu. Pod prahem se nezobrazuje potvrzení bezpečnosti. Číselné skóre a práh rozbalíte přes **Jak A0 hodnotí text**. Při změně zprávy se starší výsledek nepřenese na novou zprávu.
+
 ## Co skóre znamená
 
 Multilingual MiniLM L12 v2 v provedení INT8 AVX2 porovnává úseky zprávy o nejvýše 128 tokenech s 20 podvodnými a 20 běžnými formulacemi pro každé z 15 témat. Pro každý úsek odečte nejvyšší kosinovou podobnost s běžnými vzory od nejvyšší podobnosti s podvodnými. V každém tématu zobrazíme největší rozdíl ze všech úseků. Vzory vznikly kombinací čtyř dvojic formulací s pěti kontexty. Šest ilustrací v okně nepoužíváme jako test přesnosti.

@@ -14,6 +14,7 @@ pub enum Field {
 }
 
 pub(super) struct Form {
+    saved: Option<crate::credentials::proton::Saved>,
     user: String,
     certificate: String,
     secret: Zeroizing<String>,
@@ -26,6 +27,7 @@ pub(super) struct Form {
 impl Default for Form {
     fn default() -> Self {
         Self {
+            saved: None,
             user: String::new(),
             certificate: String::new(),
             secret: Zeroizing::default(),
@@ -38,6 +40,33 @@ impl Default for Form {
 }
 
 impl Form {
+    pub(super) fn from_saved(saved: Option<crate::credentials::proton::Saved>) -> Self {
+        let Some(settings) = saved else {
+            return Self::default();
+        };
+        Self {
+            user: settings.username.clone(),
+            imap: settings.imap.port.to_string(),
+            smtp: settings.smtp.port.to_string(),
+            imap_mode: settings.imap.mode,
+            smtp_mode: settings.smtp.mode,
+            saved: Some(settings),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn take_attempt(&mut self) -> Self {
+        Self {
+            saved: self.saved.clone(),
+            user: self.user.clone(),
+            certificate: self.certificate.clone(),
+            imap: self.imap.clone(),
+            smtp: self.smtp.clone(),
+            imap_mode: self.imap_mode,
+            smtp_mode: self.smtp_mode,
+            secret: std::mem::take(&mut self.secret),
+        }
+    }
     pub(super) fn change(&mut self, field: Field, value: String) {
         let toggle = |mode| {
             if mode == Mode::StartTls {
@@ -47,7 +76,8 @@ impl Form {
             }
         };
         match field {
-            Field::User => self.user = value,
+            Field::User if self.saved.is_none() => self.user = value,
+            Field::User => {}
             Field::Certificate => self.certificate = value,
             Field::Imap => self.imap = value,
             Field::Smtp => self.smtp = value,
@@ -62,6 +92,22 @@ impl Form {
 
     pub(super) fn connect(self, remember: bool) -> Result<Account, Failure> {
         let invalid = Failure::Bridge(Error::Configuration);
+        let imap = Endpoint {
+            port: self.imap.trim().parse().map_err(|_| invalid)?,
+            mode: self.imap_mode,
+        };
+        let smtp = Endpoint {
+            port: self.smtp.trim().parse().map_err(|_| invalid)?,
+            mode: self.smtp_mode,
+        };
+        if let Some(saved) = self.saved.as_ref() {
+            if !remember || self.secret.is_empty() != self.certificate.trim().is_empty() {
+                return Err(invalid);
+            }
+            if self.secret.is_empty() {
+                return saved.clone().repair(imap, smtp, None);
+            }
+        }
         let path = std::path::Path::new(self.certificate.trim().trim_matches('"'));
         if !path.is_absolute()
             || !matches!(path.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
@@ -74,17 +120,14 @@ impl Form {
             .take(16385)
             .read_to_end(&mut certificate)
             .map_err(|_| invalid)?;
+        if let Some(saved) = self.saved {
+            return saved.repair(imap, smtp, Some((certificate, self.secret)));
+        }
         let config = Config {
             username: self.user.trim().to_owned(),
             certificate,
-            imap: Endpoint {
-                port: self.imap.parse().map_err(|_| invalid)?,
-                mode: self.imap_mode,
-            },
-            smtp: Endpoint {
-                port: self.smtp.parse().map_err(|_| invalid)?,
-                mode: self.smtp_mode,
-            },
+            imap,
+            smtp,
         };
         let bridge = Bridge::new(config, self.secret).map_err(Failure::Bridge)?;
         crate::credentials::proton::connect(bridge, remember)
@@ -134,7 +177,12 @@ impl Form {
             title("Proton Mail Bridge").font_size(24.).into(),
             text(l.pick("Spusťte Bridge a použijte údaje z nastavení schránky. Nikdy nezadávejte hlavní heslo k Protonu.","Start Bridge and use its mailbox settings. Never enter your Proton account password.")).into(),
             Button::new().content(l.pick("Stáhnout Bridge","Download Bridge")).on_click(cx.message(Command::Network(Request::InstallBridge))).into(),
-            field(Field::User,"BridgeUser",user,&self.user).into(),
+            if self.saved.is_some() {
+                StackPanel::new().spacing(6.).children((
+                    title(&self.user).font_size(18.).automation_id("BridgeSavedUser"),
+                    text(l.pick("Pro opravu portů ponechte heslo i certifikát prázdné. Pro změnu přihlašovacích údajů vyplňte obě pole. Původní nastavení zůstane do úspěšného ověření.", "To repair ports, leave both password and certificate blank. To replace credentials, fill in both fields. Existing settings remain until verification succeeds.")),
+                )).into()
+            } else { field(Field::User,"BridgeUser",user,&self.user).into() },
             PasswordBox::new().placeholder_text(password).automation_name(password).automation_id("BridgePassword")
                 .on_password_changed(cx.callback(|s:Rc<str>|Command::Network(Request::BridgePassword(Arc::new(Zeroizing::new(s.to_string())))))).into(),
             text("IMAP · 127.0.0.1").into(),row("IMAP",&self.imap,Field::Imap,self.imap_mode,Field::ImapMode).into(),
@@ -143,32 +191,40 @@ impl Form {
         ];
         if let Some(e) = error {
             items.push(text(explain(e, l)).automation_id("BridgeError").into());
-            items.push(
-                Button::new()
-                    .automation_id("BridgeRetry")
-                    .content(l.pick("Zkusit uložené připojení znovu", "Retry saved connection"))
-                    .on_click(cx.message(Command::Network(Request::RetryBridge)))
-                    .into(),
-            );
+            if self.saved.is_some() {
+                items.push(
+                    Button::new()
+                        .automation_id("BridgeRetry")
+                        .content(l.pick("Zkusit uložené připojení znovu", "Retry saved connection"))
+                        .on_click(cx.message(Command::Network(Request::RetryBridge)))
+                        .into(),
+                );
+            }
         }
         items.push(
             Button::new()
                 .automation_id("BridgeRemember")
                 .style(ButtonStyle::Accent)
-                .content(l.pick(
-                    "Ověřit a zapamatovat ve Windows",
-                    "Verify and remember in Windows",
-                ))
+                .content(if self.saved.is_some() {
+                    l.pick("Ověřit a uložit změny", "Verify and save changes")
+                } else {
+                    l.pick(
+                        "Ověřit a zapamatovat ve Windows",
+                        "Verify and remember in Windows",
+                    )
+                })
                 .on_click(cx.message(Command::Network(Request::ConnectBridge(true))))
                 .into(),
         );
-        items.push(
-            Button::new()
-                .automation_id("BridgeOnce")
-                .content(l.pick("Ověřit a připojit jednorázově", "Verify and connect once"))
-                .on_click(cx.message(Command::Network(Request::ConnectBridge(false))))
-                .into(),
-        );
+        if self.saved.is_none() {
+            items.push(
+                Button::new()
+                    .automation_id("BridgeOnce")
+                    .content(l.pick("Ověřit a připojit jednorázově", "Verify and connect once"))
+                    .on_click(cx.message(Command::Network(Request::ConnectBridge(false))))
+                    .into(),
+            );
+        }
         ScrollViewer::new()
             .content(
                 Border::new()
@@ -180,4 +236,47 @@ impl Form {
             )
             .into()
     }
+}
+
+#[test]
+fn saved_settings_are_bound_to_identity_and_never_replay_a_typed_password() {
+    let saved = crate::credentials::proton::Saved::new(
+        1,
+        &Config {
+            username: "test@example.org".into(),
+            certificate: vec![1],
+            imap: Endpoint {
+                port: 3210,
+                mode: Mode::Implicit,
+            },
+            smtp: Endpoint {
+                port: 4567,
+                mode: Mode::StartTls,
+            },
+        },
+    );
+    let mut form = Form::from_saved(Some(saved));
+    form.change(Field::User, "other@example.org".into());
+    assert_eq!(form.user, "test@example.org");
+    assert_eq!(form.imap, "3210");
+    assert!(form.imap_mode == Mode::Implicit);
+    assert_eq!(form.smtp, "4567");
+    form.change(Field::Smtp, "7890".into());
+    form.password("synthetic");
+    let attempt = form.take_attempt();
+    assert!(form.secret.is_empty());
+    assert_eq!(form.smtp, "7890");
+    assert!(matches!(
+        attempt.connect(true),
+        Err(Failure::Bridge(Error::Configuration))
+    ));
+    form.change(Field::Certificate, "test.der".into());
+    assert!(matches!(
+        form.take_attempt().connect(true),
+        Err(Failure::Bridge(Error::Configuration))
+    ));
+    assert!(matches!(
+        form.connect(false),
+        Err(Failure::Bridge(Error::Configuration))
+    ));
 }

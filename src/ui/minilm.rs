@@ -124,6 +124,108 @@ fn peak(row: &Row) -> (usize, f64) {
     (n, row[n])
 }
 
+const ADVICE: [(&str, &str); 15] = [
+    (
+        "Nenechte se tlačit termínem. Požadavek si ověřte jinou cestou.",
+        "Take time to verify the request through another channel.",
+    ),
+    (
+        "Hrozbu zablokování si ověřte přímo v aplikaci služby.",
+        "Check any threat of suspension in the service’s own app.",
+    ),
+    (
+        "Ověřte si pokyn u dané osoby přes známý kontakt.",
+        "Check the instruction with the person using a known contact.",
+    ),
+    (
+        "Žádost o utajení proberte s důvěryhodnou osobou.",
+        "Discuss any request for secrecy with someone you trust.",
+    ),
+    (
+        "Přihlaste se přímo v aplikaci služby. Odkaz ze zprávy vynechte.",
+        "Sign in through the service’s own app. Skip the link in the message.",
+    ),
+    (
+        "Nikomu nesdělujte ověřovací kód. Cizí přihlášení zamítněte.",
+        "Never share a verification code. Decline sign-ins you didn’t start.",
+    ),
+    (
+        "Před platbou ověřte příjemce na známém telefonním čísle.",
+        "Before paying, call the recipient on a known number.",
+    ),
+    (
+        "Změnu čísla účtu potvrďte přes dříve uložený kontakt.",
+        "Confirm changed bank details using a contact you already have.",
+    ),
+    (
+        "Srovnejte fakturu s objednávkou a ověřte účet příjemce.",
+        "Match the invoice to your order and verify the payee’s account.",
+    ),
+    (
+        "Kódy poukazů neposílejte. Žádost ověřte telefonicky.",
+        "Keep voucher codes private. Verify the request by phone.",
+    ),
+    (
+        "Zásilku zkontrolujte přímo u dopravce bez odkazu ze zprávy.",
+        "Check the delivery directly with the carrier without using the message link.",
+    ),
+    (
+        "Sdílený dokument vyhledejte přímo v úložišti.",
+        "Look for the shared document directly in your storage app.",
+    ),
+    (
+        "Za převzetí výhry předem neplaťte ani nezadávejte údaje karty.",
+        "Don’t pay in advance or enter card details to claim a prize.",
+    ),
+    (
+        "Vzdálený přístup nepovolujte. Kontaktujte podporu oficiální cestou.",
+        "Don’t grant remote access. Contact support through an official channel.",
+    ),
+    (
+        "QR kód neskenujte. Otevřete službu přímo v její aplikaci.",
+        "Skip the QR code. Open the service’s own app directly.",
+    ),
+];
+
+fn reader_guidance(row: &Row, lang: Language) -> (String, &'static str) {
+    let (n, score) = peak(row);
+    if score < THRESHOLD {
+        return (
+            lang.pick("A0 · Bez výrazné shody", "A0 · No strong match")
+                .to_owned(),
+            lang.pick(
+                "Model může podvod přehlédnout. Ověřte odesílatele a odkazy.",
+                "The model can miss fraud. Check the sender and links.",
+            ),
+        );
+    }
+    let (cs, en) = ADVICE[n];
+    (
+        format!(
+            "{} · {}",
+            lang.pick("Možný phishing", "Possible phishing"),
+            lang.pick(TAGS[n].0, TAGS[n].1)
+        ),
+        lang.pick(cs, en),
+    )
+}
+
+#[test]
+fn reader_advice_only_names_matching_topics_in_both_languages() {
+    for lang in [Language::Cs, Language::En] {
+        let mut row = [THRESHOLD - 0.000001; 15];
+        let neutral = reader_guidance(&row, lang);
+        for n in 0..15 {
+            row[n] = THRESHOLD;
+            let (title, action) = reader_guidance(&row, lang);
+            assert!(title.ends_with(lang.pick(TAGS[n].0, TAGS[n].1)));
+            assert!(!action.is_empty() && action != neutral.1);
+            row[n] = 0.;
+            assert_eq!(reader_guidance(&row, lang), neutral);
+        }
+    }
+}
+
 pub(super) fn reader_verdict(row: &Row, lang: Language) -> View {
     decision(row, lang, true)
 }
@@ -167,23 +269,26 @@ fn decision(row: &Row, lang: Language, compact: bool) -> View {
         lang.pick("práh", "threshold"),
         format_score(THRESHOLD)
     );
-    let title = if compact {
-        format!("{} · {title}", lang.pick("Experiment A0", "A0 experiment"))
+    let (title, help) = if compact {
+        reader_guidance(row, lang)
     } else {
-        title.to_owned()
+        (title.to_owned(), help)
     };
-    let help = if !compact {
-        help
-    } else if flagged {
-        lang.pick(
-            "Ověřte odesílatele a cíl odkazu jinou cestou.",
-            "Verify the sender and link destination independently.",
-        )
+    let detail = text(metrics)
+        .automation_id("MiniMargin")
+        .font_size(if compact { 12. } else { 14. });
+    let details: View = if compact {
+        Expander::new()
+            .automation_id("A0Details")
+            .header(text(lang.pick("Jak A0 hodnotí text", "How A0 scores text")).is_text_selection_enabled(false))
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
+            .content(StackPanel::new().spacing(4.).children((
+                detail,
+                text(lang.pick("Podobnost s ukázkami není pravděpodobnost podvodu. Model neověřuje odesílatele ani přílohy.", "Similarity to examples is not a probability of fraud. The model cannot verify senders or attachments.")).font_size(12.),
+            )))
+            .into()
     } else {
-        lang.pick(
-            "Model může podvod přehlédnout. Ověřte odkazy.",
-            "The model can miss fraud. Check the links.",
-        )
+        detail.into()
     };
     Border::new()
         .padding(if compact { 8. } else { 12. })
@@ -201,10 +306,10 @@ fn decision(row: &Row, lang: Language, compact: bool) -> View {
                         .automation_id("MiniDecision")
                         .font_weight(FontWeight::SEMI_BOLD)
                         .font_size(if compact { 15. } else { 17. }),
-                    text(metrics)
-                        .automation_id("MiniMargin")
-                        .font_size(if compact { 12. } else { 14. }),
-                    text(help).font_size(if compact { 13. } else { 14. }),
+                    text(help)
+                        .automation_id("MiniAdvice")
+                        .font_size(if compact { 13. } else { 14. }),
+                    details,
                 )),
         )
         .into()

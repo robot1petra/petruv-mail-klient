@@ -53,13 +53,17 @@ try {
     Invoke-A0Control PilotMessage0
     Invoke-A0Control A0Check
     [void](Find-PreviewControl MiniDecision)
+    if (!(Find-PreviewControl MiniAdvice).Current.Name) {throw 'Missing guidance'}
+    $details=(Find-PreviewControl A0Details).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($details.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) {throw 'Metrics initially expanded'}
+    $details.Expand()
     $v=(Find-PreviewControl MiniMargin).Current.Name
     if (!$v.Replace(',','.').EndsWith('0.180238')) { throw 'Unexpected cutoff' }
     Write-Output "PASS MiniLM $Lang - isolated reader decision and fixed A0 cutoff"
     Invoke-A0Control PilotMessage1
     [void](Find-PreviewControl PilotBody)
     $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-    foreach($id in 'MiniMargin','MiniDecision','A0Check','A0Busy') {
+    foreach($id in 'MiniMargin','MiniDecision','A0Check','MiniAdvice','A0Details') {
         $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
         if ($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)) {throw 'Stale analysis on fallback'}
     }
@@ -67,6 +71,8 @@ try {
     Invoke-A0Control PilotMessage0
     Invoke-A0Control A0Check
     [void](Find-PreviewControl MiniDecision)
+    $details=(Find-PreviewControl A0Details).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($details.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed) { $details.Expand() }
     if ((Find-PreviewControl MiniMargin).Current.Name -ne $v) {throw 'Inconsistent score after reopening'}
     Write-Output "PASS MiniLM $Lang - consistent result after reopening"
 } finally {
