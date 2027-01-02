@@ -80,6 +80,7 @@ pub enum Request {
     BridgePassword(Arc<zeroize::Zeroizing<String>>),
     ConnectBridge(bool),
     RetryBridge,
+    RetryBody(u64, u64, usize),
     BridgeRestored(crate::credentials::proton::Restoration),
     Switch(u64),
     InstallBridge,
@@ -655,6 +656,25 @@ impl Client {
                 }));
             }
             _ if !link.directories.is_empty() => {}
+            RetryBody(epoch, request, index)
+                if epoch == self.session.epoch
+                    && request == link.body_request
+                    && link.body_task.is_none()
+                    && matches!(
+                        link.body_error,
+                        Some(Failure::Bridge(crate::bridge::Error::Offline))
+                    )
+                    && link.account.as_ref().is_some_and(Account::is_proton)
+                    && !link
+                        .writing
+                        .as_ref()
+                        .is_some_and(|d| d.visible || d.sending.is_some())
+                    && !self.calendar
+                    && !self.session.accounts.is_empty()
+                    && self.session.active().selected == Some(index) =>
+            {
+                self.load_body(index, cx);
+            }
             ShowInline(epoch, request, index)
                 if epoch == self.session.epoch
                     && request == link.body_request
@@ -1223,7 +1243,14 @@ impl Client {
                 ))
                 .into();
         }
-        let refresh = l.pick("Obnovit", "Refresh");
+        let refresh = if matches!(
+            self.connection.error,
+            Some(Failure::Bridge(crate::bridge::Error::Offline))
+        ) {
+            l.pick("Zkusit obnovit", "Retry refresh")
+        } else {
+            l.pick("Obnovit", "Refresh")
+        };
         let leave = l.pick("Odpojit", "Disconnect");
         let labels = self.width >= 650.;
         let epoch = self.session.epoch;
@@ -1474,6 +1501,7 @@ impl Client {
                     Failure::Read(GraphError::Throttled) => "PilotListThrottled",
                     Failure::Read(GraphError::Service) => "PilotListServiceError",
                     Failure::Read(GraphError::InvalidData) => "PilotListInvalidData",
+                    Failure::Bridge(crate::bridge::Error::Offline) => "BridgeOffline",
                     _ => "PilotListError",
                 }
             } else if self.connection.refreshed {

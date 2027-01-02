@@ -1021,6 +1021,23 @@ impl Client {
                 );
             } else if let Some(error) = self.connection.body_error {
                 pieces.push(warning(connected::explain(error, l).to_owned()));
+                if matches!(
+                    error,
+                    crate::connection::Failure::Bridge(crate::bridge::Error::Offline)
+                ) {
+                    pieces.push(
+                        Button::new()
+                            .automation_id("BridgeRetryBody")
+                            .content(l.pick("Načíst zprávu znovu", "Retry message"))
+                            .is_enabled(self.connection.task.is_none())
+                            .on_click(cx.message(Command::Network(connected::Request::RetryBody(
+                                self.session.epoch,
+                                self.connection.body_request,
+                                i,
+                            ))))
+                            .into(),
+                    );
+                }
             } else {
                 plain_notices(&item.plain_locations, l, &mut pieces);
                 let body = if item.body.trim().is_empty() {

@@ -32,6 +32,13 @@ function Find-PreviewControl([string]$Id,[string]$Name='') {
 function Invoke-A0Control([string]$Id) {
     (Find-PreviewControl $Id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
+function Wait-BridgeSignal([string]$Expected) {
+    $line=$mock.StandardOutput.ReadLineAsync()
+    if(!$line.Wait(15000) -or $line.Result -cne $Expected){throw "Missing simulator signal $Expected"}
+}
+function Get-DraftValue([string]$Id) {
+    (Find-PreviewControl $Id).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+}
 $path=(Resolve-Path -LiteralPath $Exe).Path
 $app=$null
 $hostProcess=$null
@@ -109,7 +116,8 @@ try {
     $info.CreateNoWindow=$true
     $info.RedirectStandardOutput=$true
     $info.RedirectStandardError=$true
-    $info.Arguments='-NoProfile -NonInteractive -File "' + (Join-Path $PSScriptRoot 'Mock-Bridge.ps1') + '" -ReaderOnly'
+    $info.RedirectStandardInput=$true
+    $info.Arguments='-NoProfile -NonInteractive -File "' + (Join-Path $PSScriptRoot 'Mock-Bridge.ps1') + '" -ReaderOnly -Recovery'
     if($CheckA0){$info.Arguments+=' -CheckA0'}
     $mock=[Diagnostics.Process]::Start($info)
     $line=$mock.StandardOutput.ReadLine()
@@ -156,8 +164,21 @@ try {
         if($root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)){throw 'Reused UID was selected automatically'}
     }
     Write-Output "PASS $Lang - changed UIDVALIDITY refreshed the list without opening the reused UID"
+    Wait-BridgeSignal down-reloaded
     Invoke-A0Control PilotMessage0
+    $retryLabel=if($Lang -eq 'cs'){'Načíst zprávu znovu'}else{'Retry message'}
+    [void](Find-PreviewControl BridgeRetryBody $retryLabel)
+    foreach($id in 'PilotBody','MiniDecision','A0Check','LocalReply'){
+        $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+        $element=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)
+        if($element -and ($id -ne 'LocalReply' -or $element.Current.IsEnabled)){throw "Unavailable body exposed $id"}
+    }
+    $mock.StandardInput.WriteLine('resume')
+    Wait-BridgeSignal ready-reloaded
+    Invoke-A0Control BridgeRetryBody
     [void](Find-PreviewControl PilotBody)
+    Wait-BridgeSignal down-body
+    Write-Output "PASS $Lang - retry recovered the selected message after a Bridge outage"
     [void](Find-PreviewControl ReaderBridgeProfile $badge)
     Write-Output "PASS $Lang - simulated Bridge HTML in isolated reader"
     if((Find-PreviewControl AttachmentName).Current.Name -notlike '*Agenda.pdf'){throw 'Missing Bridge filename'}
@@ -187,7 +208,24 @@ try {
     [void](Find-PreviewControl DraftFrom ($chosen+' '+[char]183+' office@work.example'))
     if(!(Find-PreviewControl BridgeSend).Current.IsEnabled){throw 'Send unavailable after selecting a sender'}
     Write-Output "PASS $Lang - explicit sender selection changed the visible From field"
+    $to=Get-DraftValue DraftTo
+    if($to -notlike '*sample@example.org*'){throw 'Unexpected reply recipient'}
+    Set-TestField DraftBody 'Local recovery test'
+    if((Get-DraftValue DraftBody) -cne 'Local recovery test'){throw 'Draft edit failed'}
     Invoke-A0Control KeepLocalDraft
+    [void](Find-PreviewControl ResumeLocalDraft)
+    Invoke-A0Control PilotRefresh
+    [void](Find-PreviewControl BridgeOffline)
+    [void](Find-PreviewControl PilotBody)
+    [void](Find-PreviewControl ResumeLocalDraft)
+    Write-Output "PASS $Lang - failed refresh preserved the reader and local draft"
+    $mock.StandardInput.WriteLine('resume')
+    Wait-BridgeSignal ready-body
+    Invoke-A0Control PilotRefresh
+    [void](Find-PreviewControl PilotRefreshed)
+    [void](Find-PreviewControl PilotBody)
+    if(!$mock.WaitForExit(15000) -or $mock.ExitCode -ne 0){throw 'Bridge recovery protocol failed'}
+    Write-Output "PASS $Lang - refresh reloaded the page and same message after reconnect"
     Invoke-A0Control SwitchProvider
     [void](Find-PreviewControl PilotLive)
     if((Find-PreviewControl PilotLive).Current.Name -like 'Proton Mail*'){throw 'Switch to Microsoft failed'}
@@ -198,6 +236,8 @@ try {
     [void](Find-PreviewControl DraftBridgeProfile $badge)
     Write-Output "PASS $Lang - custom account label, type and color persist across draft switches"
     if((Find-PreviewControl DraftFrom).Current.Name -notlike '*office@work.example'){throw 'Draft lost its sender'}
+    if((Get-DraftValue DraftTo) -cne $to -or (Get-DraftValue DraftBody) -cne 'Local recovery test'){throw 'Draft content changed'}
+    Write-Output "PASS $Lang - reply text and recipient survived reconnect and account switches"
     Write-Output "PASS $Lang - draft retained the selected Bridge identity across account switches"
     Invoke-A0Control DiscardLocalDraft
     Invoke-A0Control PrimaryButton
@@ -205,7 +245,7 @@ try {
     $completed=$true
 } finally {
     if ($file){$file.Dispose()}
-    if ($mock -and !$mock.HasExited) { [void]$mock.WaitForExit(22000) }
+    if ($mock -and !$mock.HasExited) { $mock.StandardInput.Close(); [void]$mock.WaitForExit(22000) }
     if($app -and !$app.HasExited){[void]$app.CloseMainWindow();if(!$app.WaitForExit(9000)){throw "Close timeout"}}
     if($hostProcess){
         $stopped=$hostProcess.WaitForExit(30000)

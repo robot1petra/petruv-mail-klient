@@ -4,7 +4,8 @@ using namespace System.Security.Cryptography.X509Certificates
 using namespace System.Net
 using namespace System.Net.Sockets
 using namespace System.Net.Security
-param([switch]$Reject,[switch]$ReaderOnly,[switch]$Paging,[switch]$CheckA0)
+param([switch]$Reject,[switch]$ReaderOnly,[switch]$Paging,[switch]$CheckA0,[switch]$Recovery)
+if($Recovery -and (!$ReaderOnly -or $Paging -or $Reject)){throw 'Recovery requires reader mode'}
 $ErrorActionPreference='Stop'
 $rsa=[RSA]::Create(2048)
 $request=[CertificateRequest]::new('CN=localhost',$rsa,[HashAlgorithmName]::SHA256,[RSASignaturePadding]::Pkcs1)
@@ -65,6 +66,8 @@ try{
     $steps=if($Paging){'first','second','stale','fresh','freshBody','changedAgain'}
     elseif($ReaderOnly){'verify','smtp','page','reset','reloaded','body'}
     else{'verify','smtp','page','body','alias','send','wrong'}
+    if($Recovery){$steps+='reloaded','body'}
+    $interruptions=0
     foreach($step in $steps){
         # Reader-only runs never accept a submission.
         $isMail=$step -in 'send','smtp','alias'
@@ -167,5 +170,16 @@ try{
                 }
             }
         }finally{$peer.Dispose()}
+        if($Recovery -and $interruptions -lt 2 -and $step -in 'reloaded','body'){
+            $port=$imap.LocalEndpoint.Port
+            $imap.Stop()
+            [Console]::WriteLine("down-$step")
+            # The UI driver closes this pipe on failure. Never accept a command or port from it.
+            if([Console]::ReadLine() -cne 'resume'){throw 'Missing recovery signal'}
+            $imap=[TcpListener]::new([IPAddress]::Loopback,$port)
+            $imap.Start()
+            [Console]::WriteLine("ready-$step")
+            $interruptions++
+        }
     }
 }finally{$imap.Stop();$smtp.Stop();$cert.Dispose();$rsa.Dispose()}
