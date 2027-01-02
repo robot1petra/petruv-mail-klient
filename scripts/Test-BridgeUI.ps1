@@ -108,6 +108,9 @@ try {
     Invoke-A0Control PilotMessage0
     [void](Find-PreviewControl PilotBody)
     Write-Output "PASS $Lang - simulated Bridge HTML in isolated reader"
+    if((Find-PreviewControl AttachmentName).Current.Name -notlike '*Agenda.pdf'){throw 'Missing Bridge filename'}
+    if((Find-PreviewControl AttachmentDetails).Current.Name -notlike '*.pdf*24000000 B'){throw 'Missing Bridge MIME transfer length'}
+    Write-Output "PASS $Lang - Bridge attachment metadata without downloading file bytes"
     Invoke-A0Control LocalReply
     [void](Find-PreviewControl BridgeSend)
     Invoke-A0Control KeepLocalDraft

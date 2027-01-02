@@ -139,6 +139,7 @@ pub(super) fn explain(error: Failure, l: Language) -> &'static str {
             Changed=>l.pick("Složka se změnila. Obnovte seznam.","Folder changed. Refresh the list."),
             Size=>l.pick("Zpráva překračuje limit čtečky.","Message exceeds the reader limit."),
             Uncertain=>l.pick("Odeslání nepotvrzeno. Před dalším pokusem zkontrolujte odeslané zprávy.","Delivery not confirmed. Check Sent before retrying."),
+            BodyUnavailable=>l.pick("Zpráva nemá čitelné textové tělo. Přílohy se nestahovaly.","No readable message body is available. Attachments were not downloaded."),
             Protocol=>l.pick("Ověřte nastavení TLS a připojení k Bridge.","Check TLS settings and the Bridge connection."),
         }},
         Failure::Storage => l.pick(

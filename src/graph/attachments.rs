@@ -60,6 +60,7 @@ pub struct Entry {
     pub name: String,
     pub extension: Option<String>,
     pub bytes: u64,
+    pub transfer_size: bool,
     pub inline: bool,
     pub suspicious: bool,
     pub declaration: Declaration,
@@ -168,7 +169,41 @@ fn suspicious_name(raw: &str) -> bool {
     })
 }
 fn project(row: Row) -> Result<Entry, GraphError> {
-    let raw = &row.name;
+    metadata(
+        &row.name,
+        row.kind.as_deref(),
+        row.media.as_deref(),
+        row.size,
+        row.inline,
+        false,
+    )
+}
+
+pub(crate) fn mime_entry(
+    name: &str,
+    media: &str,
+    bytes: u32,
+    inline: bool,
+    encoded: bool,
+) -> Result<Entry, GraphError> {
+    metadata(
+        name,
+        Some("microsoft.graph.fileAttachment"),
+        Some(media),
+        u64::from(bytes),
+        inline,
+        encoded,
+    )
+}
+
+fn metadata(
+    raw: &str,
+    kind: Option<&str>,
+    media: Option<&str>,
+    bytes: u64,
+    inline: bool,
+    transfer_size: bool,
+) -> Result<Entry, GraphError> {
     if raw.trim().is_empty() || raw.len() > 1024 {
         return Err(InvalidData);
     }
@@ -192,17 +227,14 @@ fn project(row: Row) -> Result<Entry, GraphError> {
                 && ext.bytes().all(|c| c.is_ascii_alphanumeric())
         })
         .map(|(_, ext)| format!(".{}", ext.to_ascii_lowercase()));
-    let suspicious = name != *raw || suspicious_name(raw);
-    let declaration = declaration(
-        row.kind.as_deref(),
-        extension.as_deref(),
-        row.media.as_deref(),
-    );
+    let suspicious = name != raw || suspicious_name(raw);
+    let declaration = declaration(kind, extension.as_deref(), media);
     Ok(Entry {
         name,
         extension,
-        bytes: row.size,
-        inline: row.inline,
+        bytes,
+        transfer_size,
+        inline,
         suspicious,
         declaration,
     })

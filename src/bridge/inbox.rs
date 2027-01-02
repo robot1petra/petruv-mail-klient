@@ -2,6 +2,9 @@ use super::*;
 use crate::{graph::folders::Entry, mailbox::Folder, model::Message};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as ID};
 use mail_parser::MessageParser;
+use std::{collections::HashMap, sync::Arc};
+
+type Plans = HashMap<u32, Arc<Result<mime::Plan>>>;
 
 #[derive(Clone)]
 pub struct Page {
@@ -10,9 +13,23 @@ pub struct Page {
     folder: String,
     validity: u32,
     older: Option<u32>,
+    plans: Arc<Plans>,
 }
 
 impl Page {
+    pub fn attachments(&self, key: &str) -> Result<crate::graph::attachments::List> {
+        let uid = self.uid(key, Some(self.validity))?;
+        Ok(self.plan(uid)?.files.clone())
+    }
+    fn plan(&self, uid: u32) -> Result<&mime::Plan> {
+        self.plans
+            .get(&uid)
+            .ok_or(Error::Changed)?
+            .as_ref()
+            .as_ref()
+            .map_err(|e| *e)
+    }
+
     pub fn has_more(&self) -> bool {
         self.older.is_some()
     }
@@ -27,6 +44,7 @@ impl Page {
     pub(crate) fn invalidate(&mut self) {
         self.older = None;
         self.validity = 0;
+        self.plans = Arc::default();
     }
 
     fn key(&self, uid: u32) -> String {
@@ -192,7 +210,8 @@ impl Bridge {
             .filter(|&id| id > 0 && older.is_none_or(|limit| id <= limit))
             .collect();
         ids.sort_unstable_by(|a, b| b.cmp(a));
-        let page = Page {
+        let mut page = Page {
+            plans: previous.map(|p| p.plans.clone()).unwrap_or_default(),
             scope: self.scope,
             term: term.map(str::to_owned),
             folder,
@@ -205,7 +224,7 @@ impl Bridge {
         }
         let selected = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         let response = session
-            .uid_fetch(selected, "(UID FLAGS BODY.PEEK[HEADER])")
+            .uid_fetch(selected, "(UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER])")
             .map_err(|_| Error::Protocol)?;
         let mut messages = Vec::new();
         for id in ids {
@@ -215,11 +234,18 @@ impl Bridge {
             else {
                 continue;
             };
-            messages.push(header(
+            let plan = row
+                .bodystructure()
+                .ok_or(Error::BodyUnavailable)
+                .and_then(mime::Plan::build);
+            let mut message = header(
                 row.header().ok_or(Error::Protocol)?,
                 page.key(id),
                 !row.flags().contains(&imap::types::Flag::Seen),
-            )?);
+            )?;
+            message.attachment = plan.as_ref().is_ok_and(|p| !p.files.entries.is_empty());
+            Arc::make_mut(&mut page.plans).insert(id, Arc::new(plan));
+            messages.push(message);
         }
         Ok((page, messages))
     }
@@ -233,24 +259,35 @@ impl Bridge {
         let mut session = self.session()?;
         let info = session.examine(&page.folder).map_err(|_| Error::Protocol)?;
         let uid = page.uid(key, info.uid_validity)?;
+        let plan = page.plan(uid)?;
+        let Some(body) = &plan.body else {
+            return Err(Error::BodyUnavailable);
+        };
+        if body.octets == 0 {
+            return Err(Error::BodyUnavailable);
+        }
+        if body.octets > 8 * 1024 * 1024 {
+            return Err(Error::Size);
+        }
+        let section = body
+            .path
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(".");
+        let path = imap_proto::SectionPath::Part(body.path.clone(), None);
         let response = session
-            .uid_fetch(uid.to_string(), "(UID BODY.PEEK[]<0.8388609>)")
+            .uid_fetch(
+                uid.to_string(),
+                format!("(UID BODY.PEEK[{section}]<0.8388609>)"),
+            )
             .map_err(|_| Error::Protocol)?;
         let raw = response
             .iter()
             .filter(|f| f.uid == Some(uid))
-            .find_map(|f| f.body())
+            .find_map(|f| f.section(&path))
             .ok_or(Error::Changed)?;
-        if raw.len() > 8388608 {
-            return Err(Error::Size);
-        }
-        let parsed = MessageParser::default().parse(raw).ok_or(Error::Protocol)?;
-        // Plain parts are escaped by the parser. Always use the isolated reader afterward.
-        let body = parsed.body_html(0).ok_or(Error::Protocol)?;
-        if body.len() > 2097152 {
-            return Err(Error::Size);
-        }
-        Ok(body.into_owned())
+        body.decode(raw)
     }
 }
 
@@ -265,6 +302,7 @@ mod tests {
             folder: "Work".into(),
             validity: 7,
             older: None,
+            plans: Arc::default(),
         };
         let id = page.key(9);
         assert_eq!(page.uid(&id, Some(7)), Ok(9));
@@ -283,6 +321,7 @@ mod tests {
             folder: "INBOX".into(),
             validity: 7,
             older: Some(42),
+            plans: Arc::default(),
         };
         assert_eq!(page.continuation(12, "INBOX", Some("alpha")), Ok(42));
         assert_eq!(
