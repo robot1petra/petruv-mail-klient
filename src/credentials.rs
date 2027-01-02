@@ -190,7 +190,11 @@ fn write_blob(mut key: Vec<u16>, mut bytes: Zeroizing<Vec<u8>>) -> Result<(), Fa
 
 pub fn forget(options: Options) -> Result<(), Failure> {
     let _guard = CHANGES.lock().map_err(|_| Failure::Storage)?;
-    delete_blob(target(options)?)
+    delete_blob(target(options)?)?;
+    if !options.offline_test {
+        crate::verdict::forget(crate::verdict::Provider::Microsoft).ok_or(Failure::Storage)?;
+    }
+    Ok(())
 }
 fn delete_blob(key: Vec<u16>) -> Result<(), Failure> {
     // SAFETY: key lives until CredDeleteW returns and contains a final NUL.

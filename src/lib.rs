@@ -11,7 +11,11 @@ pub mod language;
 pub mod mailbox;
 pub mod model;
 #[cfg(windows)]
+mod private_cache;
+#[cfg(windows)]
 pub mod ui;
+#[cfg(windows)]
+mod verdict;
 
 pub mod html;
 #[cfg(any(test, windows))]

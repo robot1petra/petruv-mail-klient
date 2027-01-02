@@ -146,12 +146,38 @@ pub struct Account {
     pub data: Arc<Snapshot>,
     pub calendar_issue: Option<GraphError>,
     pub(crate) report: Option<graph::delivery::Report>,
+    #[cfg(windows)]
+    pub(crate) verdicts: Option<Arc<crate::verdict::Store>>,
 }
 
 #[cfg(windows)]
 const TEST_ADDRESS: &str = "petr-mail-fixture@outlook.com";
 
 impl Account {
+    #[cfg(windows)]
+    pub(crate) fn with_verdicts(mut self, current: impl FnOnce() -> bool) -> Self {
+        if self.is_live() && crate::ui::minilm::enabled() {
+            use crate::verdict::{Provider, Store};
+            let provider = if self.is_proton() {
+                Provider::Proton
+            } else {
+                Provider::Microsoft
+            };
+            self.verdicts = Store::open(provider, &self.data.id, current).map(Arc::new);
+        }
+        self
+    }
+
+    #[cfg(windows)]
+    fn with_graph_verdicts(self, options: Options) -> Self {
+        let identity = self.data.clone();
+        self.with_verdicts(|| {
+            crate::credentials::load(options).is_ok_and(|record| {
+                record.is_some_and(|(_, id, _)| id.as_deref() == Some(&identity.id))
+            })
+        })
+    }
+
     #[cfg(windows)]
     pub(crate) fn arrivals(&self, baseline: bool) -> Result<Vec<graph::Arrival>, GraphError> {
         match &self.source {
@@ -257,6 +283,8 @@ impl Account {
             data: Arc::new(data),
             calendar_issue: None,
             report: None,
+            #[cfg(windows)]
+            verdicts: None,
         })
     }
     pub fn connect(options: Options, address: &str, remember: bool) -> Result<Self, Failure> {
@@ -332,6 +360,7 @@ impl Account {
                 &account.data.address
             };
             crate::credentials::save(options, owner, &account.data.id, &refresh)?;
+            return Ok(account.with_graph_verdicts(options));
         }
         Ok(account)
     }
@@ -368,7 +397,7 @@ impl Account {
             &saved,
             rotated.as_ref().map(|r| r.as_str()),
         )?;
-        Ok(Some(account))
+        Ok(Some(account.with_graph_verdicts(options)))
     }
 
     fn read(
@@ -393,6 +422,8 @@ impl Account {
             data: Arc::new(data),
             calendar_issue,
             report: None,
+            #[cfg(windows)]
+            verdicts: None,
         })
     }
 
@@ -767,6 +798,8 @@ impl Account {
             data: Arc::new(data),
             calendar_issue: None,
             report: None,
+            #[cfg(windows)]
+            verdicts: None,
         }
     }
 }
