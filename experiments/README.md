@@ -12,6 +12,8 @@ Pevný práh A0 je **0,180238**. Rozhoduje nejvyšší skóre z 15 témat včetn
 
 [Párová kontrola kontextu](CONTEXT-DEV.md) porovnává A0 s dalšími způsoby vyhodnocení na krátkých i dlouhých umělých zprávách.
 
+[Párová regrese](CONTRAST-DEV.md) porovnává učení z rozdílů mezi dvojicemi vzorů s A0. Zkouší také přenos prahu mezi dvěma vývojovými sadami.
+
 ## Nový místní výpočet
 
 Na Windows x64 s AVX2, Pythonem 3.11 x64 a PowerShellem 7 spusťte z kořene důvěryhodné kopie projektu. Jen příprava souborů potřebuje síť. Manifest uvádí verze, zdroje, licence a SHA-256. Kód odmítne změněné archivy a modely. Při distribuci závislostí je potřeba znovu posoudit verze a licence.
