@@ -1191,7 +1191,7 @@ public static class PilotTextPointer {
     Write-Host 'PASS  Mouse activated the synthetic copy expander.'
     $script:stage = 'checking visible text and foreground pilot before pointer input'
     $point = $null
-    foreach ($pos in 0,15,30,45,60,75,90,100) {
+    foreach ($pos in 0,10,20,30,40,50,60,70,80,90,100) {
         if ($scroll.Current.VerticallyScrollable) {
             $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll,$pos)
             Start-Sleep -Milliseconds 400
@@ -1200,7 +1200,12 @@ public static class PilotTextPointer {
         $box = $element.Current.BoundingRectangle
         if ($box.IsEmpty -or $box.Top -lt $view.Top -or $box.Bottom -gt $view.Bottom) { continue }
         $rects = @($start.GetBoundingRectangles() | Where-Object { $_.Width -gt 3 -and $_.Height -gt 3 })
-        if (!$rects.Count) { continue }
+        # A clipped RichTextBlock may still expose the first line through UIA.
+        # Require both ends of the native selection before choosing this offset.
+        if ($rects.Count -lt 2 -or $rects[-1].Top -le $rects[0].Top) { continue }
+        $last = [System.Windows.Point]::new([int]($rects[-1].Right-5),[int]($rects[-1].Top+$rects[-1].Height/2))
+        if (!$view.Contains($last) -or !$box.Contains($last) -or
+            $uia::FromPoint($last).Current.ProcessId -ne $app.Id) { continue }
         $x = [int]($rects[0].Left+$rects[0].Width/2)
         $y = [int]($rects[0].Top+$rects[0].Height/2)
         $candidate = [System.Windows.Point]::new($x,$y)
@@ -1230,7 +1235,9 @@ public static class PilotTextPointer {
     $dest = [System.Windows.Point]::new($destX,$destY)
     if (!$box.Contains($dest) -or !$view.Contains($dest) -or
         $uia::FromPoint($dest).Current.ProcessId -ne $app.Id) { throw 'Wrong endpoint.' }
+    $script:stage = 'clearing synthetic clipboard before the drag'
     [System.Windows.Forms.Clipboard]::Clear()
+    $script:stage = 'dragging inside the visible native range'
     [PilotTextPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
     try {
         Start-Sleep -Milliseconds 150
