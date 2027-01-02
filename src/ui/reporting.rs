@@ -1,6 +1,141 @@
 //! Manual Graph reporting. No dependency on classifier output.
 use super::*;
 use crate::graph::reporting::{Kind, Outcome};
+use std::time::Duration;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Effect {
+    Fireworks,
+    Confetti,
+    Shield,
+}
+
+fn effect(kind: Kind, outcome: Outcome, motion: bool, ordinal: usize) -> Option<Effect> {
+    if kind != Kind::Phishing
+        || !matches!(outcome, Outcome::Accepted { .. } | Outcome::Simulation)
+        || !motion
+    {
+        return None;
+    }
+    Some([Effect::Fireworks, Effect::Confetti, Effect::Shield][ordinal % 3])
+}
+
+fn motion_enabled() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+    };
+    let mut enabled = 0i32;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to our stack slot.
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+    };
+    ok != 0 && enabled != 0
+}
+
+struct Animation {
+    key: AnalysisKey,
+    style: Effect,
+    running: bool,
+    _timer: ComponentTask,
+}
+
+impl State {
+    fn schedule(
+        &self,
+        cx: &ComponentContext<Client>,
+        key: AnalysisKey,
+        running: bool,
+    ) -> ComponentTask {
+        let session = std::sync::Arc::downgrade(&self.session);
+        let serial = self.serial;
+        cx.spawn_background(move |_| {
+            std::thread::sleep(Duration::from_millis(if running { 1180 } else { 60 }));
+            Command::Reporting(Event::Animate(session, serial, key, !running))
+        })
+    }
+
+    fn feedback(
+        &mut self,
+        cx: &ComponentContext<Client>,
+        key: AnalysisKey,
+        kind: Kind,
+        outcome: Outcome,
+    ) {
+        if self.panel != Some(key) || kind != Kind::Phishing {
+            return;
+        }
+        if let Some(style) = effect(
+            kind,
+            outcome,
+            motion_enabled(),
+            self.outcomes
+                .values()
+                .filter(|(k, o)| {
+                    *k == Kind::Phishing
+                        && matches!(o, Outcome::Accepted { .. } | Outcome::Simulation)
+                })
+                .count()
+                .saturating_sub(1),
+        ) {
+            self.animation = Some(Animation {
+                key,
+                style,
+                running: false,
+                _timer: self.schedule(cx, key, false),
+            });
+        }
+    }
+}
+
+fn decoration(style: Effect, running: bool) -> View {
+    let duration = Duration::from_millis(1100);
+    let mut particles = Vec::<View>::new();
+    if style == Effect::Shield {
+        let size = if running { 1. } else { 0.45 };
+        particles.push(Border::new().scale_transition(duration).scale(size,size)
+            .content(PathIcon::new().width(24.).height(27.)
+                .data("M12 0 L23 4 L23 12 Q22 22 12 27 Q2 22 1 12 L1 4 Z M12 3 L4 6 L4 12 Q5 20 12 24 Q19 20 20 12 L20 6 Z M6 13 L8 11 L11 14 L16 8 L18 10 L11 18 Z")).into());
+    } else {
+        for i in 0..16 {
+            let angle = std::f64::consts::TAU * f64::from(i) / 16.;
+            let color = if i % 2 == 0 {
+                Color::rgb(0, 137, 215)
+            } else {
+                Color::rgb(226, 157, 13)
+            };
+            let (x, y, w, h, r) = if style == Effect::Confetti {
+                let x = f64::from(i) * 5. - 37.5;
+                if running {
+                    (x + angle.cos() * 6., 14., 3., 6., 0.)
+                } else {
+                    (x, -14. + angle.sin() * 4., 3., 6., 0.)
+                }
+            } else {
+                let radius = if running { 17. } else { 2. };
+                (radius * angle.cos(), radius * angle.sin(), 3., 3., 2.)
+            };
+            particles.push(
+                Border::new()
+                    .background(color)
+                    .width(w)
+                    .height(h)
+                    .corner_radius(r)
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .vertical_alignment(VerticalAlignment::Center)
+                    .translation_transition(duration)
+                    .translation(x, y)
+                    .opacity_transition(duration)
+                    .opacity(if running { 0.08 } else { 1. })
+                    .into(),
+            );
+        }
+    }
+    Grid::new()
+        .width(94.)
+        .height(42.)
+        .children(particles)
+        .into()
+}
 
 #[derive(Clone)]
 pub enum Event {
@@ -9,6 +144,7 @@ pub enum Event {
     Resolve(AnalysisKey, u64, Option<Kind>),
     Close(AnalysisKey),
     Finished(std::sync::Weak<()>, u64, Outcome),
+    Animate(std::sync::Weak<()>, u64, AnalysisKey, bool),
 }
 
 #[derive(Default)]
@@ -18,7 +154,8 @@ pub(super) struct State {
     session: std::sync::Arc<()>,
     serial: u64,
     task: Option<ComponentTask>,
-    active: Option<(String, bool, Kind)>,
+    active: Option<(String, bool, Kind, AnalysisKey)>,
+    animation: Option<Animation>,
     outcomes: std::collections::HashMap<(String, bool), (Kind, Outcome)>,
 }
 
@@ -77,6 +214,28 @@ impl Client {
     pub(super) fn report_event(&mut self, event: Event, cx: &ComponentContext<Self>) {
         use Event::*;
         let key = match event {
+            Animate(session, serial, key, start) => {
+                let state = &mut self.connection.reports;
+                if !session.ptr_eq(&std::sync::Arc::downgrade(&state.session))
+                    || serial != state.serial
+                    || !state
+                        .animation
+                        .as_ref()
+                        .is_some_and(|a| a.key == key && a.running != start)
+                {
+                    return;
+                }
+                if start && state.panel == Some(key) && motion_enabled() {
+                    let timer = state.schedule(cx, key, true);
+                    if let Some(a) = &mut state.animation {
+                        a.running = true;
+                        a._timer = timer;
+                    }
+                } else {
+                    state.animation = None;
+                }
+                return;
+            }
             Finished(session, serial, outcome) => {
                 let state = &mut self.connection.reports;
                 if !session.ptr_eq(&std::sync::Arc::downgrade(&state.session))
@@ -84,9 +243,10 @@ impl Client {
                 {
                     return;
                 }
-                if let Some((id, junk, kind)) = state.active.take() {
+                if let Some((id, junk, kind, key)) = state.active.take() {
                     state.task = None;
                     state.outcomes.insert((id, junk), (kind, outcome));
+                    state.feedback(cx, key, kind, outcome);
                 }
                 return;
             }
@@ -108,9 +268,11 @@ impl Client {
             Open(_) if state.panel != Some(key) => {
                 state.confirm = None;
                 state.panel = Some(key);
+                state.animation = None;
             }
             Close(_) if state.panel == Some(key) => {
                 state.panel = None;
+                state.animation = None;
                 state.confirm = None;
             }
             Choose(_, kind)
@@ -132,9 +294,10 @@ impl Client {
                     state
                         .outcomes
                         .insert((id, folder == Folder::Junk), (kind, Outcome::Simulation));
+                    state.feedback(cx, key, kind, Outcome::Simulation);
                     return;
                 }
-                state.active = Some((id.clone(), folder == Folder::Junk, kind));
+                state.active = Some((id.clone(), folder == Folder::Junk, kind, key));
                 let session = std::sync::Arc::downgrade(&state.session);
                 state.task = Some(cx.spawn_background(move |_| {
                     let result = crate::graph::reporting::perform(
@@ -194,12 +357,52 @@ impl Client {
                 .into(),
             );
         } else if let Some(&(kind, outcome)) = state.outcomes.get(&(id.clone(), junk)) {
-            rows.push(
-                text(outcome_text(kind, outcome, junk, l))
-                    .automation_id("ReportOutcome")
-                    .font_weight(FontWeight::SEMI_BOLD)
-                    .into(),
-            );
+            let status = text(outcome_text(kind, outcome, junk, l))
+                .automation_id("ReportOutcome")
+                .font_weight(FontWeight::SEMI_BOLD);
+            if kind == Kind::Phishing
+                && matches!(outcome, Outcome::Accepted { .. } | Outcome::Simulation)
+            {
+                let heading = if outcome == Outcome::Simulation {
+                    l.pick(
+                        "Děkujeme za vyzkoušení hlášení phishingu.",
+                        "Thank you for trying phishing reporting.",
+                    )
+                } else {
+                    l.pick("Výborný postřeh!", "Well spotted!")
+                };
+                let mut children = vec![
+                    StackPanel::new()
+                        .spacing(4.)
+                        .vertical_alignment(VerticalAlignment::Center)
+                        .children((
+                            text(heading)
+                                .automation_id("ReportThanks")
+                                .font_size(18.)
+                                .font_weight(FontWeight::SEMI_BOLD),
+                            status,
+                        ))
+                        .into(),
+                ];
+                if let Some(animation) = state.animation.as_ref().filter(|a| a.key == key) {
+                    children.push(
+                        Border::new()
+                            .grid_column(1)
+                            .content(decoration(animation.style, animation.running))
+                            .into(),
+                    );
+                }
+                rows.push(
+                    Grid::new()
+                        .column_spacing(6.)
+                        .columns([G::STAR, G::Pixel(94.)])
+                        .min_height(42.)
+                        .children(children)
+                        .into(),
+                );
+            } else {
+                rows.push(status.into());
+            }
         }
         if state.allowed(id, item.folder, Kind::Move) {
             rows.push(text(if local {
@@ -317,8 +520,8 @@ fn outcome_text(kind: Kind, outcome: Outcome, junk: bool, l: Language) -> String
                 l.pick("Žádost o přesun přijata.", "Move request accepted.")
             } else if kind == Kind::Phishing {
                 l.pick(
-                    "Hlášení přijato. Děkujeme za upozornění.",
-                    "Report accepted. Thank you for reporting phishing.",
+                    "Hlášení bylo odesláno. Děkujeme za vaši pozornost.",
+                    "Your report was sent. Thank you for paying attention.",
                 )
             } else {
                 l.pick("Hlášení přijato.", "Report accepted.")
@@ -340,6 +543,47 @@ fn outcome_text(kind: Kind, outcome: Outcome, junk: bool, l: Language) -> String
                 l.pick("Obnovte seznam zpráv.", "Refresh your message list.")
             )
         }
+    }
+}
+
+#[test]
+fn phishing_feedback_only_follows_accepted_reports() {
+    for outcome in [Outcome::NotSent, Outcome::Unknown, Outcome::Rejected] {
+        assert_eq!(effect(Kind::Phishing, outcome, true, 0), None);
+    }
+    for outcome in [
+        Outcome::Accepted { verified: true },
+        Outcome::Accepted { verified: false },
+        Outcome::Simulation,
+    ] {
+        for kind in [Kind::Move, Kind::Spam, Kind::NotJunk] {
+            assert_eq!(effect(kind, outcome, true, 0), None);
+        }
+        assert_eq!(effect(Kind::Phishing, outcome, false, 0), None);
+        for (i, style) in [
+            Effect::Fireworks,
+            Effect::Confetti,
+            Effect::Shield,
+            Effect::Fireworks,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(effect(Kind::Phishing, outcome, true, i), Some(style));
+        }
+    }
+    for lang in [Language::Cs, Language::En] {
+        let accepted = outcome_text(
+            Kind::Phishing,
+            Outcome::Accepted { verified: false },
+            false,
+            lang,
+        );
+        assert!(accepted.contains(lang.pick("Hlášení bylo odesláno.", "Your report was sent.")));
+        assert!(accepted.contains(lang.pick("nepodařilo ověřit", "not verified")));
+        assert!(
+            outcome_text(Kind::Phishing, Outcome::Simulation, false, lang).starts_with("Simul")
+        );
     }
 }
 
