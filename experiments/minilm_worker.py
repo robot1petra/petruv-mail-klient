@@ -120,11 +120,16 @@ def analyze(encoder=None):
             refs = references(encoder)
         prepare_ms=round((time.perf_counter()-started)*1000,3)
         rows=[]
+        lengths = [] if sys.argv[2:] == ["reader-v1"] else None
         for text in texts:
-            scores=margins(encoder.encode(text),refs)
+            scores=margins(encoder.encode(text, lengths=lengths),refs)
             rows.append([round(scores[tag],6) for tag in TAGS])
-        return dict(rows=rows,prepare_ms=prepare_ms,
-                    vector_bytes=sum(m.nbytes for pair in refs.values() for m in pair))
+        response = dict(rows=rows,prepare_ms=prepare_ms,
+                        vector_bytes=sum(m.nbytes for pair in refs.values() for m in pair))
+        if lengths is not None:
+            response["segments"] = dict(count=len(lengths), tokens=sum(lengths),
+                                        lengths=lengths[:64])
+        return response
     refs={"example":(encoder.encode("Výukový příklad popisuje podvod při změně účtu."),
                      encoder.encode("Porada týmu je ve středu ve dvě hodiny."))}
     results=[]

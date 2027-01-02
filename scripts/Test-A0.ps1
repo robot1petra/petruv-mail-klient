@@ -64,6 +64,17 @@ function Test-InspectorScores {
     $state=(Find-PreviewControl InspectorStatus).Current.Name
     if(!$state){throw 'Missing inspector result'}
     [void](Find-PreviewControl InspectorDecision)
+    [void](Find-PreviewControl InspectorInput)
+    [void](Find-PreviewControl InspectorOmitted)
+    $prefix=if($Lang -eq 'cs'){'Segmenty'}else{'Segments'}
+    $summary=(Find-PreviewControl InspectorTokens).Current.Name
+    if($summary -notmatch "^$prefix ([1-9][0-9]*) . .* ([1-9][0-9]*)$"){throw 'Missing segment summary'}
+    $count=[int]$Matches[1]
+    $total=[int]$Matches[2]
+    $sizes=@([regex]::Matches((Find-PreviewControl InspectorLengths).Current.Name,'[0-9]+') | ForEach-Object {[int]$_.Value})
+    if($count -gt 64 -or $sizes.Count -ne $count -or ($sizes | Measure-Object -Sum).Sum -ne $total -or
+       ($sizes | Where-Object {$_ -lt 1 -or $_ -gt 126})){throw 'Invalid segment lengths on short fixture'}
+    Write-Output "PASS $Lang - fresh input and measured segment lengths agree with token total"
     [void](Find-PreviewControl InspectorLink)
     (Find-PreviewControl InspectorScores).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     [void](Find-PreviewControl InspectorScore)
@@ -158,6 +169,13 @@ try {
     Write-Output "PASS MiniLM $Lang - cached HTML restored its result without another click"
     Open-MessageInspector
     if((Find-PreviewControl InspectorStatus).Current.Name -notlike '*cache*'){throw 'Missing cache origin'}
+    [void](Find-PreviewControl InspectorNoInput)
+    $window=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    foreach($id in 'InspectorInput','InspectorTokens','InspectorLengths','InspectorOmitted'){
+        $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+        if($window.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)){throw 'Cache showed reconstructed diagnostics'}
+    }
+    Write-Output "PASS $Lang - cached verdict does not claim to know the original input"
     Invoke-A0Control PilotMessage1
     [void](Find-PreviewControl PilotBody)
     $window=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
