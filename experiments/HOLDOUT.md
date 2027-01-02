@@ -29,6 +29,31 @@ Get-FileHash .build/holdout-v2/*.json*
 
 Pro zpracování předejte vyhodnocovací vrstvě jen kopii `test.jsonl`. Funkce `holdout.blind_inputs(path)` ověřuje celý soubor podle manifestu z repozitáře, poté vrací dvojice ID a zpráva. ID ponechte v koordinátoru. Skórovací proces má dostat jen připravenou zprávu bez ID. Soubor se štítky, zdrojové scénáře a tento generátor do izolovaného procesu nekopírujte. Štítky připojte teprve k uloženým výstupům. Oddělení vstupů chrání před náhodnou záměnou polí. Správné odpovědi v repozitáři nejsou před vývojáři utajené.
 
+## Offline vyhodnocení
+
+Pro [#112](https://github.com/robot1petra/petruv-mail-klient/issues/112) slouží `holdout_report.py`. Skript nespouští žádný model. Předem zveřejněte SHA-256 konfigurace včetně verzí, prahů, segmentace a způsobu kombinace. Nástroj kontroluje shodu identifikátorů a otisků, sám neprokazuje, kdy konfigurace vznikla a jaký model byl skutečně použit. Výstup koordinátoru uložte ještě před připojením štítků.
+
+```powershell
+python -I -B experiments/holdout_report.py test-labels.jsonl decisions.json $configSha256 report.json
+```
+
+Soubor rozhodnutí je jeden objekt JSON. Níže je ukázka struktury. Místo ukázkového ID uveďte všech 1 000 ID v každém režimu. Otisky mají 64 malých hexadecimálních znaků. Volitelný režim B má stejnou strukturu jako A. Bez něj se vyhodnotí pravidla, A a jejich kombinace. Chybějící srovnání A/B má hodnotu `null`.
+
+```json
+{
+  "config_sha256": "<otisk konfigurace>",
+  "input_sha256": "<otisk test.jsonl>",
+  "runs": {
+    "rules": {"<id>": {"risk": "Low", "status": "complete", "truncated": false}},
+    "A": {"<id>": {"risk": "Unknown", "status": "timeout", "truncated": false}}
+  }
+}
+```
+
+- Dokončený výsledek má úroveň Low, Medium, High nebo Critical. Poslední dvě znamenají varování. Při chybě použijte Unknown se stavem unknown, timeout, invalid, crash nebo error. U kombinace vítězí vyšší varování, jinak při selhání některé části zůstane Unknown. Zkrácení kterékoliv části se přenáší do kombinace. Selhání jednotlivých částí jsou vždy ve vlastních přehledech.
+- Matice má skutečné třídy v řádcích a rozhodnutí ve sloupcích `[[TN, FP], [FN, TP]]`. Unknown je provozně bez varování. U podvodu je tedy FN, u legitimní zprávy TN. Vedle provozní přesnosti čtěte i pokrytí a přesnost dokončených kontrol. Nulový jmenovatel znamená `null`. Pro podíly jsou uvedeny 95% Wilsonovy intervaly. Kvůli příbuzným variantám mohou být příliš úzké. Simulace na 10 000 zpráv předpokládá přenositelnost naměřeného záchytu a podílu falešných varování.
+- Funkce `dev_threshold(truth, scores, partition="dev")` je určena výhradně pro vývojové dvojice slovníků ID → pravda a ID → skóre. Při chybě použijte None. Hledá největší záchyt s podílem falešných poplachů nejvýše 5 %, při shodě nižší počet chyb a pak vyšší práh. Bez jediného zásahu při splnění limitu vrátí None. Zvlášť uvádí cíle 60 % a 90 %. Skript pro závěrečný report ji nikdy nevolá.
+
 ## Jak sada vznikla
 
 Deset témat obsahuje po deseti odlišných scénářích. Každý scénář má deset jazykových a kontextových variant, z toho pět HTML a pět prostého textu. Dvě mají 40 řádků citované historie. V každém tématu se stejný předmět, úvod, jazyk, formát a historie objevují ve stejném poměru tříd jako v celé sadě. Všechny adresy jsou umělé v doméně .test. Sada nemá funkční adresy URL, vzdálené obrázky ani přílohy. Skupina bez odkazu obsahuje žádosti o zneužití platby či předání citlivých údajů. Ostatní rizikové situace jsou rovněž popsané bez aktivních návnad.
