@@ -501,6 +501,10 @@ impl Client {
                     && self.session.active().read_only,
             );
         }
+        let key = self.analysis_key(i);
+        if self.inspector.target == Some(key) {
+            return self.inspector_panel(cx, key, item);
+        }
         let m = &item.mail;
         let single = self.width <= 680.;
         let reply = l.pick("Odpovědět", "Reply");
@@ -587,6 +591,7 @@ impl Client {
                     );
                 }
             }
+            actions.push(self.inspector.menu(cx, self.analysis_key(i), l));
             Grid::new()
                 .columns([G::Auto, G::STAR, G::Auto])
                 .column_spacing(6.)
@@ -615,7 +620,7 @@ impl Client {
                 .into()
         } else {
             let mut tools = vec![
-                tool(Symbol::MailReply, reply, width >= 395.)
+                tool(Symbol::MailReply, reply, width >= 435.)
                     .on_click(self.act(cx, Action::Reply(i)))
                     .key_accelerators(KeyAccelerators::new([KeyAccelerator::new(
                         AcceleratorKey::R,
@@ -677,6 +682,7 @@ impl Client {
                     self.act(cx, Action::Report(i)),
                 ));
             }
+            tools.push(self.inspector.menu(cx, self.analysis_key(i), l));
             if single {
                 tools.insert(0, back);
                 hbox(6.).children(tools).into()

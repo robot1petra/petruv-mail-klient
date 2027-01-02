@@ -7,7 +7,7 @@ use windows_reactor::*;
 type Scores = [[f64; 15]; 6];
 // Frozen after maximizing recall subject to at most 5% false alarms on the
 // complete synthetic development split. The held-out estimate used seven fits.
-const THRESHOLD: f64 = 0.180238;
+pub(super) const THRESHOLD: f64 = 0.180238;
 pub(crate) type Row = [f64; 15];
 static READY: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
@@ -158,9 +158,8 @@ impl Cache {
     }
 }
 
-pub(super) fn analyze(subject: &str, body: &str) -> Option<Row> {
-    use std::io::Write;
-    if !enabled() || body.trim().is_empty() || subject.len() + body.len() > 256 * 1024 {
+pub(super) fn model_input(subject: &str, body: &str) -> Option<String> {
+    if body.trim().is_empty() || subject.len() + body.len() > 256 * 1024 {
         return None;
     }
     let mut input = String::from(subject);
@@ -182,6 +181,15 @@ pub(super) fn analyze(subject: &str, body: &str) -> Option<Row> {
     if !has_body {
         return None;
     }
+    Some(input)
+}
+
+pub(super) fn analyze(subject: &str, body: &str) -> Option<Row> {
+    use std::io::Write;
+    if !enabled() {
+        return None;
+    }
+    let input = model_input(subject, body)?;
     let data = serde_json::to_vec(&[input]).ok()?;
     if data.len() > 524288 {
         return None;
@@ -278,7 +286,7 @@ const ADVICE: [(&str, &str); 15] = [
     ),
 ];
 
-fn reader_guidance(row: &Row, lang: Language) -> (String, &'static str) {
+pub(super) fn reader_guidance(row: &Row, lang: Language) -> (String, &'static str) {
     let (n, score) = peak(row);
     if score < THRESHOLD {
         return (
@@ -410,7 +418,7 @@ fn decision(row: &Row, lang: Language, compact: bool) -> View {
 }
 const CASES: &str = include_str!("../../experiments/examples.json");
 const SAVED: &[u8] = include_bytes!("../../experiments/scores.json");
-const TAGS: [(&str, &str); 15] = [
+pub(super) const TAGS: [(&str, &str); 15] = [
     ("Nátlak", "Pressure"),
     ("Strach", "Fear"),
     ("Autorita", "Authority"),

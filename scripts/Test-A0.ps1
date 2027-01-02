@@ -28,6 +28,54 @@ function Find-PreviewControl([string]$Id,[string]$Name='') {
 function Invoke-A0Control([string]$Id) {
     (Find-PreviewControl $Id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
+function Open-MessageInspector {
+    [void](Find-PreviewControl PilotLocal)
+    Invoke-A0Control MessageActions
+    $title=if($Lang -eq 'cs'){"Inspektor zpr$([char]225)vy"}else{'Message inspector'}
+    $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$title)
+    $end=[DateTime]::UtcNow.AddSeconds(12)
+    do{
+        $window=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+        $entry=$window.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)
+        if($entry -and $entry.Current.ProcessId -eq $app.Id -and $entry.Current.ControlType -eq [Windows.Automation.ControlType]::MenuItem){
+            $entry.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            [void](Find-PreviewControl InspectorHeading $title)
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    }while([DateTime]::UtcNow -lt $end)
+    throw 'Inspector menu unavailable'
+}
+
+function Close-MessageInspector {
+    Invoke-A0Control InspectorClose
+    [void](Find-PreviewControl MessageActions)
+    $end=[DateTime]::UtcNow.AddSeconds(6)
+    do{
+        $f=[Windows.Automation.AutomationElement]::FocusedElement
+        if($f -and $f.Current.ProcessId -eq $app.Id -and $f.Current.AutomationId -eq 'MessageActions'){return}
+        Start-Sleep -Milliseconds 100
+    }while([DateTime]::UtcNow -lt $end)
+    throw 'Focus not restored'
+}
+
+function Test-InspectorScores {
+    Open-MessageInspector
+    $state=(Find-PreviewControl InspectorStatus).Current.Name
+    if(!$state){throw 'Missing inspector result'}
+    [void](Find-PreviewControl InspectorDecision)
+    [void](Find-PreviewControl InspectorLink)
+    (Find-PreviewControl InspectorScores).GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    [void](Find-PreviewControl InspectorScore)
+    $window=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'InspectorScore')
+    if($window.FindAll([Windows.Automation.TreeScope]::Descendants,$filter).Count -ne 15){throw 'Expected all 15 scores'}
+    Close-MessageInspector
+    Open-MessageInspector
+    [void](Find-PreviewControl InspectorStatus $state)
+    Close-MessageInspector
+    Write-Output "PASS $Lang - inspector link, 15 scores, stable status and focus return"
+}
 $path=(Resolve-Path -LiteralPath $Exe).Path
 $launcher=(Resolve-Path "$PSScriptRoot/../experiments/reader_a0.py").Path
 $archivesPath=(Resolve-Path -LiteralPath $Archives).Path
@@ -60,6 +108,10 @@ try {
         throw 'Missing or unsafe technical warning'
     }
     [void](Find-PreviewControl A0Check)
+    Open-MessageInspector
+    [void](Find-PreviewControl InspectorStatus)
+    Close-MessageInspector
+    Write-Output "PASS $Lang - message inspector before opt-in"
     Invoke-A0Control A0AutoOn
     [void](Find-PreviewControl A0AutoOff)
     [void](Find-PreviewControl MiniDecision)
@@ -73,6 +125,7 @@ try {
     $v=(Find-PreviewControl MiniMargin).Current.Name
     if (!$v.Replace(',','.').EndsWith('0.180238')) { throw 'Unexpected cutoff' }
     Write-Output "PASS MiniLM $Lang - isolated reader decision and fixed A0 cutoff"
+    Test-InspectorScores
     Invoke-A0Control PilotFolderDrafts
     [void](Find-PreviewControl PilotListDrafts)
     Invoke-A0Control PilotMessage0
@@ -103,6 +156,18 @@ try {
     Invoke-A0Control PilotMessage0
     [void](Find-PreviewControl MiniDecision)
     Write-Output "PASS MiniLM $Lang - cached HTML restored its result without another click"
+    Open-MessageInspector
+    if((Find-PreviewControl InspectorStatus).Current.Name -notlike '*cache*'){throw 'Missing cache origin'}
+    Invoke-A0Control PilotMessage1
+    [void](Find-PreviewControl PilotBody)
+    $window=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+    $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'InspectorHeading')
+    if ($window.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)) {throw 'Inspector crossed messages'}
+    Open-MessageInspector
+    $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'InspectorDecision')
+    if ($window.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)) {throw 'Stale inspector decision'}
+    Close-MessageInspector
+    Write-Output "PASS $Lang - cache origin, reset on selection and no inherited decision"
 } finally {
     if ($app -and !$app.HasExited) {
         [void]$app.CloseMainWindow()
