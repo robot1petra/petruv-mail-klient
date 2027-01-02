@@ -88,7 +88,7 @@ impl Outgoing {
 
 impl Bridge {
     pub fn send(&self, message: &Outgoing) -> Result<()> {
-        if !message.sender.eq_ignore_ascii_case(self.address()) {
+        if !self.config.senders().any(|a| a == message.sender) {
             return Err(Error::Configuration);
         }
         let data = message.wire()?;

@@ -41,6 +41,7 @@ pub enum Command {
         Option<std::sync::Arc<crate::graph::drafts::Resume>>,
     ),
     Prepare(u64, Action),
+    ChooseBridgeSender(u64, u64, usize),
     SendBridge(u64, u64),
     BridgeSent(u64, u64, Result<(), crate::bridge::Error>),
     Working(u64, u64, Action),
@@ -339,6 +340,35 @@ impl Component for Client {
                     self.handle_request(request, cx);
                 }
             }
+            Command::ChooseBridgeSender(epoch, version, index) => {
+                let link = &mut self.connection;
+                if epoch != self.session.epoch || version != link.edit_version {
+                    return;
+                }
+                let Some(from) = link
+                    .account
+                    .as_ref()
+                    .and_then(|a| a.bridge_senders())
+                    .and_then(|mut s| s.nth(index))
+                else {
+                    return;
+                };
+                let Some(draft) = link.writing.as_mut().filter(|d| {
+                    d.visible
+                        && d.sending.is_none()
+                        && d.confirming.is_none()
+                        && d.send_error != Some(crate::bridge::Error::Uncertain)
+                }) else {
+                    return;
+                };
+                if draft.item.mail.from != from {
+                    draft.item.mail.from = from.to_owned();
+                    draft.item.approved = false;
+                    draft.send_error = None;
+                    draft.guard.dirty.set(true);
+                    link.edit_version += 1;
+                }
+            }
             Command::SendBridge(epoch, version)
                 if self.session.epoch == epoch && self.connection.edit_version == version =>
             {
@@ -355,7 +385,11 @@ impl Component for Client {
                     return;
                 };
                 let item = &draft.item;
-                if item.review && !item.approved {
+                if !account
+                    .bridge_senders()
+                    .is_some_and(|mut senders| senders.any(|s| s == item.mail.from))
+                    || (item.review && !item.approved)
+                {
                     return;
                 }
                 let Some(recipients) = crate::mailbox::draft_recipients(item)
@@ -365,7 +399,7 @@ impl Component for Client {
                     return;
                 };
                 let msg = crate::bridge::Outgoing {
-                    sender: account.data.address.clone(),
+                    sender: item.mail.from.clone(),
                     recipients,
                     subject: item.mail.subject.clone(),
                     text: crate::graph::drafts::visible_body(item),
@@ -535,10 +569,19 @@ impl Component for Client {
                         return;
                     }
                     let a = self.session.active();
-                    let Some(item) = a.prepare(&action) else {
+                    let Some(mut item) = a.prepare(&action) else {
                         return;
                     };
                     let original = item.source.map(|i| a.items[i].clone());
+                    if matches!(action, Action::Reply(_) | Action::ReplyAll(_))
+                        && let Some(account) = link.account.as_ref().filter(|a| a.is_proton())
+                        && let Some(source) = original.as_ref()
+                    {
+                        item.mail.from = account
+                            .bridge_reply_sender(&source.mail)
+                            .unwrap_or_default()
+                            .to_owned();
+                    }
                     link.writing = Some(connected::WorkingDraft {
                         sending: None,
                         send_error: None,

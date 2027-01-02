@@ -200,7 +200,8 @@ pub(crate) fn draft_recipients(item: &Item) -> Option<[Vec<String>; 3]> {
 
 fn reply_targets(item: &Item, me: &str, aliases: &[String], all: bool) -> (String, String, bool) {
     let m = &item.mail;
-    let own = m.from.eq_ignore_ascii_case(me);
+    let own = m.from.eq_ignore_ascii_case(me)
+        || (item.folder == Folder::Sent && aliases.iter().any(|a| m.from.eq_ignore_ascii_case(a)));
     let primary = if !m.reply_to.is_empty() {
         m.reply_to.clone()
     } else if own {
@@ -1056,6 +1057,29 @@ mod tests {
         s.replace_inbox(demo::accounts().remove(0), Language::En);
         s.move_focused(s.epoch, s.revision, 0, Folder::Deleted);
         assert_eq!(s.active().items[0].folder, Folder::Inbox);
+    }
+    #[test]
+    fn sent_alias_replies_to_original_recipients_but_an_inbox_header_does_not_redirect() {
+        let mut session = Session::default();
+        let mut snapshot = demo::accounts().remove(0);
+        snapshot.reply_aliases = vec!["alias@work.example".into()];
+        let m = &mut snapshot.messages[0];
+        m.from = "ALIAS@work.example".into();
+        m.reply_to.clear();
+        m.to_recipients = vec!["client@outside.example".into()];
+        session.replace_inbox(snapshot, Language::En);
+        session.dispatch(session.epoch, Open(0));
+        let a = session.active();
+        let mut original = (*a.items[0]).clone();
+        assert_eq!(
+            reply_targets(&original, &a.address, &a.reply_aliases, false).0,
+            "ALIAS@work.example"
+        );
+        original.folder = Folder::Sent;
+        assert_eq!(
+            reply_targets(&original, &a.address, &a.reply_aliases, false).0,
+            "client@outside.example"
+        );
     }
     #[test]
     fn reply_all_uses_current_aliases_only_and_preserves_original_addresses() {

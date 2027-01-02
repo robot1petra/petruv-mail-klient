@@ -8,6 +8,12 @@
 4. Jednorázové připojení nezapíše heslo do úložiště. Při volbě zapamatovat klient ověří obě služby a uloží přihlašovací údaje odděleně od Microsoftu do Správce pověření Windows. Odpojit odstraní uložený přístup právě otevřeného účtu. Odpojení neruší službu Bridge.
 5. K přepínání použijte tlačítko se jménem druhého poskytovatele dole. Před odesláním zkontrolujte adresu odesílatele a všechny příjemce. Klient odesílá text včetně zobrazené citace bez příloh. Po nejasném výsledku zkontrolujte odeslanou poštu přímo v Protonu.
 
+### Která adresa se použije pro odeslání
+
+Ve [společném režimu Bridge](https://proton.me/support/difference-combined-addresses-mode-split-addresses-mode) můžete při přidání účtu zadat až 20 dalších vlastních adres, oddělených středníkem. Neopakujte hlavní adresu. Oprávnění odesílat z konkrétní adresy posuzuje Bridge při odesílání. Klient nemá seznam oprávnění z Protonu a při připojení neposílá zkušební poštu. V odděleném režimu vyplňte jen přihlašovací adresu dané schránky. V této verzi lze připojit jeden účet Bridge najednou.
+
+Nová zpráva a přeposlání začínají s přihlašovací adresou. V odpovědi klient hledá vlastní adresu v původních polích Komu a Kopie. Pokud má účet více odesílacích adres a není právě jedna shoda, vyberte adresu v poli **Od**. Do výběru se nikdy nepřidávají adresy z příchozí zprávy. Odpovědět všem vynechá vlastní adresy mezi dalšími příjemci. Vybraná adresa zůstane součástí rozepsané odpovědi i po přepnutí účtu. Při odmítnutí odeslání se klient sám nepřepne na jinou adresu.
+
 ## Microsoft pro čtení
 
 > Program používá veřejné Application (client) ID `b976f5ff-c9c8-4516-90a4-c5c8f542fd56`. Pro čtení zadejte adresu Outlook.com nebo adresu či přihlašovací jméno (UPN) pracovního nebo školního účtu Microsoft 365. Před načtením pošty a kalendáře se musí shodovat s mail nebo userPrincipalName v profilu Microsoft Graph. Klient používá jako primární adresu mail, při chybějící hodnotě UPN. Přístup k organizační schránce vyžaduje ověření na testovacím tenantu.

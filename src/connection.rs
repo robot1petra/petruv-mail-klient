@@ -198,6 +198,27 @@ impl Account {
         };
         bridge.send(message)
     }
+    pub(crate) fn bridge_senders(&self) -> Option<impl Iterator<Item = &str>> {
+        let Source::Proton(bridge, _) = &self.source else {
+            return None;
+        };
+        Some(bridge.config.senders())
+    }
+    pub(crate) fn bridge_reply_sender(&self, original: &crate::model::Message) -> Option<&str> {
+        let Source::Proton(bridge, _) = &self.source else {
+            return None;
+        };
+        if self.folder == Folder::Sent && !bridge.config.aliases.is_empty() {
+            return bridge
+                .config
+                .senders()
+                .find(|s| s.eq_ignore_ascii_case(&original.from));
+        }
+        bridge
+            .config
+            .reply_sender(&original.to_recipients, &original.cc_recipients)
+    }
+
     pub fn is_proton(&self) -> bool {
         matches!(self.source, Source::Proton(..))
     }
@@ -215,7 +236,7 @@ impl Account {
         let data = Snapshot {
             id: format!("proton-{id}"),
             address: bridge.address().to_owned(),
-            reply_aliases: vec![],
+            reply_aliases: bridge.config.aliases.clone(),
             messages,
             events: vec![],
         };

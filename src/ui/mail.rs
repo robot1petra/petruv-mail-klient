@@ -1086,6 +1086,10 @@ impl Client {
                         Some(error) => {
                             connected::explain(crate::connection::Failure::Bridge(error), l)
                         }
+                        None if draft.item.mail.from.is_empty() => l.pick(
+                            "Vyberte adresu odesílatele. Původní příjemce není jednoznačný.",
+                            "Choose a sending address. The original recipient is ambiguous.",
+                        ),
                         None => l.pick("Koncept je pouze v paměti.", "Draft held in memory only."),
                     };
                     StackPanel::new()
@@ -1099,10 +1103,15 @@ impl Client {
                                         draft.sending.is_none()
                                             && draft.send_error
                                                 != Some(crate::bridge::Error::Uncertain)
+                                            && !draft.item.mail.from.is_empty()
                                             && (!draft.item.review || draft.item.approved),
                                     )
                                     .on_click(cx.message(Command::SendBridge(epoch, version))),
-                                text(format!("Proton Mail · {}", account.data.address)),
+                                text(format!(
+                                    "{} · {}",
+                                    l.pick("Účet Proton Mail", "Proton Mail account"),
+                                    account.data.address
+                                )),
                             )),
                             text(status).automation_id("BridgeSendStatus"),
                         ))
@@ -1244,11 +1253,55 @@ impl Client {
                 ),
             ))
         };
-        let mut fields: Vec<View> = vec![
+        let sender: View = if let Some(v) = version
+            && let Some(account) = self
+                .connection
+                .account
+                .as_ref()
+                .filter(|a| a.is_proton() && !a.data.reply_aliases.is_empty())
+            && let Some(senders) = account.bridge_senders()
+        {
+            let options: Vec<View> =
+                senders
+                    .enumerate()
+                    .map(|(index, from)| {
+                        Button::new()
+                            .automation_id(format!("BridgeSender{index}"))
+                            .content(text(from).is_text_selection_enabled(false))
+                            .horizontal_alignment(HorizontalAlignment::Stretch)
+                            .is_enabled(working.is_some_and(|d| {
+                                d.send_error != Some(crate::bridge::Error::Uncertain)
+                            }))
+                            .on_click(cx.message(Command::ChooseBridgeSender(epoch, v, index)))
+                            .into()
+                    })
+                    .collect();
+            let from = if item.mail.from.is_empty() {
+                l.pick("Vybrat adresu", "Choose an address")
+            } else {
+                &item.mail.from
+            };
+            Expander::new()
+                .automation_id("BridgeSenderList")
+                .automation_name(l.pick("Vybrat odesílatele", "Choose sender"))
+                .header(
+                    text(format!("{} · {}", l.pick("Od", "From"), from))
+                        .automation_id("DraftFrom")
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .is_text_selection_enabled(false),
+                )
+                .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                .is_expanded(item.mail.from.is_empty())
+                .content(StackPanel::new().spacing(4.).children(options))
+                .into()
+        } else {
             text(format!("{} · {}", l.pick("Od", "From"), item.mail.from))
                 .automation_id("DraftFrom")
                 .font_weight(FontWeight::SEMI_BOLD)
-                .into(),
+                .into()
+        };
+        let mut fields: Vec<View> = vec![
+            sender,
             input(Field::To, l.pick("Komu", "To"), &item.to)
                 .element_ref(&self.to)
                 .into(),
